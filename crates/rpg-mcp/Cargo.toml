@@ -1,6 +1,11 @@
 [package]
 name = "rpg-mcp"
+description = "AI 優先 RPG 引擎的 MCP Server（stdio）"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
+rpg-schema.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true

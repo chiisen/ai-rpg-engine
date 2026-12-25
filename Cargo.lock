@@ -463,6 +463,12 @@ dependencies = [
 [[package]]
 name = "rpg-mcp"
 version = "0.1.0"
+dependencies = [
+ "rpg-schema",
+ "schemars",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "rpg-player"

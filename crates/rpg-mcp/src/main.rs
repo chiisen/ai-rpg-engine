@@ -1,1 +1,204 @@
-fn main() {}
+//! rpg-mcp：AI 優先 RPG 引擎的 MCP Server。
+//!
+//! 透過 stdio 收發 JSON-RPC 2.0（一行一則訊息），實作 MCP 的 initialize、tools/list、tools/call。
+//! 所有寫入都先合併變更再整體驗證，有錯就全部不寫。
+
+mod tools;
+
+use std::io::{BufRead, Write};
+
+use serde_json::{json, Value};
+
+const SERVER_NAME: &str = "rpg-mcp";
+const DEFAULT_PROTOCOL: &str = "2025-06-18";
+
+pub const INSTRUCTIONS: &str = "\
+這是 AI 優先的 2D RPG 引擎。你用「積木」組遊戲，引擎負責展開、驗證、熱重載。
+建議流程：init_project 建立範例 → get_summary 看全貌 → read_entry 讀要改的條目 → apply_changes 批次修改 → launch_preview 開視窗試玩。
+重點：
+- 地圖用 ASCII grid，每個字母在 legend 定義：字串是圖塊（grass、grass_tall、dirt、sand、floor_wood、floor_stone、bridge、wall、water、tree、rock），物件是積木。
+- 地圖積木（物件剛好一個積木鍵）：{\"npc\": id, \"name\", \"talk\": 對話ID}、{\"chest\": 道具ID}、{\"door\": 目標地圖, \"spawn\": 出生點}、{\"spawn\": 名稱}、{\"encounter_zone\": 遇敵ID, \"rate\": 0.1}、{\"gate\": id, \"open_when\": 條件, \"blocked_text\"}、{\"script\": [指令]}。
+- 任務（kind=quest）：giver、offer、in_progress、turn_in、objectives [{defeat|collect|talk, count}]、rewards。offer 對話不要有 choices，引擎會自動加接受／拒絕。
+- item、enemy、encounter 可用表格式 {cols, rows} 一次寫多筆。
+- 同一批 changes 裡的順序不重要，引擎驗證的是合併後的結果。
+- 不確定欄位時用 get_schema 取得該種類的 JSON Schema。";
+
+fn main() {
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout();
+    let mut state = tools::State::default();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else {
+            break;
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let reply = match serde_json::from_str::<Value>(&line) {
+            Ok(msg) => handle(&mut state, msg),
+            Err(e) => Some(error_response(
+                Value::Null,
+                -32700,
+                &format!("JSON 解析失敗：{e}"),
+            )),
+        };
+        if let Some(r) = reply {
+            let _ = writeln!(stdout, "{r}");
+            let _ = stdout.flush();
+        }
+    }
+}
+
+fn error_response(id: Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+fn ok_response(id: Value, result: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+/// 處理一則訊息；通知（沒有 id）不回應。
+pub fn handle(state: &mut tools::State, msg: Value) -> Option<Value> {
+    // 批次請求
+    if let Value::Array(items) = msg {
+        let out: Vec<Value> = items.into_iter().filter_map(|m| handle(state, m)).collect();
+        return if out.is_empty() {
+            None
+        } else {
+            Some(Value::Array(out))
+        };
+    }
+    let id = msg.get("id").cloned();
+    let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+    let params = msg.get("params").cloned().unwrap_or(Value::Null);
+    let id = id?;
+    let result = match method {
+        "initialize" => {
+            let version = params
+                .get("protocolVersion")
+                .and_then(Value::as_str)
+                .unwrap_or(DEFAULT_PROTOCOL)
+                .to_string();
+            json!({
+                "protocolVersion": version,
+                "capabilities": {"tools": {"listChanged": false}},
+                "serverInfo": {"name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION")},
+                "instructions": INSTRUCTIONS,
+            })
+        }
+        "ping" => json!({}),
+        "tools/list" => json!({"tools": tools::list()}),
+        "tools/call" => {
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let args = params.get("arguments").cloned().unwrap_or(json!({}));
+            match tools::call(state, name, args) {
+                Ok(v) => json!({
+                    "content": [{"type": "text", "text": serde_json::to_string(&v).unwrap_or_default()}],
+                    "structuredContent": v,
+                    "isError": false,
+                }),
+                Err(v) => json!({
+                    "content": [{"type": "text", "text": serde_json::to_string(&v).unwrap_or_default()}],
+                    "isError": true,
+                }),
+            }
+        }
+        "resources/list" => json!({"resources": []}),
+        "prompts/list" => json!({"prompts": []}),
+        _ => {
+            return Some(error_response(
+                id,
+                -32601,
+                &format!("不支援的方法：{method}"),
+            ))
+        }
+    };
+    Some(ok_response(id, result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(state: &mut tools::State, name: &str, args: Value) -> (bool, Value) {
+        let r = handle(
+            state,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}),
+        )
+        .unwrap();
+        let res = &r["result"];
+        let text = res["content"][0]["text"].as_str().unwrap();
+        (
+            res["isError"].as_bool().unwrap(),
+            serde_json::from_str(text).unwrap(),
+        )
+    }
+
+    #[test]
+    fn protocol_and_tools() {
+        let mut s = tools::State::default();
+        let r = handle(&mut s, json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}})).unwrap();
+        assert_eq!(r["result"]["protocolVersion"], "2025-03-26");
+        assert!(handle(
+            &mut s,
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        )
+        .is_none());
+        let r = handle(
+            &mut s,
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        )
+        .unwrap();
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 7);
+        let r = handle(&mut s, json!({"jsonrpc": "2.0", "id": 3, "method": "nope"})).unwrap();
+        assert_eq!(r["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn init_apply_validate() {
+        let dir = std::env::temp_dir().join(format!("rpg-mcp-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let pd = dir.to_string_lossy().to_string();
+        let mut s = tools::State::default();
+        let (err, v) = call(&mut s, "init_project", json!({"project_dir": pd}));
+        assert!(!err, "{v}");
+        assert_eq!(v["errors"], 0);
+        let (err, _) = call(&mut s, "init_project", json!({"project_dir": pd}));
+        assert!(err, "不應覆蓋既有專案");
+        // 有錯的變更不寫入
+        let (err, v) = call(
+            &mut s,
+            "apply_changes",
+            json!({"project_dir": pd, "changes": [{"op": "upsert", "kind": "dialogue", "id": "dlg_x",
+                "data": {"lines": ["嗨"], "choices": [{"label": "走", "next": "dlg_missing"}]}}]}),
+        );
+        assert!(err);
+        assert_eq!(v["errors"][0]["code"], "unknown_reference");
+        let (_, v) = call(
+            &mut s,
+            "read_entry",
+            json!({"project_dir": pd, "kind": "dialogue", "id": "dlg_x"}),
+        );
+        assert!(v["error"].is_string(), "失敗的變更不該寫入");
+        // 正確的變更
+        let (err, v) = call(
+            &mut s,
+            "apply_changes",
+            json!({"project_dir": pd, "changes": [
+                {"op": "upsert", "kind": "dialogue", "id": "dlg_x", "data": {"lines": ["嗨"], "choices": [{"label": "走", "next": "dlg_y"}]}},
+                {"op": "upsert", "kind": "dialogue", "id": "dlg_y", "data": {"lines": ["再見"]}}
+            ]}),
+        );
+        assert!(!err, "{v}");
+        let (err, v) = call(&mut s, "validate", json!({"project_dir": pd}));
+        assert!(!err);
+        assert_eq!(v["ok"], true);
+        let (_, v) = call(&mut s, "get_summary", json!({"project_dir": pd}));
+        assert!(v["dialogues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d == "dlg_y"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
