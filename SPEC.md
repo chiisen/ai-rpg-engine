@@ -1,6 +1,6 @@
 # 專案規格書：AI 優先的 2D RPG 引擎與 MCP Server（Rust 版）
 
-> 版本：v0.2（2026-12-26）
+> 版本：v0.3（2026-12-26，對齊 v0.1 實作）
 > 本文件給 AI Coding Agent（Claude Code、OpenCode、Codex、Cursor 等）與開發者閱讀。請依「第 10 節 開發階段」逐階段實作，每階段通過驗收再進下一階段。
 
 ---
@@ -95,7 +95,7 @@ game_data/
 | 層 | 誰讀寫 | 格式 |
 |---|---|---|
 | AI 寫入層 | AI 透過 MCP 工具 | JSON，以 Rust 型別用 schemars 自動產生 JSON Schema，放進 MCP 工具的輸入定義 |
-| 引擎儲存層 | 引擎 | 開發時存 JSON（方便除錯）；發行時把「展開後的遊戲」用 postcard 二進位打包進執行檔或 .wasm |
+| 引擎儲存層 | 引擎 | 開發時存 JSON（方便除錯）；發行時用 `pack` 打包成單一 `game.json`（v0.1）。之後可改用 postcard 二進位以縮小體積 |
 
 欄位命名：一律 `snake_case`、完整英文單字（`attack`、`defense`，不寫 `atk`、`def`）。
 
@@ -390,7 +390,7 @@ not_started ──(接受)──▶ active ──(目標全部達成)──▶ r
 
 ### 5.4 積木展開（Expansion）
 
-`rpg-schema::expand(project)` 把專案展開成「編譯後遊戲（CompiledGame）」：每張地圖變成圖塊陣列 + 實例清單，每個實例有觸發方式與「分頁（Page）」清單，每頁是「條件 + 指令」。執行期只認得編譯後遊戲，不認得積木。
+`rpg_schema::compile(project)` 把專案展開成「編譯後遊戲（CompiledGame）」：每張地圖變成圖塊陣列、出生點座標、實例清單（npc、chest、door、gate、script）與每格的遇敵區。執行期（rpg-core）依實例種類產生下表的行為，不再讀 grid 與 legend。
 
 | 積木 | 展開結果 |
 |---|---|
@@ -462,7 +462,6 @@ not_started ──(接受)──▶ active ──(目標全部達成)──▶ r
 - `map_unreachable`：沒有任何門通往、也不是起點的地圖。
 - `item_no_source`：條件或任務需要的道具，在任何寶箱、任務獎勵、掉落、指令裡都拿不到。
 - `enemy_not_encountered`：任務要打倒的怪物不在任何遇敵組合裡。
-- `glyph_missing`：文字裡有字型沒有的字。
 - `raw_script_used`：使用了萬用後門。
 
 缺少圖片素材**永遠不是錯誤**，由播放器產生佔位圖。
@@ -530,7 +529,7 @@ pub struct SaveState {
 rpg-player [game_data 目錄]            # 開視窗遊玩（預設 ./game_data）
 rpg-player verify <game_data 目錄>     # 不開視窗，驗證；通過 exit 0，失敗 exit 1 並印出錯誤 JSON
 rpg-player new <目錄>                  # 產生範例專案
-rpg-player pack <game_data> -o game.bin  # 展開並打包成 postcard 二進位
+rpg-player pack <game_data> -o game.json # 驗證後打包成單一 JSON
 ```
 
 ### 9.5 熱重載（僅桌面）
@@ -542,13 +541,13 @@ rpg-player pack <game_data> -o game.bin  # 展開並打包成 postcard 二進位
 ### 9.6 WASM
 
 - 目標 `wasm32-unknown-unknown`，使用 macroquad 的 JS 載入器（`mq_js_bundle.js`），不用 wasm-bindgen。
-- WASM 版一律從內嵌的 `game.bin` 載入，不支援熱重載。
+- WASM 版啟動時讀取同目錄的 `game.json`，讀不到就玩內建範例；不支援熱重載與存檔。
 
 ---
 
 ## 10. MCP Server（rpg-mcp）
 
-stdio 傳輸。只暴露 6 個高階工具：
+stdio 傳輸（v0.1 自行實作最小 JSON-RPC 2.0：`initialize`、`tools/list`、`tools/call`、`ping`）。只暴露 7 個高階工具：
 
 | 工具 | 輸入 | 說明 |
 |---|---|---|
@@ -557,6 +556,7 @@ stdio 傳輸。只暴露 6 個高階工具：
 | `read_entry` | `project_dir`、`kind`、`id` | 讀單一條目（一張地圖、一段對話、一個任務、一筆道具），回傳精簡 JSON |
 | `apply_changes` | `project_dir`、`changes`、`dry_run`（預設 false） | 批次新增／修改／刪除。先合併全部變更再整體驗證；有錯誤就全部不寫入，回傳錯誤清單；成功時原子寫入（先寫暫存檔再改名） |
 | `validate` | `project_dir` | 全專案驗證，回傳錯誤與警告 |
+| `get_schema` | `kind` | 回傳某種條目的 JSON Schema，AI 寫錯欄位時查 |
 | `launch_preview` | `project_dir` | 在背景啟動 rpg-player 視窗；已開啟就不重複開（熱重載會自動套用變更） |
 
 `apply_changes` 的 `changes` 元素：
@@ -620,7 +620,7 @@ cargo test --workspace
 | 二 | `rpg-core`：遊戲狀態、指令執行、任務狀態機、戰鬥、SaveState | 第 11 節無頭測試通過 |
 | 三 | `rpg-player` 桌面版：渲染、佔位圖、內建像素圖、中文字型、鍵盤、對話、戰鬥、選單、熱重載、`verify`／`new` 子指令 | 手動玩完範例流程 |
 | 四 | WASM、觸控虛擬按鍵、`pack`、`web/index.html` | `cargo build -p rpg-player --target wasm32-unknown-unknown` |
-| 五 | `rpg-mcp`：6 個工具、README 設定範例 | 用 stdio 送 `initialize`、`tools/list`、`tools/call` 測通 |
+| 五 | `rpg-mcp`：7 個工具、README 設定範例 | 用 stdio 送 `initialize`、`tools/list`、`tools/call` 測通 |
 | 六（第二版） | shop、inn、sign、save_point、cutscene、skill、party | |
 
 給實作 AI 的規則：
@@ -632,7 +632,18 @@ cargo test --workspace
 
 ---
 
-## 13. 不做的事（第一版）
+## 13. v0.1 實作狀態
+
+| 階段 | 狀態 |
+|---|---|
+| 一 rpg-schema | 完成，19 個測試 |
+| 二 rpg-core | 完成，含整條範例流程的無頭測試 |
+| 三 rpg-player 桌面版 | 完成，Linux 實測；Windows 執行檔為交叉編譯 |
+| 四 WASM | 可編譯，`tools/build_web.sh` 打包；尚未在瀏覽器實測 |
+| 五 rpg-mcp | 完成，含協定與工具測試 |
+| 六 第二版積木 | 未開始 |
+
+## 14. 不做的事（第一版）
 
 - 圖形化地圖編輯器。
 - 多人連線。

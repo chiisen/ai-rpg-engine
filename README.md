@@ -1,5 +1,125 @@
 # ai-rpg-engine
 
-AI 優先（AI-first）的 2D RPG 製作引擎與 MCP Server，以 Rust 撰寫。AI 透過 MCP 工具用「積木」（NPC、寶箱、門、任務……）組出可以玩的遊戲，引擎負責展開、驗證、渲染與熱重載。
+AI 優先（AI-first）的 2D RPG 製作引擎與 MCP Server，以 Rust 撰寫。
 
-完整設計見 [SPEC.md](SPEC.md)。
+AI 透過 MCP 工具用「積木」（NPC、寶箱、門、遇敵區、關卡、任務……）組出可以玩的遊戲；引擎負責展開積木、驗證、渲染與熱重載（Hot Reload）。完整設計見 [SPEC.md](SPEC.md)。
+
+| 標題 | 村莊 | 戰鬥 |
+|---|---|---|
+| ![標題](docs/screenshots/title.png) | ![村莊](docs/screenshots/village.png) | ![戰鬥](docs/screenshots/battle.png) |
+| **對話** | **選單** | **AI 透過 MCP 加 NPC，視窗自動熱重載** |
+| ![對話](docs/screenshots/dialogue.png) | ![選單](docs/screenshots/menu.png) | ![熱重載](docs/screenshots/hot_reload.png) |
+
+## 三步開始玩（Windows）
+
+1. 到 [Releases](https://github.com/chiisen/ai-rpg-engine/releases) 下載 `ai-rpg-engine-windows-x64.zip`，解壓縮到任何資料夾，例如 `D:\tools\ai-rpg-engine`。
+2. 雙擊 `rpg-player.exe`，就會開啟內建範例遊戲「史萊姆討伐」。
+3. 跟村長說話接任務 → 開寶箱拿鐵劍並在選單裝備 → 出村到森林打 3 隻史萊姆 → 回村回報。
+
+操作：方向鍵／WASD 移動，Space／Enter／Z 調查與確認，Esc／X 選單與取消，F5 存檔，F9 讀檔。手機或觸控螢幕會自動出現虛擬按鍵。
+
+## 讓 AI 用 MCP 做遊戲（Claude Code）
+
+`rpg-mcp.exe` 是 MCP Server，`rpg-player.exe` 要放在同一個資料夾（`launch_preview` 會從那裡啟動視窗）。
+
+```powershell
+# 註冊 MCP Server（路徑換成你解壓縮的位置）
+claude mcp add rpg -- D:\tools\ai-rpg-engine\rpg-mcp.exe
+```
+
+或寫在專案的 `.mcp.json`：
+
+```json
+{
+  "mcpServers": {
+    "rpg": { "command": "D:\\tools\\ai-rpg-engine\\rpg-mcp.exe", "args": [] }
+  }
+}
+```
+
+接著對 Claude Code 說，例如：
+
+> 用 rpg 工具在 D:\games\my_rpg 建立新專案並打開預覽視窗。然後在森林北邊加一個洞窟，洞窟裡放一個隱士 NPC，給一個「收集 3 個發光蘑菇」的任務，蘑菇從洞窟裡的蝙蝠掉落。
+
+AI 每次寫入，開著的遊戲視窗會自動熱重載；有錯誤時不會寫入，AI 會拿到錯誤位置與修正提示。
+
+### MCP 工具
+
+| 工具 | 用途 |
+|---|---|
+| `init_project` | 建立可玩的範例專案 |
+| `get_summary` | 精簡索引：地圖、積木、ID 清單、任務、錯誤數 |
+| `read_entry` | 讀單一條目（地圖、對話、任務、道具……） |
+| `apply_changes` | 批次新增／修改／刪除；合併後整體驗證，有錯全部不寫 |
+| `validate` | 全專案驗證 |
+| `get_schema` | 取得某種條目的 JSON Schema |
+| `launch_preview` | 開啟遊戲視窗試玩 |
+
+## 命令列
+
+```powershell
+.\rpg-player.exe                      # 找 .\game_data → game.json → 內建範例
+.\rpg-player.exe D:\games\my_rpg      # 玩指定專案（會熱重載）
+.\rpg-player.exe new D:\games\my_rpg  # 產生範例專案到 D:\games\my_rpg\game_data
+.\rpg-player.exe verify D:\games\my_rpg   # 只驗證，不開視窗
+.\rpg-player.exe pack D:\games\my_rpg -o game.json  # 打包成單一檔
+```
+
+自訂圖片放在專案根目錄的 `assets\sprites\{名稱}.png` 或 `assets\tiles\{名稱}.png`（建議 16×16），會覆蓋內建圖。找不到圖時會自動畫一個帶名稱縮寫的彩色方塊，所以沒有美術也能玩。
+
+## 從原始碼編譯（Windows 11 + PowerShell 7）
+
+1. 安裝 Rust：
+
+   ```powershell
+   winget install Rustlang.Rustup
+   ```
+
+   安裝程式會提示需要 Visual Studio Build Tools，請勾選「使用 C++ 的桌面開發」。裝好後重開 PowerShell。
+
+2. 編譯與測試：
+
+   ```powershell
+   git clone https://github.com/chiisen/ai-rpg-engine
+   cd ai-rpg-engine
+   cargo test --workspace
+   cargo build --release
+   ```
+
+3. 執行：
+
+   ```powershell
+   .\target\release\rpg-player.exe
+   ```
+
+   執行檔在 `target\release\`：`rpg-player.exe` 與 `rpg-mcp.exe`。
+
+### 網頁版（WASM）
+
+```bash
+rustup target add wasm32-unknown-unknown
+tools/build_web.sh                 # 內建範例
+tools/build_web.sh path/to/game_data   # 打包自己的專案
+python3 -m http.server -d dist/web
+```
+
+## 專案結構
+
+```text
+crates/
+  rpg-schema/   資料結構、JSON Schema、表格式、驗證、積木展開、範例專案
+  rpg-core/     執行期邏輯：探索、對話、任務、戰鬥、存檔（無渲染，可無頭測試）
+  rpg-player/   macroquad 播放器（桌面 + WASM）與 CLI
+  rpg-mcp/      MCP Server（stdio JSON-RPC）
+assets/         內建字型與像素圖
+tools/          gen_sprites.py（產生像素圖）、subset_font.py（字型子集）、build_web.sh
+web/            WASM 載入頁
+```
+
+## 授權與素材來源
+
+- 程式碼：尚未選定授權（私人專案）。
+- 像素圖：全部由 `tools/gen_sprites.py` 程式繪製，沒有使用外部素材。
+- 字型：Noto Sans TC 子集，SIL Open Font License 1.1，見 `assets/fonts/OFL.txt`。
+- `web/gl.js`：來自 [miniquad](https://github.com/not-fl3/miniquad)，MIT / Apache-2.0。
+- 想換成 CC0 素材（例如 Kenney 的 Tiny Town、Tiny Dungeon），把 PNG 依名稱放進 `assets/`，並在這一節補上來源與授權。
