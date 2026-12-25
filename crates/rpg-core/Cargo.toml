@@ -1,6 +1,10 @@
 [package]
 name = "rpg-core"
+description = "AI 優先 RPG 引擎的執行期邏輯：狀態、指令、任務、戰鬥、存檔（無渲染）"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
+rpg-schema.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,207 @@
+//! 無頭測試：用固定亂數種子跑完範例遊戲的整條流程。
+
+use rpg_core::*;
+use rpg_schema::model::QuestState;
+use rpg_schema::{compile, template_project};
+
+fn engine(seed: u64) -> Engine {
+    Engine::new(compile(&template_project(None)), seed)
+}
+
+fn fight(e: &mut Engine) {
+    let mut guard = 0;
+    while let Mode::Battle(b) = &e.mode {
+        guard += 1;
+        assert!(guard < 500, "戰鬥沒有結束");
+        match b.phase {
+            BattlePhase::Command => {
+                // 確保游標在「攻擊」
+                let c = b.cursor;
+                for _ in 0..c {
+                    e.press(Input::Up);
+                }
+                e.press(Input::Confirm);
+            }
+            _ => e.press(Input::Confirm),
+        }
+    }
+}
+
+fn finish_dialogue(e: &mut Engine) {
+    let mut guard = 0;
+    while matches!(e.mode, Mode::Dialogue(_)) {
+        guard += 1;
+        assert!(guard < 100, "對話沒有結束");
+        e.press(Input::Confirm);
+    }
+}
+
+fn walk(e: &mut Engine, x: i32, y: i32) {
+    let mut guard = 0;
+    let map = e.state.map.clone();
+    loop {
+        if e.state.map != map {
+            return;
+        }
+        guard += 1;
+        assert!(guard < 2000, "走不到 ({x},{y})");
+        fight(e);
+        if (e.state.x, e.state.y) == (x, y) {
+            return;
+        }
+        let path = e
+            .path_to(x, y)
+            .unwrap_or_else(|| panic!("找不到路到 ({x},{y})，目前在 {:?}", (e.state.x, e.state.y)));
+        e.press(path[0]);
+    }
+}
+
+fn talk(e: &mut Engine, face: Input) {
+    e.press(face);
+    e.press(Input::Confirm);
+}
+
+#[test]
+fn slime_quest_full_flow() {
+    let mut e = engine(42);
+    assert_eq!(e.state.map, "village_01");
+    assert_eq!((e.state.x, e.state.y), (7, 5));
+
+    // 關卡擋住出口
+    assert!(!e.passable(7, 6));
+
+    // 1. 跟村長接任務
+    walk(&mut e, 5, 2);
+    talk(&mut e, Input::Up);
+    assert!(matches!(e.mode, Mode::Dialogue(_)), "應該進入對話");
+    let (speaker, text) = e.dialogue_line().unwrap();
+    assert_eq!(speaker.as_deref(), Some("村長"));
+    assert!(text.contains("勇者"), "{{player}} 應該被代入：{text}");
+    while !e.dialogue_showing_choices() {
+        e.press(Input::Confirm);
+    }
+    e.press(Input::Confirm); // 交給我吧！
+    assert_eq!(e.quest_state("q_slime"), QuestState::Active);
+    assert_eq!(e.item_count("potion_hp"), 3);
+
+    // 再說一次是進行中的對話
+    talk(&mut e, Input::Up);
+    finish_dialogue(&mut e);
+
+    // 2. 開寶箱拿鐵劍
+    walk(&mut e, 10, 2);
+    talk(&mut e, Input::Up);
+    assert_eq!(e.item_count("sword_iron"), 1);
+    talk(&mut e, Input::Up);
+    assert_eq!(e.item_count("sword_iron"), 1, "寶箱不能開兩次");
+
+    // 3. 選單裝備鐵劍
+    let base_attack = e.total_attack();
+    e.press(Input::Cancel);
+    assert!(matches!(e.mode, Mode::Menu(_)));
+    let idx = e
+        .inventory_list()
+        .iter()
+        .position(|(id, _, _, _)| id == "sword_iron")
+        .unwrap();
+    for _ in 0..idx {
+        e.press(Input::Down);
+    }
+    e.press(Input::Confirm);
+    e.press(Input::Cancel);
+    assert_eq!(e.state.player.weapon.as_deref(), Some("sword_iron"));
+    assert_eq!(e.total_attack(), base_attack + 8);
+
+    // 4. 關卡打開，出村進森林
+    assert!(e.passable(7, 6));
+    walk(&mut e, 7, 7);
+    assert_eq!(e.state.map, "forest_01");
+    assert_eq!((e.state.x, e.state.y), (5, 6));
+
+    // 5. 在高草叢來回走，直到打倒 3 隻史萊姆
+    let mut guard = 0;
+    while e.quest_state("q_slime") != QuestState::Ready {
+        guard += 1;
+        assert!(guard < 400, "遇不到足夠的史萊姆");
+        walk(&mut e, 3, 2);
+        walk(&mut e, 4, 2);
+        if e.state.player.hp < 25 {
+            e.state.player.hp = e.state.player.max_hp; // 測試只驗證流程，不驗證平衡
+        }
+    }
+    assert!(e.state.battles_won >= 3);
+
+    // 6. 回村回報
+    walk(&mut e, 5, 7);
+    assert_eq!(e.state.map, "village_01");
+    let gold_before = e.state.player.gold;
+    walk(&mut e, 5, 2);
+    talk(&mut e, Input::Up);
+    finish_dialogue(&mut e);
+    assert_eq!(e.quest_state("q_slime"), QuestState::Done);
+    assert_eq!(e.state.player.gold, gold_before + 50);
+    assert!(e.state.player.level >= 2, "打 3 隻史萊姆加任務經驗應該升級");
+
+    // 完成後村長回到自己的 talk
+    talk(&mut e, Input::Up);
+    let (_, text) = e.dialogue_line().unwrap();
+    assert!(text.contains("恢復平靜"));
+    finish_dialogue(&mut e);
+
+    // 存檔讀檔
+    let json = e.state.to_json();
+    let save = SaveState::from_json(&json).unwrap();
+    let e2 = Engine::from_save(compile(&template_project(None)), save, 1);
+    assert_eq!(e2.quest_state("q_slime"), QuestState::Done);
+    assert_eq!(e2.state.map, "village_01");
+}
+
+#[test]
+fn hot_reload_keeps_state_and_fixes_position() {
+    let mut e = engine(7);
+    walk(&mut e, 10, 2);
+    talk(&mut e, Input::Up);
+    let mut p = template_project(None);
+    // 把玩家站的格子改成水，重載後應被移到可通行的位置
+    let m = p.maps.get_mut("village_01").unwrap();
+    let mut row: Vec<char> = m.grid[2].chars().collect();
+    row[10] = '~';
+    m.grid[2] = row.into_iter().collect();
+    e.reload(compile(&p));
+    assert_eq!(e.item_count("sword_iron"), 1);
+    assert!(e.passable(e.state.x, e.state.y));
+    // 地圖被刪除時回到起點
+    p.maps.remove("forest_01");
+    e.state.map = "forest_01".into();
+    e.reload(compile(&p));
+    assert_eq!(e.state.map, "village_01");
+}
+
+#[test]
+fn losing_sends_you_home() {
+    let mut e = engine(3);
+    e.state.player.hp = 1;
+    e.state.player.gold = 40;
+    e.state.quests.clear();
+    // 直接觸發一場戰鬥
+    let mut p = template_project(None);
+    p.quests.clear();
+    let g = compile(&p);
+    e.reload(g);
+    walk(&mut e, 10, 2);
+    talk(&mut e, Input::Up);
+    walk(&mut e, 7, 7);
+    let mut guard = 0;
+    while e.state.map == "forest_01" {
+        guard += 1;
+        assert!(guard < 400);
+        walk(&mut e, 3, 2);
+        if e.state.map != "forest_01" {
+            break;
+        }
+        walk(&mut e, 4, 2);
+    }
+    assert_eq!(e.state.map, "village_01");
+    assert_eq!(e.state.player.gold, 20);
+    assert_eq!(e.state.player.hp, e.state.player.max_hp);
+}

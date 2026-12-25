@@ -1,0 +1,92 @@
+//! 執行期狀態與存檔。熱重載、存檔、無頭測試都用同一個結構。
+
+use std::collections::BTreeMap;
+
+use rpg_schema::model::{FlagValue, QuestState};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Facing {
+    Up,
+    #[default]
+    Down,
+    Left,
+    Right,
+}
+
+impl Facing {
+    pub fn delta(self) -> (i32, i32) {
+        match self {
+            Facing::Up => (0, -1),
+            Facing::Down => (0, 1),
+            Facing::Left => (-1, 0),
+            Facing::Right => (1, 0),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PlayerState {
+    pub name: String,
+    pub sprite: String,
+    pub level: u32,
+    /// 距離下一級累積的經驗值。
+    pub exp: i64,
+    pub hp: i64,
+    pub max_hp: i64,
+    /// 不含裝備的攻擊與防禦。
+    pub attack: i64,
+    pub defense: i64,
+    pub gold: i64,
+    #[serde(default)]
+    pub weapon: Option<String>,
+    #[serde(default)]
+    pub armor: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct InstanceState {
+    /// 寶箱已開、門已解鎖、一次性腳本已執行。
+    pub used: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct QuestProgress {
+    pub state: QuestState,
+    /// 擊倒數（鍵為怪物 ID）與交談（鍵為 talk:NPC ID）。
+    #[serde(default)]
+    pub counters: BTreeMap<String, u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SaveState {
+    pub version: u32,
+    pub map: String,
+    pub x: i32,
+    pub y: i32,
+    pub facing: Facing,
+    pub player: PlayerState,
+    pub inventory: BTreeMap<String, u32>,
+    pub flags: BTreeMap<String, FlagValue>,
+    pub instances: BTreeMap<String, InstanceState>,
+    pub quests: BTreeMap<String, QuestProgress>,
+    #[serde(default)]
+    pub play_seconds: f64,
+    #[serde(default)]
+    pub steps: u64,
+    #[serde(default)]
+    pub battles_won: u32,
+}
+
+impl SaveState {
+    pub const VERSION: u32 = 1;
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_default()
+    }
+
+    pub fn from_json(text: &str) -> Result<SaveState, String> {
+        serde_json::from_str(text).map_err(|e| format!("存檔格式錯誤：{e}"))
+    }
+}

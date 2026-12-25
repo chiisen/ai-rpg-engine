@@ -1,1 +1,1209 @@
+//! rpg-core：執行期邏輯。不依賴渲染與 IO，可無頭測試。
+//!
+//! 播放器把輸入轉成 [`Input`] 交給 [`Engine::press`]，再依 [`Engine::mode`] 畫畫面。
 
+pub mod battle;
+pub mod rng;
+pub mod state;
+
+use std::collections::{BTreeMap, VecDeque};
+
+use rpg_schema::model::*;
+use rpg_schema::{CompiledGame, InstanceKind};
+
+pub use battle::{Battle, BattlePhase, Foe};
+pub use rng::Rng;
+pub use state::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    Up,
+    Down,
+    Left,
+    Right,
+    Confirm,
+    Cancel,
+}
+
+impl Input {
+    pub fn facing(self) -> Option<Facing> {
+        match self {
+            Input::Up => Some(Facing::Up),
+            Input::Down => Some(Facing::Down),
+            Input::Left => Some(Facing::Left),
+            Input::Right => Some(Facing::Right),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Toast {
+    pub text: String,
+    pub ttl: f32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChoiceAction {
+    /// 對話自己的第 n 個選項。
+    Normal(usize),
+    AcceptQuest(String),
+    DeclineQuest,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChoiceOption {
+    pub label: String,
+    pub action: ChoiceAction,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DialogueView {
+    pub dialogue: String,
+    pub line: usize,
+    pub choices: Vec<ChoiceOption>,
+    pub cursor: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MenuState {
+    pub cursor: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Mode {
+    Explore,
+    Dialogue(DialogueView),
+    Battle(Box<Battle>),
+    Menu(MenuState),
+}
+
+/// 佇列裡的動作：一般指令或引擎內部動作。
+#[derive(Debug, Clone, PartialEq)]
+enum Action {
+    Step(Step),
+    OfferQuest(String),
+    CompleteQuest(String),
+}
+
+/// 一次移動（播放器用來做平滑補間）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Move {
+    pub from: (i32, i32),
+    pub to: (i32, i32),
+    /// 移動後換了地圖。
+    pub warped: bool,
+}
+
+pub struct Engine {
+    pub game: CompiledGame,
+    pub state: SaveState,
+    pub mode: Mode,
+    pub toasts: Vec<Toast>,
+    /// 最近一次移動，播放器讀取後可清掉。
+    pub last_move: Option<Move>,
+    queue: VecDeque<Action>,
+    rng: Rng,
+}
+
+const TOAST_SECONDS: f32 = 2.6;
+
+impl Engine {
+    /// 新遊戲。
+    pub fn new(game: CompiledGame, seed: u64) -> Engine {
+        let cfg = &game.project.config;
+        let p = &cfg.player;
+        let start = game.maps.get(&cfg.start.map);
+        let (x, y) = start
+            .and_then(|m| m.spawns.get(&cfg.start.spawn).copied())
+            .unwrap_or((0, 0));
+        let mut inventory = BTreeMap::new();
+        for s in &p.items {
+            *inventory.entry(s.item.clone()).or_insert(0) += s.count;
+        }
+        let state = SaveState {
+            version: SaveState::VERSION,
+            map: cfg.start.map.clone(),
+            x,
+            y,
+            facing: Facing::Down,
+            player: PlayerState {
+                name: p.name.clone(),
+                sprite: p.sprite.clone(),
+                level: p.level.max(1),
+                exp: 0,
+                hp: p.hp,
+                max_hp: p.hp,
+                attack: p.attack,
+                defense: p.defense,
+                gold: p.gold,
+                weapon: None,
+                armor: None,
+            },
+            inventory,
+            flags: BTreeMap::new(),
+            instances: BTreeMap::new(),
+            quests: BTreeMap::new(),
+            play_seconds: 0.0,
+            steps: 0,
+            battles_won: 0,
+        };
+        Engine {
+            game,
+            state,
+            mode: Mode::Explore,
+            toasts: Vec::new(),
+            last_move: None,
+            queue: VecDeque::new(),
+            rng: Rng::new(seed),
+        }
+    }
+
+    /// 從存檔繼續。
+    pub fn from_save(game: CompiledGame, save: SaveState, seed: u64) -> Engine {
+        let mut e = Engine::new(game, seed);
+        e.state = save;
+        e.fix_position();
+        e
+    }
+
+    /// 熱重載：換上新資料，保留玩家狀態。
+    pub fn reload(&mut self, game: CompiledGame) {
+        self.game = game;
+        if let Mode::Dialogue(d) = &self.mode {
+            if !self.game.project.dialogues.contains_key(&d.dialogue) {
+                self.mode = Mode::Explore;
+            }
+        }
+        self.fix_position();
+        self.refresh_quests(false);
+    }
+
+    /// 目前地圖不存在或位置不可通行時，移到安全的位置。
+    fn fix_position(&mut self) {
+        let start = self.game.project.config.start.clone();
+        if !self.game.maps.contains_key(&self.state.map) {
+            self.state.map = start.map.clone();
+            if let Some(&(x, y)) = self.map().spawns.get(&start.spawn) {
+                self.state.x = x;
+                self.state.y = y;
+            }
+        }
+        let (x, y) = (self.state.x, self.state.y);
+        if !self.passable(x, y) {
+            if let Some((nx, ny)) = self.nearest_walkable(x, y) {
+                self.state.x = nx;
+                self.state.y = ny;
+            }
+        }
+    }
+
+    fn nearest_walkable(&self, x: i32, y: i32) -> Option<(i32, i32)> {
+        let m = self.map();
+        let mut best: Option<(i32, (i32, i32))> = None;
+        for yy in 0..m.height {
+            for xx in 0..m.width {
+                if self.passable(xx, yy) {
+                    let d = (xx - x).abs() + (yy - y).abs();
+                    if best.is_none_or(|(bd, _)| d < bd) {
+                        best = Some((d, (xx, yy)));
+                    }
+                }
+            }
+        }
+        best.map(|(_, p)| p)
+    }
+
+    pub fn map(&self) -> &rpg_schema::CompiledMap {
+        &self.game.maps[&self.state.map]
+    }
+
+    pub fn tick(&mut self, dt: f32) {
+        self.state.play_seconds += dt as f64;
+        for t in &mut self.toasts {
+            t.ttl -= dt;
+        }
+        self.toasts.retain(|t| t.ttl > 0.0);
+    }
+
+    pub fn toast(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        if let Some(t) = self.toasts.iter_mut().find(|t| t.text == text) {
+            t.ttl = TOAST_SECONDS;
+            return;
+        }
+        self.toasts.push(Toast {
+            text,
+            ttl: TOAST_SECONDS,
+        });
+        if self.toasts.len() > 4 {
+            self.toasts.remove(0);
+        }
+    }
+
+    // ───────────────────────── 查詢 ─────────────────────────
+
+    pub fn flag(&self, name: &str) -> bool {
+        self.state.flags.get(name).is_some_and(|v| v.truthy())
+    }
+
+    pub fn item_count(&self, id: &str) -> u32 {
+        self.state.inventory.get(id).copied().unwrap_or(0)
+    }
+
+    pub fn quest_state(&self, id: &str) -> QuestState {
+        self.state
+            .quests
+            .get(id)
+            .map(|q| q.state)
+            .unwrap_or(QuestState::NotStarted)
+    }
+
+    pub fn check(&self, c: &Condition) -> bool {
+        if let Some(f) = &c.flag {
+            if !self.flag(f) {
+                return false;
+            }
+        }
+        if let Some(f) = &c.not_flag {
+            if self.flag(f) {
+                return false;
+            }
+        }
+        if let Some(it) = &c.has_item {
+            if self.item_count(it) < c.count.unwrap_or(1) {
+                return false;
+            }
+        }
+        if let (Some(q), Some(s)) = (&c.quest, c.state) {
+            if self.quest_state(q) != s {
+                return false;
+            }
+        }
+        if let Some(all) = &c.all {
+            if !all.iter().all(|x| self.check(x)) {
+                return false;
+            }
+        }
+        if let Some(any) = &c.any {
+            if !any.iter().any(|x| self.check(x)) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// 含裝備加成的攻擊力。
+    pub fn total_attack(&self) -> i64 {
+        let p = &self.state.player;
+        p.attack + self.equip_bonus(|i| i.attack)
+    }
+
+    pub fn total_defense(&self) -> i64 {
+        let p = &self.state.player;
+        p.defense + self.equip_bonus(|i| i.defense)
+    }
+
+    fn equip_bonus(&self, f: impl Fn(&Item) -> i64) -> i64 {
+        let p = &self.state.player;
+        [&p.weapon, &p.armor]
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.game.project.items.get(id))
+            .map(f)
+            .sum()
+    }
+
+    pub fn exp_to_next(&self) -> i64 {
+        self.game.project.config.growth.exp_per_level.max(1) * self.state.player.level as i64
+    }
+
+    /// 文字代入 {player}、{gold}。
+    pub fn format(&self, text: &str) -> String {
+        text.replace("{player}", &self.state.player.name)
+            .replace("{gold}", &self.state.player.gold.to_string())
+    }
+
+    /// 目前對話行的（說話者、文字）。
+    pub fn dialogue_line(&self) -> Option<(Option<String>, String)> {
+        let Mode::Dialogue(v) = &self.mode else {
+            return None;
+        };
+        let d = self.game.project.dialogues.get(&v.dialogue)?;
+        let line = d.lines.get(v.line);
+        let speaker = line
+            .and_then(|l| l.speaker())
+            .or(d.speaker.as_deref())
+            .map(|s| self.format(s));
+        let text = line.map(|l| self.format(l.text())).unwrap_or_default();
+        Some((speaker, text))
+    }
+
+    /// 對話目前是否顯示選項（最後一行且有選項）。
+    pub fn dialogue_showing_choices(&self) -> bool {
+        match &self.mode {
+            Mode::Dialogue(v) => {
+                let n = self
+                    .game
+                    .project
+                    .dialogues
+                    .get(&v.dialogue)
+                    .map(|d| d.lines.len())
+                    .unwrap_or(0);
+                !v.choices.is_empty() && v.line + 1 >= n
+            }
+            _ => false,
+        }
+    }
+
+    /// 背包清單（依道具 ID 排序）：（ID、名稱、數量、是否裝備中）。
+    pub fn inventory_list(&self) -> Vec<(String, String, u32, bool)> {
+        let p = &self.state.player;
+        self.state
+            .inventory
+            .iter()
+            .filter(|(_, n)| **n > 0)
+            .map(|(id, n)| {
+                let equipped = p.weapon.as_deref() == Some(id) || p.armor.as_deref() == Some(id);
+                (
+                    id.clone(),
+                    self.game.item_name(id).to_string(),
+                    *n,
+                    equipped,
+                )
+            })
+            .collect()
+    }
+
+    /// 任務清單：（名稱、狀態、進度文字）。
+    pub fn quest_list(&self) -> Vec<(String, QuestState, String)> {
+        let mut out = Vec::new();
+        for (id, q) in &self.game.project.quests {
+            let st = self.quest_state(id);
+            if st == QuestState::NotStarted {
+                continue;
+            }
+            let progress: Vec<String> = q
+                .objectives
+                .iter()
+                .map(|o| {
+                    let (cur, need) = self.objective_progress(id, o);
+                    let what = if let Some(e) = &o.defeat {
+                        format!(
+                            "打倒{}",
+                            self.game
+                                .project
+                                .enemies
+                                .get(e)
+                                .map(|x| x.name.as_str())
+                                .unwrap_or(e)
+                        )
+                    } else if let Some(i) = &o.collect {
+                        format!("收集{}", self.game.item_name(i))
+                    } else {
+                        format!("和{}交談", o.talk.as_deref().unwrap_or("?"))
+                    };
+                    format!("{what} {}/{need}", cur.min(need))
+                })
+                .collect();
+            out.push((q.name.clone(), st, progress.join("、")));
+        }
+        out
+    }
+
+    fn objective_progress(&self, qid: &str, o: &Objective) -> (u32, u32) {
+        let counters = self.state.quests.get(qid).map(|q| &q.counters);
+        let cur = if let Some(e) = &o.defeat {
+            counters.and_then(|c| c.get(e)).copied().unwrap_or(0)
+        } else if let Some(i) = &o.collect {
+            self.item_count(i)
+        } else if let Some(n) = &o.talk {
+            counters
+                .and_then(|c| c.get(&format!("talk:{n}")))
+                .copied()
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        (cur, o.count)
+    }
+
+    // ───────────────────────── 輸入 ─────────────────────────
+
+    pub fn press(&mut self, input: Input) {
+        self.last_move = None;
+        match &self.mode {
+            Mode::Explore => self.explore_input(input),
+            Mode::Dialogue(_) => self.dialogue_input(input),
+            Mode::Battle(_) => self.battle_input(input),
+            Mode::Menu(_) => self.menu_input(input),
+        }
+        self.pump();
+    }
+
+    fn explore_input(&mut self, input: Input) {
+        if let Some(f) = input.facing() {
+            self.state.facing = f;
+            let (dx, dy) = f.delta();
+            self.try_move(self.state.x + dx, self.state.y + dy);
+            return;
+        }
+        match input {
+            Input::Confirm => {
+                let (dx, dy) = self.state.facing.delta();
+                self.interact(self.state.x + dx, self.state.y + dy);
+            }
+            Input::Cancel => self.mode = Mode::Menu(MenuState { cursor: 0 }),
+            _ => {}
+        }
+    }
+
+    /// 不看動態狀態（關卡、寶箱）的可通行判斷，只看圖塊。
+    fn cell_walkable_static(&self, x: i32, y: i32) -> bool {
+        self.map()
+            .tile(x, y)
+            .is_some_and(|t| self.game.walkable_tile(t))
+    }
+
+    fn used(&self, id: &str) -> bool {
+        self.state.instances.get(id).is_some_and(|s| s.used)
+    }
+
+    fn mark_used(&mut self, id: &str) {
+        self.state.instances.entry(id.to_string()).or_default().used = true;
+    }
+
+    /// 這格有沒有擋路的實例；回傳擋路時要顯示的文字。
+    fn blocked_by_instance(&self, x: i32, y: i32) -> Option<Option<String>> {
+        for inst in self.map().instance_at(x, y) {
+            match &inst.kind {
+                InstanceKind::Npc(n) if n.solid => return Some(None),
+                InstanceKind::Chest(_) => return Some(None),
+                InstanceKind::Gate(g) if !self.check(&g.open_when) => {
+                    return Some(Some(
+                        g.blocked_text
+                            .clone()
+                            .unwrap_or_else(|| "前面過不去。".into()),
+                    ))
+                }
+                InstanceKind::Script(s)
+                    if s.trigger == Trigger::Interact && !(s.once && self.used(&inst.id)) =>
+                {
+                    return Some(None)
+                }
+                InstanceKind::Door(d) => {
+                    if let Some(k) = &d.locked_by {
+                        if !self.used(&inst.id) && self.item_count(k) == 0 {
+                            return Some(Some(format!(
+                                "門鎖住了。需要【{}】。",
+                                self.game.item_name(k)
+                            )));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// 這格現在能不能走（含實例）。
+    pub fn passable(&self, x: i32, y: i32) -> bool {
+        self.cell_walkable_static(x, y) && self.blocked_by_instance(x, y).is_none()
+    }
+
+    fn try_move(&mut self, x: i32, y: i32) {
+        if !self.cell_walkable_static(x, y) {
+            return;
+        }
+        if let Some(msg) = self.blocked_by_instance(x, y) {
+            if let Some(m) = msg {
+                self.toast(m);
+            }
+            return;
+        }
+        let from = (self.state.x, self.state.y);
+        self.state.x = x;
+        self.state.y = y;
+        self.state.steps += 1;
+        self.last_move = Some(Move {
+            from,
+            to: (x, y),
+            warped: false,
+        });
+        self.on_enter(x, y);
+    }
+
+    fn on_enter(&mut self, x: i32, y: i32) {
+        let insts: Vec<_> = self.map().instance_at(x, y).cloned().collect();
+        for inst in insts {
+            match &inst.kind {
+                InstanceKind::Door(d) => {
+                    if let Some(k) = &d.locked_by {
+                        if d.consume_key && !self.used(&inst.id) {
+                            self.remove_item(k, 1);
+                            self.mark_used(&inst.id);
+                            self.toast(format!("用掉了【{}】，門打開了。", self.game.item_name(k)));
+                        }
+                    }
+                    self.teleport(&d.door, &d.spawn);
+                    return;
+                }
+                InstanceKind::Script(s) if s.trigger == Trigger::Touch => {
+                    if s.once && self.used(&inst.id) {
+                        continue;
+                    }
+                    if s.once {
+                        self.mark_used(&inst.id);
+                    }
+                    for st in s.script.iter().rev() {
+                        self.queue.push_front(Action::Step(st.clone()));
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+        // 遇敵
+        let m = self.map();
+        let idx = m.index(x, y);
+        if let Some(zi) = m.zone_at.get(idx).copied().flatten() {
+            let zone = m.zones[zi].clone();
+            if !zone.encounters.is_empty() && self.rng.chance(zone.rate) {
+                let pick = self.rng.range(zone.encounters.len());
+                self.start_battle(&zone.encounters[pick]);
+            }
+        }
+    }
+
+    fn interact(&mut self, x: i32, y: i32) {
+        let insts: Vec<_> = self.map().instance_at(x, y).cloned().collect();
+        for inst in insts {
+            match &inst.kind {
+                InstanceKind::Npc(n) => {
+                    self.talk_to(n);
+                    return;
+                }
+                InstanceKind::Chest(c) => {
+                    if self.used(&inst.id) {
+                        self.toast("寶箱是空的。");
+                    } else {
+                        self.mark_used(&inst.id);
+                        self.add_item(&c.chest, c.count);
+                        let mut msg = format!("獲得了【{}】", self.game.item_name(&c.chest));
+                        if c.count > 1 {
+                            msg.push_str(&format!("×{}", c.count));
+                        }
+                        if c.gold > 0 {
+                            self.state.player.gold += c.gold;
+                            msg.push_str(&format!("和 {} 金幣", c.gold));
+                        }
+                        msg.push('！');
+                        self.toast(msg);
+                        self.refresh_quests(true);
+                    }
+                    return;
+                }
+                InstanceKind::Gate(g) if !self.check(&g.open_when) => {
+                    let t = g
+                        .blocked_text
+                        .clone()
+                        .unwrap_or_else(|| "前面過不去。".into());
+                    self.toast(t);
+                    return;
+                }
+                InstanceKind::Script(s) if s.trigger == Trigger::Interact => {
+                    if s.once && self.used(&inst.id) {
+                        continue;
+                    }
+                    if s.once {
+                        self.mark_used(&inst.id);
+                    }
+                    for st in s.script.iter().rev() {
+                        self.queue.push_front(Action::Step(st.clone()));
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn talk_to(&mut self, n: &NpcBlock) {
+        // talk 目標計數
+        let quests: Vec<(String, Quest)> = self
+            .game
+            .project
+            .quests
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (qid, q) in &quests {
+            if self.quest_state(qid) == QuestState::Active
+                && q.objectives
+                    .iter()
+                    .any(|o| o.talk.as_deref() == Some(&n.npc))
+            {
+                let p = self
+                    .state
+                    .quests
+                    .get_mut(qid)
+                    .expect("進行中的任務必有進度");
+                *p.counters.entry(format!("talk:{}", n.npc)).or_insert(0) += 1;
+            }
+        }
+        self.refresh_quests(true);
+        for (qid, q) in &quests {
+            if q.giver != n.npc {
+                continue;
+            }
+            match self.quest_state(qid) {
+                QuestState::NotStarted if self.check(&q.requires) => {
+                    self.queue.push_back(Action::OfferQuest(qid.clone()));
+                    return;
+                }
+                QuestState::Active => {
+                    if let Some(d) = &q.in_progress {
+                        self.queue.push_back(Action::Step(Step::Say {
+                            dialogue: d.clone(),
+                        }));
+                    } else {
+                        self.toast(format!("任務進行中：{}", q.name));
+                    }
+                    return;
+                }
+                QuestState::Ready => {
+                    if let Some(d) = &q.turn_in {
+                        self.queue.push_back(Action::Step(Step::Say {
+                            dialogue: d.clone(),
+                        }));
+                    }
+                    self.queue.push_back(Action::CompleteQuest(qid.clone()));
+                    return;
+                }
+                QuestState::Done => {
+                    if let Some(d) = &q.after {
+                        self.queue.push_back(Action::Step(Step::Say {
+                            dialogue: d.clone(),
+                        }));
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let pick = match &n.talk {
+            None => None,
+            Some(Talk::One(d)) => Some(d.clone()),
+            Some(Talk::Cases(cases)) => cases
+                .iter()
+                .find(|c| self.check(&c.when))
+                .map(|c| c.dialogue.clone()),
+        };
+        match pick {
+            Some(d) => self
+                .queue
+                .push_back(Action::Step(Step::Say { dialogue: d })),
+            None => {
+                let name = n.name.clone().unwrap_or_else(|| n.npc.clone());
+                self.toast(format!("{name}看著你。"));
+            }
+        }
+    }
+
+    // ───────────────────────── 指令執行 ─────────────────────────
+
+    /// 在探索模式下依序執行佇列，直到遇到會停下來的指令（對話、戰鬥）。
+    fn pump(&mut self) {
+        while matches!(self.mode, Mode::Explore) {
+            let Some(a) = self.queue.pop_front() else {
+                break;
+            };
+            self.run_action(a);
+        }
+    }
+
+    fn run_action(&mut self, a: Action) {
+        match a {
+            Action::Step(s) => self.run_step(s),
+            Action::OfferQuest(qid) => {
+                let Some(q) = self.game.project.quests.get(&qid).cloned() else {
+                    return;
+                };
+                self.open_dialogue(
+                    &q.offer,
+                    vec![
+                        ChoiceOption {
+                            label: q.accept_label().to_string(),
+                            action: ChoiceAction::AcceptQuest(qid.clone()),
+                        },
+                        ChoiceOption {
+                            label: q.decline_label().to_string(),
+                            action: ChoiceAction::DeclineQuest,
+                        },
+                    ],
+                );
+            }
+            Action::CompleteQuest(qid) => self.complete_quest(&qid),
+        }
+    }
+
+    fn run_step(&mut self, s: Step) {
+        match s {
+            Step::Say { dialogue } => {
+                let choices = self
+                    .game
+                    .project
+                    .dialogues
+                    .get(&dialogue)
+                    .map(|d| {
+                        d.choices
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, c)| self.check(&c.when))
+                            .map(|(i, c)| ChoiceOption {
+                                label: self.format(&c.label),
+                                action: ChoiceAction::Normal(i),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.open_dialogue(&dialogue, choices);
+            }
+            Step::Toast { text } => {
+                let t = self.format(&text);
+                self.toast(t);
+            }
+            Step::GiveItem { item, count } => {
+                self.add_item(&item, count);
+                self.refresh_quests(true);
+            }
+            Step::TakeItem { item, count } => {
+                self.remove_item(&item, count);
+                self.refresh_quests(true);
+            }
+            Step::GiveGold { amount } => self.state.player.gold += amount,
+            Step::TakeGold { amount } => {
+                self.state.player.gold = (self.state.player.gold - amount).max(0)
+            }
+            Step::SetFlag { flag, value } => {
+                self.state.flags.insert(flag, value);
+            }
+            Step::Teleport { map, spawn } => self.teleport(&map, &spawn),
+            Step::Battle { encounter } => self.start_battle(&encounter),
+            Step::Heal => self.state.player.hp = self.state.player.max_hp,
+            Step::If {
+                when,
+                then,
+                otherwise,
+            } => {
+                let branch = if self.check(&when) { then } else { otherwise };
+                for st in branch.into_iter().rev() {
+                    self.queue.push_front(Action::Step(st));
+                }
+            }
+        }
+    }
+
+    fn open_dialogue(&mut self, id: &str, choices: Vec<ChoiceOption>) {
+        if !self.game.project.dialogues.contains_key(id) {
+            return;
+        }
+        self.mode = Mode::Dialogue(DialogueView {
+            dialogue: id.to_string(),
+            line: 0,
+            choices,
+            cursor: 0,
+        });
+    }
+
+    fn dialogue_input(&mut self, input: Input) {
+        let showing = self.dialogue_showing_choices();
+        let Mode::Dialogue(v) = &mut self.mode else {
+            return;
+        };
+        let n_lines = self
+            .game
+            .project
+            .dialogues
+            .get(&v.dialogue)
+            .map(|d| d.lines.len())
+            .unwrap_or(0);
+        if showing {
+            match input {
+                Input::Up => v.cursor = (v.cursor + v.choices.len() - 1) % v.choices.len(),
+                Input::Down => v.cursor = (v.cursor + 1) % v.choices.len(),
+                Input::Confirm => {
+                    let opt = v.choices[v.cursor].clone();
+                    let did = v.dialogue.clone();
+                    self.mode = Mode::Explore;
+                    self.choose(&did, opt.action);
+                }
+                _ => {}
+            }
+            return;
+        }
+        if matches!(input, Input::Confirm | Input::Cancel) {
+            if v.line + 1 < n_lines {
+                v.line += 1;
+            } else {
+                self.mode = Mode::Explore;
+            }
+        }
+    }
+
+    fn choose(&mut self, dialogue: &str, action: ChoiceAction) {
+        match action {
+            ChoiceAction::Normal(i) => {
+                let Some(c) = self
+                    .game
+                    .project
+                    .dialogues
+                    .get(dialogue)
+                    .and_then(|d| d.choices.get(i))
+                    .cloned()
+                else {
+                    return;
+                };
+                let mut actions: Vec<Action> = c.actions.into_iter().map(Action::Step).collect();
+                if let Some(n) = c.next {
+                    actions.push(Action::Step(Step::Say { dialogue: n }));
+                }
+                for a in actions.into_iter().rev() {
+                    self.queue.push_front(a);
+                }
+            }
+            ChoiceAction::AcceptQuest(qid) => {
+                let Some(q) = self.game.project.quests.get(&qid).cloned() else {
+                    return;
+                };
+                self.state.quests.insert(
+                    qid.clone(),
+                    QuestProgress {
+                        state: QuestState::Active,
+                        counters: BTreeMap::new(),
+                    },
+                );
+                self.toast(format!("接下任務：{}", q.name));
+                for st in q.on_accept.into_iter().rev() {
+                    self.queue.push_front(Action::Step(st));
+                }
+                self.refresh_quests(true);
+            }
+            ChoiceAction::DeclineQuest => {}
+        }
+    }
+
+    fn complete_quest(&mut self, qid: &str) {
+        let Some(q) = self.game.project.quests.get(qid).cloned() else {
+            return;
+        };
+        if self.quest_state(qid) != QuestState::Ready {
+            return;
+        }
+        if q.take_items {
+            for o in &q.objectives {
+                if let Some(i) = &o.collect {
+                    self.remove_item(i, o.count);
+                }
+            }
+        }
+        if let Some(p) = self.state.quests.get_mut(qid) {
+            p.state = QuestState::Done;
+        }
+        self.toast(format!("任務完成：{}", q.name));
+        let r = &q.rewards;
+        if r.gold > 0 {
+            self.state.player.gold += r.gold;
+            self.toast(format!("獲得 {} 金幣", r.gold));
+        }
+        for s in &r.items {
+            self.add_item(&s.item, s.count);
+            self.toast(format!(
+                "獲得了【{}】×{}",
+                self.game.item_name(&s.item),
+                s.count
+            ));
+        }
+        if r.exp > 0 {
+            for m in self.gain_exp(r.exp) {
+                self.toast(m);
+            }
+        }
+        for st in q.on_complete.into_iter().rev() {
+            self.queue.push_front(Action::Step(st));
+        }
+    }
+
+    /// 更新任務狀態：目標全部達成 → ready；collect 道具不足 → 回到 active。
+    fn refresh_quests(&mut self, announce: bool) {
+        let ids: Vec<String> = self.game.project.quests.keys().cloned().collect();
+        for qid in ids {
+            let q = self.game.project.quests[&qid].clone();
+            let st = self.quest_state(&qid);
+            if st != QuestState::Active && st != QuestState::Ready {
+                continue;
+            }
+            let done = q.objectives.iter().all(|o| {
+                let (c, n) = self.objective_progress(&qid, o);
+                c >= n
+            });
+            let new = if done {
+                QuestState::Ready
+            } else {
+                QuestState::Active
+            };
+            if new != st {
+                if let Some(p) = self.state.quests.get_mut(&qid) {
+                    p.state = new;
+                }
+                if new == QuestState::Ready && announce {
+                    self.toast(format!("任務目標完成：{}（回去找委託人）", q.name));
+                }
+            }
+        }
+    }
+
+    pub fn add_item(&mut self, id: &str, n: u32) {
+        *self.state.inventory.entry(id.to_string()).or_insert(0) += n;
+    }
+
+    pub fn remove_item(&mut self, id: &str, n: u32) {
+        let e = self.state.inventory.entry(id.to_string()).or_insert(0);
+        *e = e.saturating_sub(n);
+        if *e == 0 {
+            self.state.inventory.remove(id);
+            let p = &mut self.state.player;
+            if p.weapon.as_deref() == Some(id) {
+                p.weapon = None;
+            }
+            if p.armor.as_deref() == Some(id) {
+                p.armor = None;
+            }
+        }
+    }
+
+    fn teleport(&mut self, map: &str, spawn: &str) {
+        let Some(m) = self.game.maps.get(map) else {
+            return;
+        };
+        let Some(&(x, y)) = m.spawns.get(spawn).or_else(|| m.spawns.get("default")) else {
+            return;
+        };
+        let from = (self.state.x, self.state.y);
+        self.state.map = map.to_string();
+        self.state.x = x;
+        self.state.y = y;
+        self.last_move = Some(Move {
+            from,
+            to: (x, y),
+            warped: true,
+        });
+        let name = self.map().name.clone();
+        self.toast(name);
+    }
+
+    /// 增加經驗值，回傳升級訊息。
+    pub fn gain_exp(&mut self, amount: i64) -> Vec<String> {
+        let mut msgs = Vec::new();
+        self.state.player.exp += amount;
+        let g = self.game.project.config.growth.clone();
+        loop {
+            let need = self.exp_to_next();
+            if self.state.player.exp < need {
+                break;
+            }
+            let p = &mut self.state.player;
+            p.exp -= need;
+            p.level += 1;
+            p.max_hp += g.hp;
+            p.attack += g.attack;
+            p.defense += g.defense;
+            p.hp = p.max_hp;
+            msgs.push(format!("{}升到了 {} 級！", p.name, p.level));
+        }
+        msgs
+    }
+
+    // ───────────────────────── 選單 ─────────────────────────
+
+    fn menu_input(&mut self, input: Input) {
+        let list = self.inventory_list();
+        let Mode::Menu(m) = &mut self.mode else {
+            return;
+        };
+        match input {
+            Input::Cancel => self.mode = Mode::Explore,
+            Input::Up if !list.is_empty() => m.cursor = (m.cursor + list.len() - 1) % list.len(),
+            Input::Down if !list.is_empty() => m.cursor = (m.cursor + 1) % list.len(),
+            Input::Confirm => {
+                if let Some((id, _, _, _)) = list.get(m.cursor) {
+                    let id = id.clone();
+                    if let Some(msg) = self.use_item(&id, false) {
+                        self.toast(msg);
+                    }
+                    let len = self.inventory_list().len();
+                    if let Mode::Menu(m) = &mut self.mode {
+                        if m.cursor >= len {
+                            m.cursor = len.saturating_sub(1);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// 使用或裝備道具，回傳訊息。in_battle 時不能換裝備。
+    pub fn use_item(&mut self, id: &str, in_battle: bool) -> Option<String> {
+        let item = self.game.project.items.get(id)?.clone();
+        if self.item_count(id) == 0 {
+            return None;
+        }
+        match item.kind {
+            ItemKind::Consumable => {
+                let p = &self.state.player;
+                if item.heal > 0 && p.hp >= p.max_hp {
+                    return Some("HP 已經是滿的。".into());
+                }
+                let before = p.hp;
+                let p = &mut self.state.player;
+                p.hp = (p.hp + item.heal).min(p.max_hp);
+                let healed = p.hp - before;
+                self.remove_item(id, 1);
+                self.refresh_quests(true);
+                Some(format!("使用了{}，回復 {healed} HP。", item.name))
+            }
+            ItemKind::Weapon | ItemKind::Armor if !in_battle => {
+                let p = &mut self.state.player;
+                let slot = if item.kind == ItemKind::Weapon {
+                    &mut p.weapon
+                } else {
+                    &mut p.armor
+                };
+                if slot.as_deref() == Some(id) {
+                    *slot = None;
+                    Some(format!("卸下了{}。", item.name))
+                } else {
+                    *slot = Some(id.to_string());
+                    Some(format!("裝備了{}！", item.name))
+                }
+            }
+            ItemKind::Weapon | ItemKind::Armor => Some("戰鬥中不能換裝備。".into()),
+            _ => Some(format!("{}現在用不到。", item.name)),
+        }
+    }
+
+    // ───────────────────────── 戰鬥（細節在 battle.rs） ─────────────────────────
+
+    fn start_battle(&mut self, encounter: &str) {
+        let Some(enc) = self.game.project.encounters.get(encounter).cloned() else {
+            return;
+        };
+        let Some(enemy) = enc
+            .enemies
+            .first()
+            .and_then(|e| self.game.project.enemies.get(e))
+            .cloned()
+        else {
+            return;
+        };
+        self.mode = Mode::Battle(Box::new(Battle::new(encounter, &enc, &enemy)));
+    }
+
+    fn battle_input(&mut self, input: Input) {
+        let Mode::Battle(b) = std::mem::replace(&mut self.mode, Mode::Explore) else {
+            return;
+        };
+        let mut b = *b;
+        let outcome = battle::handle_input(self, &mut b, input);
+        match outcome {
+            battle::Outcome::Continue => self.mode = Mode::Battle(Box::new(b)),
+            battle::Outcome::Won => self.finish_win(&b),
+            battle::Outcome::Lost => self.finish_loss(),
+            battle::Outcome::Escaped => self.mode = Mode::Explore,
+        }
+    }
+
+    fn finish_win(&mut self, b: &Battle) {
+        self.state.battles_won += 1;
+        let ids: Vec<String> = self.state.quests.keys().cloned().collect();
+        for qid in ids {
+            let Some(q) = self.game.project.quests.get(&qid) else {
+                continue;
+            };
+            let counts = q
+                .objectives
+                .iter()
+                .any(|o| o.defeat.as_deref() == Some(&b.enemy.id));
+            let p = self.state.quests.get_mut(&qid).expect("剛取出的鍵必存在");
+            if counts && p.state == QuestState::Active {
+                *p.counters.entry(b.enemy.id.clone()).or_insert(0) += 1;
+            }
+        }
+        self.refresh_quests(true);
+        for st in b.on_win.iter().rev() {
+            self.queue.push_front(Action::Step(st.clone()));
+        }
+        self.mode = Mode::Explore;
+    }
+
+    fn finish_loss(&mut self) {
+        let start = self.game.project.config.start.clone();
+        self.queue.clear();
+        self.teleport(&start.map, &start.spawn);
+        let p = &mut self.state.player;
+        p.hp = p.max_hp;
+        p.gold /= 2;
+        self.toast("你被救回了村子，金錢少了一半……");
+        self.mode = Mode::Explore;
+    }
+
+    pub(crate) fn rng(&mut self) -> &mut Rng {
+        &mut self.rng
+    }
+
+    // ───────────────────────── 輔助：尋路（測試與自動走路用） ─────────────────────────
+
+    /// 找一條走到 (tx, ty) 的路，回傳方向輸入。只考慮目前可通行的格子。
+    pub fn path_to(&self, tx: i32, ty: i32) -> Option<Vec<Input>> {
+        let m = self.map();
+        let start = (self.state.x, self.state.y);
+        if start == (tx, ty) {
+            return Some(Vec::new());
+        }
+        let mut prev: BTreeMap<(i32, i32), ((i32, i32), Input)> = BTreeMap::new();
+        let mut q = VecDeque::from([start]);
+        let dirs = [
+            (Input::Up, 0, -1),
+            (Input::Down, 0, 1),
+            (Input::Left, -1, 0),
+            (Input::Right, 1, 0),
+        ];
+        while let Some(cur) = q.pop_front() {
+            for (inp, dx, dy) in dirs {
+                let nx = (cur.0 + dx, cur.1 + dy);
+                if !m.in_bounds(nx.0, nx.1) || prev.contains_key(&nx) || nx == start {
+                    continue;
+                }
+                if !self.passable(nx.0, nx.1) {
+                    continue;
+                }
+                prev.insert(nx, (cur, inp));
+                if nx == (tx, ty) {
+                    let mut path = Vec::new();
+                    let mut c = nx;
+                    while c != start {
+                        let (p, i) = prev[&c];
+                        path.push(i);
+                        c = p;
+                    }
+                    path.reverse();
+                    return Some(path);
+                }
+                q.push_back(nx);
+            }
+        }
+        None
+    }
+}
