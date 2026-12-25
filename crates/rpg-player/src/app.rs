@@ -1,0 +1,1234 @@
+//! 遊戲主迴圈：輸入、熱重載、畫面。
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
+
+use macroquad::prelude::*;
+use rpg_core::battle::{battle_items, COMMANDS};
+use rpg_core::{BattlePhase, Engine, Facing, Input, Mode};
+use rpg_schema::model::QuestState;
+use rpg_schema::{compile, template_project, validate, InstanceKind, Project};
+
+use crate::assets::{Assets, Sprite, FONT_BYTES};
+
+/// 邏輯解析度。
+const VW: f32 = 640.0;
+const VH: f32 = 360.0;
+/// 一格的邏輯大小（16 px 像素圖放大 2 倍）。
+const T: f32 = 32.0;
+const MOVE_SECONDS: f32 = 0.13;
+
+pub enum Source {
+    #[cfg(not(target_arch = "wasm32"))]
+    Dir(PathBuf),
+    #[cfg(not(target_arch = "wasm32"))]
+    Bundle(Box<Project>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Builtin,
+    #[cfg(target_arch = "wasm32")]
+    Web,
+}
+
+// ───────────────────────── 畫面座標換算與繪圖工具 ─────────────────────────
+
+struct Ui {
+    font: Font,
+    scale: f32,
+    ox: f32,
+    oy: f32,
+}
+
+const INK: Color = Color::new(0.96, 0.96, 0.96, 1.0);
+const DIM: Color = Color::new(0.75, 0.78, 0.85, 1.0);
+const PANEL: Color = Color::new(0.10, 0.11, 0.20, 0.94);
+const EDGE: Color = Color::new(0.58, 0.69, 0.76, 1.0);
+const GOLD: Color = Color::new(1.0, 0.80, 0.46, 1.0);
+const RED: Color = Color::new(0.85, 0.27, 0.33, 1.0);
+const GREEN: Color = Color::new(0.45, 0.85, 0.45, 1.0);
+
+impl Ui {
+    fn begin(&mut self) {
+        let (sw, sh) = (screen_width(), screen_height());
+        self.scale = (sw / VW).min(sh / VH);
+        self.ox = (sw - VW * self.scale) / 2.0;
+        self.oy = (sh - VH * self.scale) / 2.0;
+    }
+    fn sx(&self, x: f32) -> f32 {
+        self.ox + x * self.scale
+    }
+    fn sy(&self, y: f32) -> f32 {
+        self.oy + y * self.scale
+    }
+    fn to_logical(&self, p: Vec2) -> Vec2 {
+        vec2((p.x - self.ox) / self.scale, (p.y - self.oy) / self.scale)
+    }
+    fn rect(&self, x: f32, y: f32, w: f32, h: f32, c: Color) {
+        draw_rectangle(self.sx(x), self.sy(y), w * self.scale, h * self.scale, c);
+    }
+    fn frame(&self, x: f32, y: f32, w: f32, h: f32) {
+        self.rect(x, y, w, h, PANEL);
+        draw_rectangle_lines(
+            self.sx(x),
+            self.sy(y),
+            w * self.scale,
+            h * self.scale,
+            (2.0 * self.scale).max(1.0),
+            EDGE,
+        );
+    }
+    fn circle(&self, x: f32, y: f32, r: f32, c: Color) {
+        draw_circle(self.sx(x), self.sy(y), r * self.scale, c);
+    }
+    fn px(&self, size: f32) -> u16 {
+        (size * self.scale).round().clamp(6.0, 200.0) as u16
+    }
+    /// y 是文字頂端。
+    fn text(&self, s: &str, x: f32, y: f32, size: f32, c: Color) {
+        let px = self.px(size);
+        draw_text_ex(
+            s,
+            self.sx(x).round(),
+            (self.sy(y) + px as f32 * 0.82).round(),
+            TextParams {
+                font: Some(&self.font),
+                font_size: px,
+                color: c,
+                ..Default::default()
+            },
+        );
+    }
+    fn text_shadow(&self, s: &str, x: f32, y: f32, size: f32, c: Color) {
+        self.text(
+            s,
+            x + 1.0,
+            y + 1.0,
+            size,
+            Color::new(0.0, 0.0, 0.0, 0.7 * c.a),
+        );
+        self.text(s, x, y, size, c);
+    }
+    fn measure(&self, s: &str, size: f32) -> f32 {
+        measure_text(s, Some(&self.font), self.px(size), 1.0).width / self.scale
+    }
+    fn text_center(&self, s: &str, cx: f32, y: f32, size: f32, c: Color) {
+        let w = self.measure(s, size);
+        self.text_shadow(s, cx - w / 2.0, y, size, c);
+    }
+    /// 依寬度換行（逐字，適合中文）。
+    fn wrap(&self, s: &str, size: f32, max_w: f32) -> Vec<String> {
+        let mut lines = Vec::new();
+        for para in s.split('\n') {
+            let mut cur = String::new();
+            for ch in para.chars() {
+                cur.push(ch);
+                if self.measure(&cur, size) > max_w {
+                    cur.pop();
+                    lines.push(std::mem::take(&mut cur));
+                    cur.push(ch);
+                }
+            }
+            lines.push(cur);
+        }
+        lines
+    }
+    fn sprite(&self, s: &Sprite, x: f32, y: f32, w: f32, h: f32, tint: Color) {
+        match s {
+            Sprite::Texture(t) => draw_texture_ex(
+                t,
+                self.sx(x).floor(),
+                self.sy(y).floor(),
+                tint,
+                DrawTextureParams {
+                    dest_size: Some(vec2((w * self.scale).ceil(), (h * self.scale).ceil())),
+                    ..Default::default()
+                },
+            ),
+            Sprite::Placeholder(c, label) => {
+                let inset = w * 0.08;
+                self.rect(x + inset, y + inset, w - inset * 2.0, h - inset * 2.0, *c);
+                let size = (h * 0.38).max(8.0);
+                let tw = self.measure(label, size);
+                self.text(
+                    label,
+                    x + (w - tw) / 2.0,
+                    y + (h - size) / 2.0 - 1.0,
+                    size,
+                    INK,
+                );
+            }
+        }
+    }
+    fn bar(&self, x: f32, y: f32, w: f32, h: f32, frac: f32, c: Color) {
+        self.rect(x, y, w, h, Color::new(0.0, 0.0, 0.0, 0.6));
+        self.rect(
+            x + 1.0,
+            y + 1.0,
+            (w - 2.0) * frac.clamp(0.0, 1.0),
+            h - 2.0,
+            c,
+        );
+    }
+}
+
+// ───────────────────────── 輸入 ─────────────────────────
+
+#[derive(Default)]
+struct Pad {
+    seen_touch: bool,
+    held: [bool; 6],
+    prev: [bool; 6],
+}
+
+const PAD_INPUTS: [Input; 6] = [
+    Input::Up,
+    Input::Down,
+    Input::Left,
+    Input::Right,
+    Input::Confirm,
+    Input::Cancel,
+];
+
+impl Pad {
+    fn buttons() -> [(f32, f32, f32); 6] {
+        // (x, y, 半徑)
+        [
+            (78.0, 262.0, 20.0),
+            (78.0, 322.0, 20.0),
+            (48.0, 292.0, 20.0),
+            (108.0, 292.0, 20.0),
+            (590.0, 292.0, 26.0),
+            (536.0, 318.0, 20.0),
+        ]
+    }
+
+    fn update(&mut self, ui: &Ui) {
+        self.prev = self.held;
+        self.held = [false; 6];
+        let ts = touches();
+        if !ts.is_empty() {
+            self.seen_touch = true;
+        }
+        for t in ts {
+            if matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                continue;
+            }
+            let p = ui.to_logical(t.position);
+            for (i, (x, y, r)) in Self::buttons().iter().enumerate() {
+                if (p.x - x).powi(2) + (p.y - y).powi(2) <= (r * 1.4).powi(2) {
+                    self.held[i] = true;
+                }
+            }
+        }
+    }
+
+    fn pressed(&self, i: usize) -> bool {
+        self.held[i] && !self.prev[i]
+    }
+
+    fn draw(&self, ui: &Ui) {
+        if !self.seen_touch {
+            return;
+        }
+        let labels = ["▲", "▼", "◀", "▶", "A", "B"];
+        for (i, (x, y, r)) in Self::buttons().iter().enumerate() {
+            let a = if self.held[i] { 0.55 } else { 0.28 };
+            ui.circle(*x, *y, *r, Color::new(1.0, 1.0, 1.0, a));
+            let w = ui.measure(labels[i], 16.0);
+            ui.text(
+                labels[i],
+                x - w / 2.0,
+                y - 9.0,
+                16.0,
+                Color::new(0.1, 0.1, 0.2, 0.9),
+            );
+        }
+    }
+}
+
+fn key_pressed(keys: &[KeyCode]) -> bool {
+    keys.iter().any(|k| is_key_pressed(*k))
+}
+fn key_down(keys: &[KeyCode]) -> bool {
+    keys.iter().any(|k| is_key_down(*k))
+}
+
+const KEYS: [&[KeyCode]; 6] = [
+    &[KeyCode::Up, KeyCode::W],
+    &[KeyCode::Down, KeyCode::S],
+    &[KeyCode::Left, KeyCode::A],
+    &[KeyCode::Right, KeyCode::D],
+    &[KeyCode::Space, KeyCode::Enter, KeyCode::Z, KeyCode::KpEnter],
+    &[KeyCode::Escape, KeyCode::X, KeyCode::Backspace],
+];
+
+// ───────────────────────── App ─────────────────────────
+
+struct Anim {
+    from: Vec2,
+    to: Vec2,
+    t: f32,
+}
+
+enum Screen {
+    Title { cursor: usize },
+    Playing,
+}
+
+struct App {
+    ui: Ui,
+    assets: Assets,
+    engine: Option<Engine>,
+    project: Option<Project>,
+    screen: Screen,
+    anim: Option<Anim>,
+    move_cooldown: f32,
+    /// 補間中按下的方向，補間結束後執行（避免快速點按被吃掉）。
+    queued_dir: Option<Input>,
+    banner: Vec<String>,
+    pad: Pad,
+    enemy_flash: f32,
+    player_flash: f32,
+    time: f32,
+    #[cfg(not(target_arch = "wasm32"))]
+    dir: Option<PathBuf>,
+    #[cfg(not(target_arch = "wasm32"))]
+    watch: Option<crate::watch::Watch>,
+    #[cfg(not(target_arch = "wasm32"))]
+    reload_at: Option<f32>,
+    #[cfg(not(target_arch = "wasm32"))]
+    save_path: PathBuf,
+}
+
+fn seed() -> u64 {
+    (macroquad::miniquad::date::now() * 1000.0) as u64
+}
+
+impl App {
+    fn start_new(&mut self) {
+        if let Some(p) = &self.project {
+            self.engine = Some(Engine::new(compile(p), seed()));
+            self.anim = None;
+            self.screen = Screen::Playing;
+            if let Some(e) = &mut self.engine {
+                let name = e.map().name.clone();
+                e.toast(name);
+            }
+        }
+    }
+
+    fn set_project(&mut self, p: Project) {
+        let report = validate(&p);
+        if report.ok() {
+            self.banner.clear();
+            if let Some(e) = &mut self.engine {
+                e.reload(compile(&p));
+                e.toast("已套用變更");
+            }
+            self.project = Some(p);
+        } else {
+            self.banner = issues_to_lines(&report.errors);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn reload_from_disk(&mut self) {
+        let Some(dir) = self.dir.clone() else {
+            return;
+        };
+        match Project::load_dir(&dir) {
+            Ok(p) => self.set_project(p),
+            Err(errors) => self.banner = issues_to_lines(&errors),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_exists(&self) -> bool {
+        self.save_path.is_file()
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn save_exists(&self) -> bool {
+        false
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save(&mut self) {
+        let Some(e) = &mut self.engine else {
+            return;
+        };
+        if !matches!(e.mode, Mode::Explore) {
+            e.toast("現在不能存檔");
+            return;
+        }
+        match std::fs::write(&self.save_path, e.state.to_json()) {
+            Ok(_) => e.toast("已存檔（F9 讀檔）"),
+            Err(err) => e.toast(format!("存檔失敗：{err}")),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn load(&mut self) -> bool {
+        let Some(p) = &self.project else {
+            return false;
+        };
+        let Ok(text) = std::fs::read_to_string(&self.save_path) else {
+            return false;
+        };
+        match rpg_core::SaveState::from_json(&text) {
+            Ok(s) => {
+                let mut e = Engine::from_save(compile(p), s, seed());
+                e.toast("已讀取存檔");
+                self.engine = Some(e);
+                self.anim = None;
+                self.screen = Screen::Playing;
+                true
+            }
+            Err(err) => {
+                self.banner = vec![err];
+                false
+            }
+        }
+    }
+
+    fn update(&mut self) {
+        let dt = get_frame_time().min(0.1);
+        self.time += dt;
+        self.pad.update(&self.ui);
+        self.enemy_flash = (self.enemy_flash - dt).max(0.0);
+        self.player_flash = (self.player_flash - dt).max(0.0);
+        self.move_cooldown = (self.move_cooldown - dt).max(0.0);
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(w) = &self.watch {
+                let (any, png) = w.poll();
+                if png {
+                    self.assets.clear();
+                }
+                if any {
+                    self.reload_at = Some(self.time + 0.2);
+                }
+            }
+            if self.reload_at.is_some_and(|t| self.time >= t) {
+                self.reload_at = None;
+                self.reload_from_disk();
+            }
+            if is_key_pressed(KeyCode::F5) {
+                self.save();
+            }
+            if is_key_pressed(KeyCode::F9) {
+                self.load();
+            }
+        }
+
+        let pressed: Vec<Input> = (0..6)
+            .filter(|i| key_pressed(KEYS[*i]) || self.pad.pressed(*i))
+            .map(|i| PAD_INPUTS[i])
+            .collect();
+
+        let n = if self.save_exists() { 2 } else { 1 };
+        if let Screen::Title { cursor } = &mut self.screen {
+            let mut choose = None;
+            for inp in &pressed {
+                match inp {
+                    Input::Up => *cursor = (*cursor + n - 1) % n,
+                    Input::Down => *cursor = (*cursor + 1) % n,
+                    Input::Confirm => choose = Some(*cursor),
+                    _ => {}
+                }
+            }
+            match choose {
+                Some(0) => self.start_new(),
+                #[cfg(not(target_arch = "wasm32"))]
+                Some(1) if !self.load() => self.start_new(),
+                _ => {}
+            }
+            return;
+        }
+
+        // 移動補間
+        if let Some(a) = &mut self.anim {
+            a.t += dt / MOVE_SECONDS;
+            if a.t >= 1.0 {
+                self.anim = None;
+            }
+        }
+
+        let Some(e) = &mut self.engine else {
+            return;
+        };
+        e.tick(dt);
+        let exploring = matches!(e.mode, Mode::Explore);
+        let mut inputs = pressed.clone();
+        if exploring {
+            if let Some(d) = inputs.iter().copied().find(|i| i.facing().is_some()) {
+                self.queued_dir = Some(d);
+            }
+            inputs.retain(|i| i.facing().is_none());
+            if self.anim.is_none() {
+                let held = (0..4).find(|i| key_down(KEYS[*i]) || self.pad.held[*i]);
+                let dir = match (self.queued_dir.take(), held) {
+                    (Some(d), _) => Some(d),
+                    (None, Some(i)) if self.move_cooldown <= 0.0 => Some(PAD_INPUTS[i]),
+                    _ => None,
+                };
+                if let Some(d) = dir {
+                    inputs.insert(0, d);
+                }
+            }
+        } else {
+            self.queued_dir = None;
+        }
+        if !inputs.is_empty() && std::env::var("RPG_DEBUG").is_ok() {
+            eprintln!(
+                "inputs {:?} pos {:?} anim {}",
+                inputs,
+                (e.state.x, e.state.y),
+                self.anim.is_some()
+            );
+        }
+        for inp in inputs {
+            let before_flash = match &e.mode {
+                Mode::Battle(b) => (b.enemy.hp, e.state.player.hp),
+                _ => (0, e.state.player.hp),
+            };
+            let pos_before = (e.state.x, e.state.y);
+            e.press(inp);
+            if let Mode::Battle(b) = &e.mode {
+                if b.enemy.hp < before_flash.0 {
+                    self.enemy_flash = 0.35;
+                }
+                if e.state.player.hp < before_flash.1 {
+                    self.player_flash = 0.35;
+                }
+            }
+            if let Some(m) = e.last_move.take() {
+                if !m.warped {
+                    self.anim = Some(Anim {
+                        from: vec2(m.from.0 as f32, m.from.1 as f32),
+                        to: vec2(m.to.0 as f32, m.to.1 as f32),
+                        t: 0.0,
+                    });
+                } else {
+                    self.anim = None;
+                }
+            } else if inp.facing().is_some()
+                && matches!(e.mode, Mode::Explore)
+                && pos_before == (e.state.x, e.state.y)
+            {
+                self.move_cooldown = 0.12;
+            }
+        }
+    }
+
+    // ───────────────────────── 繪圖 ─────────────────────────
+
+    fn draw(&mut self) {
+        clear_background(BLACK);
+        self.ui.begin();
+        self.ui
+            .rect(0.0, 0.0, VW, VH, Color::new(0.07, 0.07, 0.12, 1.0));
+        match self.screen {
+            Screen::Title { cursor } => self.draw_title(cursor),
+            Screen::Playing => {
+                if self.engine.is_some() {
+                    let battle =
+                        matches!(self.engine.as_ref().map(|e| &e.mode), Some(Mode::Battle(_)));
+                    if battle {
+                        self.draw_battle();
+                    } else {
+                        self.draw_world();
+                        self.draw_hud();
+                        self.draw_dialogue();
+                        self.draw_menu();
+                    }
+                    self.draw_toasts();
+                }
+            }
+        }
+        self.pad.draw(&self.ui);
+        self.draw_banner();
+        // 黑邊外蓋，避免地圖畫出邏輯畫面
+        let (sw, sh) = (screen_width(), screen_height());
+        let u = &self.ui;
+        draw_rectangle(0.0, 0.0, u.ox, sh, BLACK);
+        draw_rectangle(sw - u.ox, 0.0, u.ox + 1.0, sh, BLACK);
+        draw_rectangle(0.0, 0.0, sw, u.oy, BLACK);
+        draw_rectangle(0.0, sh - u.oy, sw, u.oy + 1.0, BLACK);
+    }
+
+    fn draw_title(&mut self, cursor: usize) {
+        // 背景：用範例圖塊鋪一片草地
+        let grass = self.assets.get("grass");
+        let tree = self.assets.get("tree");
+        let u = &self.ui;
+        for y in 0..12 {
+            for x in 0..20 {
+                let s = if (x * 7 + y * 3) % 11 == 0 {
+                    &tree
+                } else {
+                    &grass
+                };
+                u.sprite(
+                    s,
+                    x as f32 * T,
+                    y as f32 * T,
+                    T,
+                    T,
+                    Color::new(0.55, 0.55, 0.65, 1.0),
+                );
+            }
+        }
+        let title = self
+            .project
+            .as_ref()
+            .map(|p| p.config.title.clone())
+            .unwrap_or_else(|| "AI RPG Engine".into());
+        let bob = (self.time * 2.0).sin() * 3.0;
+        u.text_center(&title, VW / 2.0, 70.0 + bob, 44.0, GOLD);
+        u.text_center("AI 優先 RPG 引擎　v0.1", VW / 2.0, 128.0, 16.0, DIM);
+        let hero = self.assets.get("hero_down");
+        let slime = self.assets.get("enemy_slime");
+        let elder = self.assets.get("npc_elder");
+        let u = &self.ui;
+        u.sprite(&elder, 220.0, 160.0, 48.0, 48.0, WHITE);
+        u.sprite(&hero, 296.0, 160.0 + bob.abs(), 48.0, 48.0, WHITE);
+        u.sprite(&slime, 372.0, 166.0 - bob.abs() * 0.5, 48.0, 48.0, WHITE);
+        let mut opts = vec!["新遊戲"];
+        if self.save_exists() {
+            opts.push("繼續遊戲");
+        }
+        for (i, o) in opts.iter().enumerate() {
+            let y = 236.0 + i as f32 * 30.0;
+            let c = if i == cursor { GOLD } else { INK };
+            let label = if i == cursor {
+                format!("▶ {o}")
+            } else {
+                o.to_string()
+            };
+            u.text_center(&label, VW / 2.0, y, 20.0, c);
+        }
+        u.text_center("方向鍵選擇　Enter／Space 確定", VW / 2.0, 322.0, 13.0, DIM);
+    }
+
+    fn camera(&self, e: &Engine) -> Vec2 {
+        let m = e.map();
+        let p = self.player_pos(e);
+        let (mw, mh) = (m.width as f32 * T, m.height as f32 * T);
+        let cx = if mw <= VW {
+            -(VW - mw) / 2.0
+        } else {
+            (p.x * T + T / 2.0 - VW / 2.0).clamp(0.0, mw - VW)
+        };
+        let cy = if mh <= VH {
+            -(VH - mh) / 2.0
+        } else {
+            (p.y * T + T / 2.0 - VH / 2.0).clamp(0.0, mh - VH)
+        };
+        vec2(cx, cy)
+    }
+
+    fn player_pos(&self, e: &Engine) -> Vec2 {
+        match &self.anim {
+            Some(a) => a.from.lerp(a.to, a.t.clamp(0.0, 1.0)),
+            None => vec2(e.state.x as f32, e.state.y as f32),
+        }
+    }
+
+    fn draw_world(&mut self) {
+        let Some(e) = &self.engine else {
+            return;
+        };
+        let cam = self.camera(e);
+        let m = e.map().clone();
+        let tiles = e.game.tiles.clone();
+        // 圖塊
+        let mut draws: Vec<(f32, f32, String, Color)> = Vec::new();
+        for y in 0..m.height {
+            for x in 0..m.width {
+                let px = x as f32 * T - cam.x;
+                let py = y as f32 * T - cam.y;
+                if px < -T || py < -T || px > VW || py > VH {
+                    continue;
+                }
+                let name = m.cells[m.index(x, y)].clone();
+                let sprite = tiles.get(&name).map(|t| t.sprite.clone()).unwrap_or(name);
+                draws.push((px, py, sprite, WHITE));
+            }
+        }
+        // 實例
+        let mut actors: Vec<(f32, f32, String)> = Vec::new();
+        for inst in &m.instances {
+            let used = e.state.instances.get(&inst.id).is_some_and(|s| s.used);
+            let name = match &inst.kind {
+                InstanceKind::Npc(n) => {
+                    Some(n.sprite.clone().unwrap_or_else(|| format!("npc_{}", n.npc)))
+                }
+                InstanceKind::Chest(_) => Some(if used {
+                    "chest_open".into()
+                } else {
+                    "chest_closed".into()
+                }),
+                InstanceKind::Door(d) => Some(d.sprite.clone().unwrap_or_else(|| "door".into())),
+                InstanceKind::Gate(g) => {
+                    if e.check(&g.open_when) {
+                        None
+                    } else {
+                        Some(g.sprite.clone().unwrap_or_else(|| "gate_closed".into()))
+                    }
+                }
+                InstanceKind::Script(s) => {
+                    if s.once && used {
+                        None
+                    } else {
+                        s.sprite.clone()
+                    }
+                }
+            };
+            if let Some(n) = name {
+                actors.push((inst.x as f32 * T - cam.x, inst.y as f32 * T - cam.y, n));
+            }
+        }
+        let pp = self.player_pos(e);
+        let facing = match e.state.facing {
+            Facing::Up => "up",
+            Facing::Down => "down",
+            Facing::Left => "left",
+            Facing::Right => "right",
+        };
+        let base = e.state.player.sprite.clone();
+        let hop = if self.anim.is_some() { -2.0 } else { 0.0 };
+        let player = (pp.x * T - cam.x, pp.y * T - cam.y + hop);
+        for (x, y, s, c) in draws {
+            let sp = self.assets.get(&s);
+            self.ui.sprite(&sp, x, y, T, T, c);
+        }
+        for (x, y, s) in actors {
+            let sp = self.assets.get(&s);
+            self.ui.sprite(&sp, x, y, T, T, WHITE);
+        }
+        let directional = format!("{base}_{facing}");
+        let sp = if self.assets.exists(&directional) {
+            self.assets.get(&directional)
+        } else {
+            self.assets.get(&base)
+        };
+        self.ui.sprite(&sp, player.0, player.1, T, T, WHITE);
+    }
+
+    fn draw_hud(&mut self) {
+        let Some(e) = &self.engine else {
+            return;
+        };
+        let u = &self.ui;
+        let p = &e.state.player;
+        u.frame(6.0, 6.0, 176.0, 44.0);
+        u.text(
+            &format!("{}  Lv {}", p.name, p.level),
+            14.0,
+            10.0,
+            13.0,
+            INK,
+        );
+        u.text(&format!("金 {}", p.gold), 120.0, 10.0, 13.0, GOLD);
+        u.bar(
+            14.0,
+            30.0,
+            110.0,
+            10.0,
+            p.hp as f32 / p.max_hp.max(1) as f32,
+            GREEN,
+        );
+        u.text(&format!("{}/{}", p.hp, p.max_hp), 130.0, 27.0, 12.0, INK);
+        // 任務追蹤
+        let quests = e.quest_list();
+        let active: Vec<_> = quests
+            .iter()
+            .filter(|(_, s, _)| matches!(s, QuestState::Active | QuestState::Ready))
+            .collect();
+        if let Some((name, st, prog)) = active.first() {
+            let line2 = if *st == QuestState::Ready {
+                "目標完成，回去回報！".to_string()
+            } else {
+                prog.clone()
+            };
+            let w = u.measure(name, 13.0).max(u.measure(&line2, 12.0)) + 20.0;
+            u.frame(VW - w - 6.0, 6.0, w, 44.0);
+            u.text(name, VW - w + 4.0, 10.0, 13.0, GOLD);
+            let c = if *st == QuestState::Ready { GREEN } else { INK };
+            u.text(&line2, VW - w + 4.0, 28.0, 12.0, c);
+        }
+        if matches!(e.mode, Mode::Explore) {
+            let hint = if self.pad.seen_touch {
+                "A 調查／對話　B 選單"
+            } else {
+                "方向鍵 移動　Space 調查／對話　Esc 選單　F5 存檔"
+            };
+            let w = u.measure(hint, 11.0) + 16.0;
+            u.rect(
+                (VW - w) / 2.0,
+                VH - 20.0,
+                w,
+                16.0,
+                Color::new(0.0, 0.0, 0.0, 0.45),
+            );
+            u.text(hint, (VW - w) / 2.0 + 8.0, VH - 19.0, 11.0, DIM);
+        }
+    }
+
+    fn draw_toasts(&self) {
+        let Some(e) = &self.engine else {
+            return;
+        };
+        if matches!(e.mode, Mode::Battle(_) | Mode::Dialogue(_)) {
+            return;
+        }
+        let u = &self.ui;
+        for (i, t) in e.toasts.iter().enumerate() {
+            let a = t.ttl.min(0.4) / 0.4;
+            let w = u.measure(&t.text, 14.0) + 24.0;
+            let n = e.toasts.len() as f32;
+            let y = VH - 54.0 - (n - i as f32) * 26.0;
+            u.rect(
+                (VW - w) / 2.0,
+                y,
+                w,
+                22.0,
+                Color::new(0.05, 0.05, 0.12, 0.85 * a),
+            );
+            u.text(
+                &t.text,
+                (VW - w) / 2.0 + 12.0,
+                y + 3.0,
+                14.0,
+                Color::new(1.0, 1.0, 1.0, a),
+            );
+        }
+    }
+
+    fn draw_dialogue(&self) {
+        let Some(e) = &self.engine else {
+            return;
+        };
+        let Mode::Dialogue(v) = &e.mode else {
+            return;
+        };
+        let Some((speaker, text)) = e.dialogue_line() else {
+            return;
+        };
+        let u = &self.ui;
+        let (x, y, w, h) = (16.0, 254.0, VW - 32.0, 96.0);
+        u.frame(x, y, w, h);
+        if let Some(s) = speaker {
+            let sw = u.measure(&s, 15.0) + 20.0;
+            u.frame(x + 10.0, y - 22.0, sw, 24.0);
+            u.text(&s, x + 20.0, y - 19.0, 15.0, GOLD);
+        }
+        for (i, line) in u.wrap(&text, 17.0, w - 32.0).iter().take(3).enumerate() {
+            u.text(line, x + 16.0, y + 14.0 + i as f32 * 25.0, 17.0, INK);
+        }
+        if e.dialogue_showing_choices() {
+            let cw = v
+                .choices
+                .iter()
+                .map(|c| u.measure(&c.label, 16.0))
+                .fold(0.0, f32::max)
+                + 48.0;
+            let ch = v.choices.len() as f32 * 26.0 + 14.0;
+            let (cx, cy) = (VW - cw - 20.0, y - ch - 8.0);
+            u.frame(cx, cy, cw, ch);
+            for (i, c) in v.choices.iter().enumerate() {
+                let col = if i == v.cursor { GOLD } else { INK };
+                if i == v.cursor {
+                    u.text("▶", cx + 10.0, cy + 8.0 + i as f32 * 26.0, 16.0, GOLD);
+                }
+                u.text(&c.label, cx + 30.0, cy + 8.0 + i as f32 * 26.0, 16.0, col);
+            }
+        } else if (self.time * 3.0).sin() > 0.0 {
+            u.text("▼", x + w - 24.0, y + h - 22.0, 13.0, DIM);
+        }
+    }
+
+    fn draw_menu(&self) {
+        let Some(e) = &self.engine else {
+            return;
+        };
+        let Mode::Menu(m) = &e.mode else {
+            return;
+        };
+        let u = &self.ui;
+        u.rect(0.0, 0.0, VW, VH, Color::new(0.0, 0.0, 0.0, 0.45));
+        // 狀態
+        u.frame(20.0, 20.0, 200.0, 190.0);
+        let p = &e.state.player;
+        u.text(&p.name, 34.0, 28.0, 18.0, GOLD);
+        let weapon = p
+            .weapon
+            .as_deref()
+            .map(|w| e.game.item_name(w).to_string())
+            .unwrap_or_else(|| "（無）".into());
+        let rows = [
+            format!("等級　{}", p.level),
+            format!("HP　　{}/{}", p.hp, p.max_hp),
+            format!("攻擊　{}", e.total_attack()),
+            format!("防禦　{}", e.total_defense()),
+            format!("經驗　{}/{}", p.exp, e.exp_to_next()),
+            format!("金錢　{}", p.gold),
+            format!("武器　{weapon}"),
+        ];
+        for (i, r) in rows.iter().enumerate() {
+            u.text(r, 34.0, 56.0 + i as f32 * 21.0, 14.0, INK);
+        }
+        // 道具
+        u.frame(232.0, 20.0, 388.0, 190.0);
+        u.text("道具", 246.0, 26.0, 15.0, GOLD);
+        let list = e.inventory_list();
+        if list.is_empty() {
+            u.text("（空）", 262.0, 54.0, 14.0, DIM);
+        }
+        let start = m.cursor.saturating_sub(5);
+        for (row, (i, (id, name, n, equipped))) in
+            list.iter().enumerate().skip(start).take(6).enumerate()
+        {
+            let y = 52.0 + row as f32 * 24.0;
+            let c = if i == m.cursor { GOLD } else { INK };
+            if i == m.cursor {
+                u.text("▶", 244.0, y, 14.0, GOLD);
+            }
+            let tag = if *equipped { "【裝備中】" } else { "" };
+            u.text(&format!("{name}{tag}"), 262.0, y, 14.0, c);
+            u.text(&format!("×{n}"), 560.0, y, 14.0, c);
+            let _ = id;
+        }
+        if let Some((id, _, _, _)) = list.get(m.cursor) {
+            if let Some(item) = e.game.project.items.get(id) {
+                if !item.description.is_empty() {
+                    u.text(&item.description, 246.0, 186.0, 12.0, DIM);
+                }
+            }
+        }
+        // 任務
+        u.frame(20.0, 220.0, 600.0, 110.0);
+        u.text("任務", 34.0, 226.0, 15.0, GOLD);
+        let quests = e.quest_list();
+        if quests.is_empty() {
+            u.text("目前沒有任務。和村裡的人說說話吧。", 46.0, 252.0, 13.0, DIM);
+        }
+        for (i, (name, st, prog)) in quests.iter().take(3).enumerate() {
+            let y = 252.0 + i as f32 * 24.0;
+            let c = if *st == QuestState::Done { DIM } else { INK };
+            u.text(
+                &format!("{name}（{}）　{prog}", st.label()),
+                46.0,
+                y,
+                13.0,
+                c,
+            );
+        }
+        u.text(
+            "↑↓ 選擇　Enter 使用／裝備　Esc 關閉",
+            24.0,
+            338.0,
+            12.0,
+            DIM,
+        );
+    }
+
+    fn draw_battle(&mut self) {
+        let Some(e) = &self.engine else {
+            return;
+        };
+        let Mode::Battle(b) = &e.mode else {
+            return;
+        };
+        let b = b.clone();
+        let items = battle_items(e);
+        let player = e.state.player.clone();
+        let u = &self.ui;
+        // 背景
+        for i in 0..18 {
+            let f = i as f32 / 18.0;
+            u.rect(
+                0.0,
+                i as f32 * 20.0,
+                VW,
+                20.0,
+                Color::new(0.08 + f * 0.10, 0.16 + f * 0.22, 0.12 + f * 0.08, 1.0),
+            );
+        }
+        u.rect(0.0, 200.0, VW, 160.0, Color::new(0.20, 0.42, 0.20, 1.0));
+        draw_ellipse(
+            u.sx(VW / 2.0),
+            u.sy(208.0),
+            90.0 * u.scale,
+            18.0 * u.scale,
+            0.0,
+            Color::new(0.0, 0.0, 0.0, 0.35),
+        );
+        // 敵人
+        let sp = self.assets.get(&b.enemy.sprite);
+        let u = &self.ui;
+        let bob = (self.time * 3.0).sin() * 4.0;
+        let shake = if self.enemy_flash > 0.0 {
+            (self.time * 60.0).sin() * 5.0
+        } else {
+            0.0
+        };
+        let tint = if self.enemy_flash > 0.0 && (self.time * 30.0).sin() > 0.0 {
+            Color::new(1.0, 1.0, 1.0, 0.35)
+        } else {
+            WHITE
+        };
+        if b.enemy.hp > 0 || !b.messages.is_empty() {
+            let alpha = if b.enemy.hp == 0 { 0.4 } else { 1.0 };
+            u.sprite(
+                &sp,
+                VW / 2.0 - 64.0 + shake,
+                84.0 + bob,
+                128.0,
+                128.0,
+                Color::new(tint.r, tint.g, tint.b, tint.a * alpha),
+            );
+        }
+        u.frame(VW / 2.0 - 110.0, 20.0, 220.0, 44.0);
+        u.text_center(&b.enemy.name, VW / 2.0, 24.0, 15.0, INK);
+        u.bar(
+            VW / 2.0 - 90.0,
+            46.0,
+            180.0,
+            10.0,
+            b.enemy.hp as f32 / b.enemy.max_hp.max(1) as f32,
+            RED,
+        );
+        // 玩家狀態
+        let px = if self.player_flash > 0.0 {
+            (self.time * 60.0).sin() * 4.0
+        } else {
+            0.0
+        };
+        u.frame(16.0 + px, 236.0, 190.0, 64.0);
+        u.text(
+            &format!("{}  Lv {}", player.name, player.level),
+            28.0 + px,
+            242.0,
+            14.0,
+            INK,
+        );
+        u.bar(
+            28.0 + px,
+            266.0,
+            120.0,
+            12.0,
+            player.hp as f32 / player.max_hp.max(1) as f32,
+            GREEN,
+        );
+        u.text(
+            &format!("{}/{}", player.hp, player.max_hp),
+            154.0 + px,
+            264.0,
+            12.0,
+            INK,
+        );
+        u.text(
+            &format!("攻 {}　防 {}", e.total_attack(), e.total_defense()),
+            28.0 + px,
+            282.0,
+            12.0,
+            DIM,
+        );
+        // 指令或訊息
+        match b.phase {
+            BattlePhase::Message => {
+                u.frame(16.0, 306.0, VW - 32.0, 46.0);
+                if let Some(m) = b.messages.front() {
+                    u.text(m, 32.0, 318.0, 16.0, INK);
+                }
+                if (self.time * 3.0).sin() > 0.0 {
+                    u.text("▼", VW - 40.0, 330.0, 12.0, DIM);
+                }
+            }
+            BattlePhase::Command => {
+                u.frame(420.0, 236.0, 204.0, 116.0);
+                for (i, c) in COMMANDS.iter().enumerate() {
+                    let y = 248.0 + i as f32 * 32.0;
+                    let col = if i == b.cursor { GOLD } else { INK };
+                    if i == b.cursor {
+                        u.text("▶", 436.0, y, 18.0, GOLD);
+                    }
+                    u.text(c, 462.0, y, 18.0, col);
+                }
+                u.frame(16.0, 306.0, 396.0, 46.0);
+                u.text(
+                    &format!("要怎麼做？（{}）", b.enemy.name),
+                    32.0,
+                    318.0,
+                    15.0,
+                    DIM,
+                );
+            }
+            BattlePhase::Items => {
+                u.frame(300.0, 200.0, 324.0, 152.0);
+                u.text("道具（Esc 返回）", 314.0, 206.0, 13.0, GOLD);
+                for (i, (_, name, n)) in items.iter().enumerate().take(5) {
+                    let y = 230.0 + i as f32 * 24.0;
+                    let col = if i == b.cursor { GOLD } else { INK };
+                    if i == b.cursor {
+                        u.text("▶", 312.0, y, 15.0, GOLD);
+                    }
+                    u.text(&format!("{name}　×{n}"), 332.0, y, 15.0, col);
+                }
+            }
+        }
+    }
+
+    fn draw_banner(&self) {
+        if self.banner.is_empty() {
+            return;
+        }
+        let u = &self.ui;
+        let lines: Vec<&String> = self.banner.iter().take(4).collect();
+        let h = 24.0 + lines.len() as f32 * 18.0;
+        u.rect(0.0, 0.0, VW, h, Color::new(0.65, 0.08, 0.12, 0.93));
+        u.text(
+            "專案有錯誤，畫面繼續使用上一版資料：",
+            10.0,
+            4.0,
+            13.0,
+            WHITE,
+        );
+        for (i, l) in lines.iter().enumerate() {
+            let shown: String = l.chars().take(70).collect();
+            u.text(&shown, 16.0, 22.0 + i as f32 * 18.0, 12.0, WHITE);
+        }
+    }
+}
+
+fn issues_to_lines(issues: &[rpg_schema::Issue]) -> Vec<String> {
+    issues
+        .iter()
+        .map(|i| format!("[{}] {}：{}", i.code, i.path, i.message))
+        .collect()
+}
+
+pub async fn run(source: Source) {
+    let font = load_ttf_font_from_bytes(FONT_BYTES).expect("內建字型載入失敗");
+    let ui = Ui {
+        font,
+        scale: 1.0,
+        ox: 0.0,
+        oy: 0.0,
+    };
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let (project, dir, banner): (Option<Project>, Option<PathBuf>, Vec<String>) = match source {
+        Source::Dir(d) => match Project::load_dir(&d) {
+            Ok(p) => {
+                let r = validate(&p);
+                if r.ok() {
+                    (Some(p), Some(d), Vec::new())
+                } else {
+                    (None, Some(d), issues_to_lines(&r.errors))
+                }
+            }
+            Err(e) => (None, Some(d), issues_to_lines(&e)),
+        },
+        Source::Bundle(p) => (Some(*p), None, Vec::new()),
+        Source::Builtin => (Some(template_project(None)), None, Vec::new()),
+    };
+
+    #[cfg(target_arch = "wasm32")]
+    let (project, banner): (Option<Project>, Vec<String>) = {
+        let _ = source;
+        match macroquad::file::load_string("game.json").await {
+            Ok(t) => match rpg_schema::unbundle(&t) {
+                Ok(p) => (Some(p), Vec::new()),
+                Err(e) => (Some(template_project(None)), issues_to_lines(&e)),
+            },
+            Err(_) => (Some(template_project(None)), Vec::new()),
+        }
+    };
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let root = dir
+        .as_ref()
+        .and_then(|d| d.parent().map(|p| p.to_path_buf()));
+    #[cfg(not(target_arch = "wasm32"))]
+    let assets = Assets::new(root.clone());
+    #[cfg(target_arch = "wasm32")]
+    let assets = Assets::new();
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let watch = dir.as_ref().and_then(|d| {
+        let a = root.as_ref().map(|r| r.join("assets"));
+        crate::watch::Watch::new(d, a.as_deref())
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    let save_path = root
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("save_1.json");
+
+    let mut app = App {
+        ui,
+        assets,
+        engine: None,
+        project,
+        screen: Screen::Title { cursor: 0 },
+        anim: None,
+        move_cooldown: 0.0,
+        queued_dir: None,
+        banner,
+        pad: Pad::default(),
+        enemy_flash: 0.0,
+        player_flash: 0.0,
+        time: 0.0,
+        #[cfg(not(target_arch = "wasm32"))]
+        dir,
+        #[cfg(not(target_arch = "wasm32"))]
+        watch,
+        #[cfg(not(target_arch = "wasm32"))]
+        reload_at: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        save_path,
+    };
+
+    // 預先把常用字放進字型快取，避免第一次顯示時卡頓
+    let mut warm = String::from("0123456789/：，。！？▶▼▲◀");
+    if let Some(p) = &app.project {
+        for d in p.dialogues.values() {
+            for l in &d.lines {
+                warm.push_str(l.text());
+            }
+        }
+    }
+    let chars: Vec<char> = warm.chars().collect();
+    app.ui.begin();
+    for size in [13.0, 14.0, 16.0, 17.0] {
+        let px = app.ui.px(size);
+        app.ui.font.populate_font_cache(&chars, px);
+    }
+
+    loop {
+        if app.project.is_none() && app.engine.is_none() {
+            // 一開始就有錯：等檔案修好
+            app.ui.begin();
+            #[cfg(not(target_arch = "wasm32"))]
+            app.update();
+            clear_background(BLACK);
+            app.ui
+                .rect(0.0, 0.0, VW, VH, Color::new(0.07, 0.07, 0.12, 1.0));
+            app.ui.text_center(
+                "等待專案修正……（存檔後會自動重新載入）",
+                VW / 2.0,
+                170.0,
+                16.0,
+                DIM,
+            );
+            app.draw_banner();
+            next_frame().await;
+            continue;
+        }
+        app.update();
+        app.draw();
+        next_frame().await;
+    }
+}

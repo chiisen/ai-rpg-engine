@@ -1,6 +1,14 @@
 [package]
 name = "rpg-player"
+description = "AI 優先 RPG 引擎的播放器（桌面 + WASM）與 CLI"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
+rpg-schema.workspace = true
+rpg-core.workspace = true
+serde_json.workspace = true
+macroquad = { version = "0.4", default-features = false }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+notify = "6"
