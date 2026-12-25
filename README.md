@@ -12,7 +12,7 @@ AI 透過 MCP 工具用「積木」（NPC、寶箱、門、遇敵區、關卡、
 
 ## 三步開始玩（Windows）
 
-1. 到 [Releases](https://github.com/chiisen/ai-rpg-engine/releases) 下載 `ai-rpg-engine-windows-x64.zip`，解壓縮到任何資料夾，例如 `D:\tools\ai-rpg-engine`。
+1. 取得 `ai-rpg-engine-windows-x64.zip`（或照下方「從原始碼編譯」自己編），解壓縮到任何資料夾，例如 `D:\tools\ai-rpg-engine`。
 2. 雙擊 `rpg-player.exe`，就會開啟內建範例遊戲「史萊姆討伐」。
 3. 跟村長說話接任務 → 開寶箱拿鐵劍並在選單裝備 → 出村到森林打 3 隻史萊姆 → 回村回報。
 
