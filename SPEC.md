@@ -1,0 +1,640 @@
+# 專案規格書：AI 優先的 2D RPG 引擎與 MCP Server（Rust 版）
+
+> 版本：v0.2（2026-12-26）
+> 本文件給 AI Coding Agent（Claude Code、OpenCode、Codex、Cursor 等）與開發者閱讀。請依「第 10 節 開發階段」逐階段實作，每階段通過驗收再進下一階段。
+
+---
+
+## 1. 願景與設計原則
+
+打造一個輕量、專為 AI 代理（AI Agent）設計的 2D RPG 製作引擎：AI 透過 MCP（Model Context Protocol）工具，用「積木（Block）」組出一款可以玩的遊戲；引擎負責展開積木、驗證、渲染、熱重載（Hot Reload）與跨平台打包。
+
+設計原則：
+
+1. **AI 優先，人類可讀性不是目標。** 格式以「AI 寫得準、驗證擋得住、Token 省」為唯一標準。
+2. **積木優先，不寫底層事件。** AI 寫「寶箱」「NPC」「門」「任務」，引擎自動展開成事件、旗標（Flag）與圖片切換。AI 不需要自己管理「寶箱開過沒」這類狀態。
+3. **全部用字串 ID 引用。** 一律用 `"potion_hp"` 這類 ID，不用數字編號。
+4. **座標畫在地圖上。** 地圖用 ASCII 網格（Grid），位置用網格上的字母標示，AI 不需要計算第幾格。
+5. **一個主體一個檔案。** 每張地圖連同它的積木放一個檔；修改時只動小檔案。
+6. **選填就省略。** 所有選填欄位都有預設值，AI 只寫跟預設不同的部分。
+7. **工具只回必要資訊。** 查詢回摘要，寫入只回「改了什麼」和「錯在哪、怎麼改」，不回整份檔案。
+8. **驗證針對合併後的狀態。** 批次寫入時，先把所有變更合併，再整體驗證，避免「事件引用的對話還沒建立」這類寫入順序問題。
+9. **不相容 RPG Maker MZ。** 不採用 MZ 的 JSON 格式。曾參考 RPG Reactor（MIT 授權）的功能構想，但不追求相容。
+
+---
+
+## 2. 技術棧與 Workspace 結構
+
+### 2.1 Cargo Workspace
+
+```text
+ai-rpg-engine/
+├── Cargo.toml                  # workspace 設定
+├── crates/
+│   ├── rpg-schema/             # 資料結構、JSON Schema、表格格式、驗證、積木展開、範例專案
+│   ├── rpg-core/               # 執行期邏輯：遊戲狀態、指令執行、任務、戰鬥、存檔（無渲染、無 IO）
+│   ├── rpg-player/             # macroquad 播放器（桌面 + WASM）與 CLI（verify、pack）
+│   └── rpg-mcp/                # MCP Server（stdio）
+├── assets/                     # 內建素材：字型、像素圖
+├── tools/                      # 產生素材的腳本（像素圖、字型子集）
+├── examples/slime_quest/       # 範例專案（由 rpg-schema 的範本產生）
+└── web/index.html              # WASM 載入頁
+```
+
+### 2.2 相依規則
+
+| Crate | 可用依賴 | 禁止依賴 | 原因 |
+|---|---|---|---|
+| rpg-schema | serde、serde_json、schemars | macroquad、tokio、任何 IO 執行期 | 要能編成 `wasm32-unknown-unknown` |
+| rpg-core | rpg-schema、serde | macroquad、tokio | 遊戲邏輯要能無頭（Headless）測試 |
+| rpg-player | rpg-core、macroquad、notify（僅桌面）、postcard | tokio | `notify` 用 `cfg(not(target_arch = "wasm32"))` 條件編譯 |
+| rpg-mcp | rpg-schema、rmcp（或自寫 JSON-RPC）、tokio、serde_json | macroquad | Server 不需要圖形 |
+
+- 把 `rpg-core` 從播放器拆出來，是為了讓「村長給任務 → 打史萊姆 → 回報」整條流程可以用 `cargo test` 驗證，不必開視窗。
+- `schemars` 的版本必須與 `rmcp` 使用的版本一致（rmcp 有 re-export），否則 Schema 型別對不上。
+- MCP 協定若 `rmcp` 版本 API 變動太大，可改為自行實作最小 JSON-RPC 2.0 over stdio（`initialize`、`tools/list`、`tools/call`），對外行為相同。
+
+### 2.3 中文字型
+
+- macroquad 內建字型不含中文，必須載入中文字型。
+- 內建 **Noto Sans TC**（SIL OFL 1.1）的子集：固定字重 400，保留 ASCII、常用標點、全形符號與 Big5 常用字（約 6,900 字，約 2 MB），以 `tools/subset_font.py` 產生。
+- 專案可在 `assets/fonts/game.ttf` 放自己的字型覆蓋內建字型。
+- 渲染時找不到的字顯示為方框，`validate` 會對「字型裡沒有的字」給警告。
+
+---
+
+## 3. 專案檔案配置
+
+```text
+game_data/
+├── project.json            # 標題、起點、玩家初始狀態、成長曲線、自訂圖塊
+├── maps/
+│   ├── village_01.json     # 一張地圖 + 它的積木
+│   └── forest_01.json
+├── dialogues.json          # 對話
+├── quests.json             # 任務
+├── cutscenes.json          # 演出（第二版）
+└── data/
+    ├── items.json          # 道具（表格式）
+    ├── enemies.json        # 怪物（表格式）
+    ├── encounters.json     # 遇敵組合（表格式）
+    ├── skills.json         # 技能（第二版）
+    └── party.json          # 隊伍（第二版）
+```
+
+- 所有 ID 必須符合 `^[a-z][a-z0-9_]{0,47}$`。
+- 地圖檔名必須等於地圖 `id`。
+- 不存在的選填檔案視為空。
+
+---
+
+## 4. 資料格式
+
+### 4.1 兩層格式
+
+| 層 | 誰讀寫 | 格式 |
+|---|---|---|
+| AI 寫入層 | AI 透過 MCP 工具 | JSON，以 Rust 型別用 schemars 自動產生 JSON Schema，放進 MCP 工具的輸入定義 |
+| 引擎儲存層 | 引擎 | 開發時存 JSON（方便除錯）；發行時把「展開後的遊戲」用 postcard 二進位打包進執行檔或 .wasm |
+
+欄位命名：一律 `snake_case`、完整英文單字（`attack`、`defense`，不寫 `atk`、`def`）。
+
+### 4.2 表格式陣列（Table Form）
+
+同型資料（道具、怪物、遇敵）用表格式，欄位名只寫一次：
+
+```json
+{
+  "cols": ["id", "name", "kind", "price", "heal", "attack"],
+  "rows": [
+    ["potion_hp", "治療藥水", "consumable", 20, 40],
+    ["sword_iron", "鐵劍", "weapon", 120, null, 8]
+  ]
+}
+```
+
+- 每列長度可以少於 `cols`，缺少的尾端欄位用預設值；`null` 也代表預設值。
+- `cols` 必須包含 `id`，未知欄位名是錯誤。
+- 寫入單筆時也可以用物件形式 `{"id": "potion_hp", "name": "治療藥水"}`，引擎儲存時一律轉回表格式。
+
+### 4.3 project.json
+
+```json
+{
+  "title": "史萊姆討伐",
+  "start": { "map": "village_01", "spawn": "default" },
+  "player": {
+    "name": "勇者",
+    "sprite": "hero",
+    "hp": 100,
+    "attack": 12,
+    "defense": 4,
+    "gold": 20,
+    "items": [{ "item": "potion_hp", "count": 1 }]
+  }
+}
+```
+
+| 欄位 | 預設 | 說明 |
+|---|---|---|
+| `player.level` | 1 | |
+| `growth.exp_per_level` | 20 | 升到下一級需要 `exp_per_level × 目前等級` |
+| `growth.hp` / `attack` / `defense` | 10 / 2 / 1 | 每升一級增加的數值，升級時補滿 HP |
+| `tiles` | `{}` | 自訂圖塊：`{"lava": {"walkable": false, "sprite": "lava"}}` |
+
+### 4.4 地圖：`maps/{id}.json`
+
+```json
+{
+  "id": "village_01",
+  "name": "新手村",
+  "music": "town_peaceful",
+  "floor": "grass",
+  "grid": [
+    "############",
+    "#....E...C.#",
+    "#..........#",
+    "#..~~~~....#",
+    "#.....@f...#",
+    "#.....G....#",
+    "######D#####"
+  ],
+  "legend": {
+    "#": "wall",
+    ".": "grass",
+    "~": "water",
+    "@": { "spawn": "default" },
+    "f": { "spawn": "from_forest" },
+    "E": { "npc": "elder", "name": "村長", "sprite": "npc_elder", "talk": "dlg_elder_idle" },
+    "C": { "chest": "sword_iron" },
+    "G": { "gate": "village_exit", "open_when": { "has_item": "sword_iron" }, "blocked_text": "村外很危險，先找把武器吧。" },
+    "D": { "door": "forest_01", "spawn": "from_village" }
+  }
+}
+```
+
+規則：
+
+- `grid` 每列字元數必須相同，字元限 ASCII 可列印字元（空白除外）。
+- `legend` 的值是字串時代表圖塊名稱；是物件時代表積木，物件裡必須剛好有一個積木鍵（`npc`、`chest`、`door`…），其值是該積木的主參數。
+- 積木格子底下的地面用積木的 `tile` 欄位，預設為地圖的 `floor`（預設 `grass`）。
+- 移動是上下左右四方向，不能斜走。
+
+內建圖塊：
+
+| 圖塊 | 可通行 | 圖塊 | 可通行 |
+|---|---|---|---|
+| `grass` | 是 | `wall` | 否 |
+| `grass_tall` | 是 | `water` | 否 |
+| `dirt` | 是 | `tree` | 否 |
+| `sand` | 是 | `rock` | 否 |
+| `floor_wood` | 是 | | |
+| `floor_stone` | 是 | | |
+
+### 4.5 條件（Condition）
+
+積木、對話選項、任務共用同一種條件物件：
+
+| 寫法 | 意思 |
+|---|---|
+| `{}` | 永遠成立 |
+| `{"flag": "met_elder"}` | 旗標為真（或整數非 0） |
+| `{"not_flag": "met_elder"}` | 旗標為假或未設定 |
+| `{"has_item": "key_gate", "count": 1}` | 背包或身上裝備持有數量 ≥ count（預設 1） |
+| `{"quest": "q_slime", "state": "done"}` | 任務狀態等於 `not_started`、`active`、`ready`、`done` 之一 |
+| `{"all": [ ... ]}` / `{"any": [ ... ]}` | 全部成立／任一成立 |
+
+### 4.6 指令（Step）
+
+積木展開後與「萬用後門」都用同一組指令。指令物件以 `cmd` 區分：
+
+| 指令 | 參數 | 說明 |
+|---|---|---|
+| `say` | `dialogue` | 播放一段對話 |
+| `toast` | `text` | 畫面上方短暫提示 |
+| `give_item` / `take_item` | `item`、`count`（預設 1） | |
+| `give_gold` / `take_gold` | `amount` | |
+| `set_flag` | `flag`、`value`（布林或整數，預設 true） | |
+| `teleport` | `map`、`spawn`（預設 `default`） | |
+| `battle` | `encounter` | 進入戰鬥 |
+| `heal` | 無 | 補滿 HP |
+| `if` | `when`、`then`、`else` | 條件分支 |
+
+AI 自訂的旗標可以任意命名；引擎自己的狀態（寶箱、任務進度）另外存，不佔旗標命名空間。
+
+---
+
+## 5. 積木
+
+### 5.1 第一版（MVP）8 個積木
+
+| 積木 | 類別 | 寫在哪 | 主參數 |
+|---|---|---|---|
+| `npc` | 地圖 | 地圖 legend | NPC 的全域 ID |
+| `chest` | 地圖 | 地圖 legend | 道具 ID |
+| `door` | 地圖 | 地圖 legend | 目標地圖 ID |
+| `encounter_zone` | 地圖 | 地圖 legend | 遇敵組合 ID（或陣列） |
+| `gate` | 劇情 | 地圖 legend | 關卡的全域 ID |
+| `quest` | 劇情 | `quests.json` | 任務 ID（物件鍵） |
+| `item` | 資料 | `data/items.json` | 道具 ID |
+| `enemy` | 資料 | `data/enemies.json` | 怪物 ID |
+
+另有兩個地圖輔助標記：`spawn`（出生點，主參數是名稱）與 `encounter`（遇敵組合資料，`data/encounters.json`），屬於基礎結構，不另算積木。
+
+**單一實例積木**（`npc`、`chest`、`door`、`spawn`）的字母在 grid 裡只能出現一次；**區域積木**（`encounter_zone`、`gate`）的字母可以出現多次，視為同一個積木覆蓋多格。
+
+實例 ID：`npc` 與 `gate` 用主參數當全域 ID；其他積木可寫 `id`，未寫時為 `{地圖ID}.{字母}`（例如 `village_01.C`）。換字母會讓該實例的存檔狀態歸零。
+
+#### npc
+
+```json
+{ "npc": "elder", "name": "村長", "sprite": "npc_elder", "talk": "dlg_elder_idle" }
+```
+
+| 欄位 | 預設 | 說明 |
+|---|---|---|
+| `name` | NPC ID | 顯示名稱，也是對話的預設說話者 |
+| `sprite` | `npc_{id}` | |
+| `talk` | 無 | 對話 ID，或 `[{"when": 條件, "dialogue": ID}, ...]`，由上往下取第一個成立的 |
+| `solid` | true | 是否擋路 |
+
+對話優先順序：這個 NPC 擔任 `giver` 的任務對話 → `talk`。
+
+#### chest
+
+```json
+{ "chest": "sword_iron", "count": 1, "gold": 0 }
+```
+
+- 互動時給道具與金錢，標記為已開啟，圖片換成 `chest_open`（預設關閉圖 `chest_closed`）。
+- 再次互動顯示「寶箱是空的。」。寶箱擋路。
+
+#### door
+
+```json
+{ "door": "forest_01", "spawn": "from_village", "locked_by": "key_gate", "consume_key": false }
+```
+
+- 玩家踏上就傳送到目標地圖的指定出生點（`spawn` 預設 `default`）。
+- `locked_by`（選填）：持有該道具才能通過，否則提示「門鎖住了。」；`consume_key` 為 true 時第一次通過會扣掉鑰匙並永久開啟。
+
+#### encounter_zone
+
+```json
+{ "encounter_zone": "enc_forest_slime", "rate": 0.12, "tile": "grass_tall" }
+```
+
+- 每走一步在這些格子上，有 `rate`（預設 0.08）機率觸發戰鬥，從列出的遇敵組合中隨機選一個。
+
+#### gate
+
+```json
+{ "gate": "village_exit", "open_when": { "has_item": "sword_iron" }, "blocked_text": "村外很危險，先找把武器吧。" }
+```
+
+- 條件不成立時擋路，玩家撞上時顯示 `blocked_text`；成立時可通行且不顯示圖片。
+- 預設圖片 `gate_closed`。
+
+#### quest（`quests.json`）
+
+```json
+{
+  "q_slime": {
+    "name": "清除森林史萊姆",
+    "giver": "elder",
+    "offer": "dlg_q_slime_offer",
+    "in_progress": "dlg_q_slime_in_progress",
+    "turn_in": "dlg_q_slime_turn_in",
+    "objectives": [{ "defeat": "slime_green", "count": 3 }],
+    "on_accept": [{ "cmd": "give_item", "item": "potion_hp", "count": 2 }],
+    "rewards": { "exp": 30, "gold": 50, "items": [{ "item": "potion_hp", "count": 1 }] }
+  }
+}
+```
+
+| 欄位 | 預設 | 說明 |
+|---|---|---|
+| `requires` | `{}` | 出現接任務對話的條件 |
+| `offer` | 必填 | 任務未接時，跟 giver 說話播放；結尾由引擎自動加上「接受／拒絕」選項，所以這段對話**不能**有自己的選項 |
+| `accept_label` / `decline_label` | 「交給我吧！」／「我再想想」 | |
+| `in_progress` | 無 | 進行中、目標未完成時的對話 |
+| `turn_in` | 無 | 目標完成後回報時的對話，播完發獎勵 |
+| `after` | 無 | 完成後的對話；沒寫就回到 NPC 自己的 `talk` |
+| `objectives` | 必填 | `{"defeat": 怪物ID, "count": n}`、`{"collect": 道具ID, "count": n}`、`{"talk": NPC ID}` |
+| `take_items` | true | 回報時扣掉 `collect` 目標的道具 |
+| `on_accept` / `on_complete` | `[]` | 接任務、完成任務時額外執行的指令 |
+| `rewards` | `{}` | `exp`、`gold`、`items` |
+
+引擎自動處理的狀態：
+
+```text
+not_started ──(接受)──▶ active ──(目標全部達成)──▶ ready ──(跟 giver 回報)──▶ done
+```
+
+- `defeat` 只在任務 `active` 時計數；`collect` 隨時看背包數量。
+- 目標達成時顯示提示「任務目標完成：清除森林史萊姆」。
+
+#### item（`data/items.json`）
+
+| 欄位 | 預設 | 說明 |
+|---|---|---|
+| `id`、`name` | 必填 | |
+| `kind` | `consumable` | `consumable`、`weapon`、`armor`、`key`、`material` |
+| `price` | 0 | |
+| `heal` | 0 | 消耗品回復 HP |
+| `attack` / `defense` | 0 | 裝備加成 |
+| `sprite` | `item_{id}` | |
+| `description` | `""` | |
+
+#### enemy（`data/enemies.json`）
+
+| 欄位 | 預設 | 說明 |
+|---|---|---|
+| `id`、`name` | 必填 | |
+| `sprite` | `enemy_{id}` | |
+| `hp`、`attack`、`defense` | 必填 | |
+| `exp`、`gold` | 0 | |
+| `drop`、`drop_rate` | 無、0 | 掉落道具與機率 |
+
+#### encounter（`data/encounters.json`）
+
+| 欄位 | 預設 | 說明 |
+|---|---|---|
+| `id` | 必填 | |
+| `enemies` | 必填 | 怪物 ID 陣列（第一版只取第一隻） |
+| `can_escape` | true | |
+| `on_win` | `[]` | 勝利後的指令 |
+
+### 5.2 第二版之後的積木
+
+| 積木 | 說明 |
+|---|---|
+| `shop` | 商店：主參數是道具 ID 陣列，價格取道具 `price` |
+| `inn` | 旅館：主參數是價格，付錢補滿 HP |
+| `sign` | 告示牌：主參數是文字 |
+| `save_point` | 存檔點 |
+| `cutscene` | 演出：依序執行的指令，觸發條件 `on_enter_map` + `when` + `once` |
+| `skill` | 技能：`mp_cost`、`power`、`element` |
+| `party` | 隊伍成員 |
+
+### 5.3 萬用後門：script 積木
+
+積木做不到的，可在 legend 寫原始指令：
+
+```json
+"S": { "script": [{ "cmd": "toast", "text": "井底好像有東西……" }], "trigger": "interact", "sprite": "well" }
+```
+
+- `trigger`：`interact`（面對按確認）或 `touch`（踏上）。
+- `get_summary` 會回報 `script` 與原始指令的使用次數；同一種寫法常出現，就升級成新積木。
+
+### 5.4 積木展開（Expansion）
+
+`rpg-schema::expand(project)` 把專案展開成「編譯後遊戲（CompiledGame）」：每張地圖變成圖塊陣列 + 實例清單，每個實例有觸發方式與「分頁（Page）」清單，每頁是「條件 + 指令」。執行期只認得編譯後遊戲，不認得積木。
+
+| 積木 | 展開結果 |
+|---|---|
+| chest | interact 實例；頁 1：已開啟 → toast；頁 2：give_item、give_gold、標記已開啟、換圖 |
+| door | touch 實例；鎖住且沒鑰匙 → toast；否則 teleport |
+| gate | 依條件決定是否擋路與顯示 |
+| npc | interact 實例；依任務狀態與 `talk` 選對話 |
+| encounter_zone | 每步擲骰，命中則 battle |
+| quest | 在 giver 身上插入任務頁；戰鬥勝利時累計擊倒數 |
+
+---
+
+## 6. 對話：`dialogues.json`
+
+```json
+{
+  "dlg_q_slime_offer": {
+    "speaker": "村長",
+    "portrait": "elder",
+    "lines": ["村子外的森林最近出現了史萊姆！", "你願意幫村莊打倒三隻嗎？"]
+  },
+  "dlg_shop_talk": {
+    "speaker": "老闆",
+    "lines": ["要買什麼嗎？", { "speaker": "勇者", "text": "我看看。" }],
+    "choices": [
+      { "label": "買藥水", "next": "dlg_shop_buy", "do": [{ "cmd": "take_gold", "amount": 20 }, { "cmd": "give_item", "item": "potion_hp" }], "when": {} },
+      { "label": "不用了" }
+    ]
+  }
+}
+```
+
+- `lines` 的元素可以是字串（用對話層的 `speaker`），或 `{"speaker", "text", "portrait"}` 物件。
+- `choices`：選擇後執行 `do`，再跳到 `next`；沒有 `next` 就結束。`when` 不成立的選項不顯示。
+- 文字內可用 `{player}` 代入玩家名稱、`{gold}` 代入金錢。
+
+---
+
+## 7. 驗證
+
+### 7.1 錯誤（擋下寫入）
+
+| 代碼 | 內容 |
+|---|---|
+| `invalid_id` | ID 不符合格式 |
+| `grid_row_length` | grid 各列長度不一致 |
+| `grid_bad_char` | grid 有非 ASCII 或空白字元 |
+| `legend_missing` | grid 用到 legend 沒定義的字母 |
+| `unknown_tile` | 圖塊名稱不存在 |
+| `block_shape` | legend 物件沒有積木鍵或有兩個以上 |
+| `single_instance_repeated` | 單一實例積木的字母出現超過一次 |
+| `duplicate_id` | NPC、gate 全域 ID 重複；同地圖出生點名稱重複 |
+| `unknown_reference` | 引用不存在的地圖、出生點、道具、怪物、遇敵、對話、任務、NPC |
+| `spawn_not_walkable` | 出生點底下的圖塊不可通行 |
+| `quest_offer_has_choices` | 任務的 offer 對話自己有選項 |
+| `table_shape` | 表格式缺 `id` 欄、未知欄位、列太長、型別錯 |
+| `start_missing` | 起點地圖或出生點不存在 |
+
+每個錯誤都回傳：
+
+```json
+{ "code": "unknown_reference", "path": "maps/village_01.legend.C.chest", "message": "道具 sword_irn 不存在", "hint": "相近的 ID：sword_iron" }
+```
+
+### 7.2 警告（不擋寫入）
+
+- `dialogue_cycle`：對話 `next` 形成循環（重複對話是正常的，所以只警告）。
+- `legend_unused`：legend 定義了但 grid 沒用到。
+- `map_unreachable`：沒有任何門通往、也不是起點的地圖。
+- `item_no_source`：條件或任務需要的道具，在任何寶箱、任務獎勵、掉落、指令裡都拿不到。
+- `enemy_not_encountered`：任務要打倒的怪物不在任何遇敵組合裡。
+- `glyph_missing`：文字裡有字型沒有的字。
+- `raw_script_used`：使用了萬用後門。
+
+缺少圖片素材**永遠不是錯誤**，由播放器產生佔位圖。
+
+---
+
+## 8. 執行期狀態與存檔
+
+```rust
+pub struct SaveState {
+    pub version: u32,
+    pub map: String,
+    pub x: i32,
+    pub y: i32,
+    pub facing: Facing,
+    pub player: PlayerState,                       // level、exp、hp、gold、weapon、armor
+    pub inventory: BTreeMap<String, u32>,
+    pub flags: BTreeMap<String, FlagValue>,        // 布林或整數
+    pub instances: BTreeMap<String, InstanceState>,// 寶箱已開、門已解鎖
+    pub quests: BTreeMap<String, QuestProgress>,   // 狀態與擊倒計數
+    pub play_seconds: u64,
+}
+```
+
+- 熱重載、存檔、無頭測試都用同一個結構。
+- 第一版：桌面端按 F5 存到 `save_1.json`、F9 讀檔；WASM 端用瀏覽器 localStorage（第二版，可用 `quad-storage`）。第二版改由 `save_point` 積木觸發。
+- 讀檔時，存檔中已不存在的地圖、道具、任務自動略過，玩家位置不可通行時移到起點。
+
+### 8.1 戰鬥
+
+- 第一版：一對一回合制，指令為「攻擊、道具、逃跑」。
+- 傷害：`max(1, round(攻擊方 attack × power − 防守方 defense) × 亂數 0.9～1.1)`，一般攻擊 power = 1.0。玩家 attack／defense 含裝備加成。
+- 逃跑成功率 50%；`can_escape` 為 false 時不能逃。
+- 勝利：獲得 exp、gold、掉落，可能升級；累計任務擊倒數；執行 `on_win`。
+- 戰敗：回到起點出生點，HP 補滿，金錢減半。
+- 亂數用可設定種子（Seed）的 PRNG，無頭測試固定種子。
+
+---
+
+## 9. 播放器（rpg-player）
+
+### 9.1 遊戲模式（GameMode）
+
+- **Explore**：網格移動（平滑補間）、碰撞（不可通行圖塊、擋路實例、關閉的 gate）、按確認與面前實例互動、踏上觸發。
+- **RunningSteps**：依序執行指令佇列。
+- **Dialogue**：底部對話框，逐句推進，顯示選項。
+- **Battle**：簡潔回合制畫面。
+- **Menu**：Esc 開啟，顯示狀態、道具（使用消耗品、裝備武器防具）、任務列表。
+
+### 9.2 畫面與輸入
+
+- 邏輯解析度 640×360，視窗縮放時等比例置中（Letterbox）。
+- 鍵盤：方向鍵／WASD 移動，Space／Enter／Z 確認，Esc／X 取消與開選單。
+- 觸控：偵測到觸控時，在左下角畫半透明方向鍵、右下角畫 A（確認）／B（取消）圓鈕。
+
+### 9.3 素材
+
+- 圖片路徑 `assets/sprites/{name}.png`，圖塊 `assets/tiles/{name}.png`；建議 16×16，畫面以整數倍放大。
+- 內建一組程式產生的像素圖（`tools/gen_sprites.py`），涵蓋範例遊戲需要的圖塊與角色。
+- 找不到圖片時，依名稱字串雜湊（Hash）產生穩定顏色的方塊，中央畫名稱縮寫。
+
+### 9.4 CLI
+
+```text
+rpg-player [game_data 目錄]            # 開視窗遊玩（預設 ./game_data）
+rpg-player verify <game_data 目錄>     # 不開視窗，驗證；通過 exit 0，失敗 exit 1 並印出錯誤 JSON
+rpg-player new <目錄>                  # 產生範例專案
+rpg-player pack <game_data> -o game.bin  # 展開並打包成 postcard 二進位
+```
+
+### 9.5 熱重載（僅桌面）
+
+- `notify` 監聽 `game_data/` 下的 `.json`，去抖動（Debounce）200 ms。
+- 重新載入時保留 SaveState（位置、背包、旗標、實例、任務）。目前地圖被刪除時回到起點；所在格子變成不可通行時移到最近的可通行格。
+- 驗證失敗時不套用新資料，畫面頂端顯示紅色錯誤橫幅，遊戲繼續用舊資料。
+
+### 9.6 WASM
+
+- 目標 `wasm32-unknown-unknown`，使用 macroquad 的 JS 載入器（`mq_js_bundle.js`），不用 wasm-bindgen。
+- WASM 版一律從內嵌的 `game.bin` 載入，不支援熱重載。
+
+---
+
+## 10. MCP Server（rpg-mcp）
+
+stdio 傳輸。只暴露 6 個高階工具：
+
+| 工具 | 輸入 | 說明 |
+|---|---|---|
+| `init_project` | `project_dir`、`title`（選填） | 建立可玩的範例專案（村長任務、森林、史萊姆），已通過驗證 |
+| `get_summary` | `project_dir` | 回傳精簡索引：每張地圖的大小、legend 字母與積木、所有 ID 清單、任務目標、驗證錯誤與警告數、萬用後門使用次數 |
+| `read_entry` | `project_dir`、`kind`、`id` | 讀單一條目（一張地圖、一段對話、一個任務、一筆道具），回傳精簡 JSON |
+| `apply_changes` | `project_dir`、`changes`、`dry_run`（預設 false） | 批次新增／修改／刪除。先合併全部變更再整體驗證；有錯誤就全部不寫入，回傳錯誤清單；成功時原子寫入（先寫暫存檔再改名） |
+| `validate` | `project_dir` | 全專案驗證，回傳錯誤與警告 |
+| `launch_preview` | `project_dir` | 在背景啟動 rpg-player 視窗；已開啟就不重複開（熱重載會自動套用變更） |
+
+`apply_changes` 的 `changes` 元素：
+
+```json
+{ "op": "upsert", "kind": "map", "id": "forest_01", "data": { ... } }
+{ "op": "upsert", "kind": "item", "data": { "cols": ["id", "name"], "rows": [["herb", "藥草"]] } }
+{ "op": "delete", "kind": "dialogue", "id": "dlg_old" }
+```
+
+`kind`：`project`、`map`、`dialogue`、`quest`、`item`、`enemy`、`encounter`。
+
+回傳：
+
+```json
+{ "ok": true, "changed": ["map:forest_01", "item:herb"], "warnings": [] }
+{ "ok": false, "errors": [{ "code": "unknown_reference", "path": "...", "message": "...", "hint": "..." }] }
+```
+
+安全：只能讀寫 `project_dir` 底下的檔案，拒絕 `..` 路徑；ID 一律檢查格式。
+
+設定範例（Claude Code）：
+
+```bash
+claude mcp add rpg -- rpg-mcp
+```
+
+```json
+{ "mcpServers": { "rpg": { "command": "rpg-mcp", "args": [] } } }
+```
+
+---
+
+## 11. 範例專案（驗收用）
+
+`init_project` 與 `rpg-player new` 產生的範例專案必須能通過自己的驗證，且能玩完整條流程：
+
+1. 在新手村跟村長說話，接下任務「清除森林史萊姆」，拿到 2 瓶藥水。
+2. 開寶箱拿到鐵劍，裝備起來。
+3. 村子出口的關卡因為持有鐵劍而打開，走出門進入森林。
+4. 在森林的高草叢遇到綠史萊姆，打倒 3 隻。
+5. 回村跟村長回報，拿到經驗、金錢與藥水，任務完成。
+
+`rpg-core` 必須有一個無頭測試，用固定亂數種子與模擬輸入跑完上面整條流程。
+
+---
+
+## 12. 開發階段
+
+每階段的驗收條件：
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+| 階段 | 內容 | 額外驗收 |
+|---|---|---|
+| 一 | `rpg-schema`：型別、schemars、表格式、條件、指令、驗證（每個錯誤代碼都有測試）、展開、範例專案範本 | 範例專案驗證零錯誤 |
+| 二 | `rpg-core`：遊戲狀態、指令執行、任務狀態機、戰鬥、SaveState | 第 11 節無頭測試通過 |
+| 三 | `rpg-player` 桌面版：渲染、佔位圖、內建像素圖、中文字型、鍵盤、對話、戰鬥、選單、熱重載、`verify`／`new` 子指令 | 手動玩完範例流程 |
+| 四 | WASM、觸控虛擬按鍵、`pack`、`web/index.html` | `cargo build -p rpg-player --target wasm32-unknown-unknown` |
+| 五 | `rpg-mcp`：6 個工具、README 設定範例 | 用 stdio 送 `initialize`、`tools/list`、`tools/call` 測通 |
+| 六（第二版） | shop、inn、sign、save_point、cutscene、skill、party | |
+
+給實作 AI 的規則：
+
+- 一次只做一個階段，該階段的程式碼不留 `todo!()` 或佔位省略。
+- 不要加上表以外的依賴；需要的話先說明理由。
+- 註解與 commit 訊息用繁體中文。
+- 錯誤訊息（給 AI 看的 `message`、`hint`）用繁體中文。
+
+---
+
+## 13. 不做的事（第一版）
+
+- 圖形化地圖編輯器。
+- 多人連線。
+- RPG Maker MZ 格式相容。
+- 背景音樂（`music` 欄位保留，第一版播放器忽略）。
