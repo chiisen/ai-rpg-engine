@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rpg-schema",
+    "crates/rpg-core",
+    "crates/rpg-player",
+    "crates/rpg-mcp",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+schemars = "1"
+serde_path_to_error = "0.1"
+rpg-schema = { path = "crates/rpg-schema" }
+rpg-core = { path = "crates/rpg-core" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2

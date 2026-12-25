@@ -1,0 +1,814 @@
+//! AI 寫入層的資料結構。所有型別都可以用 schemars 產生 JSON Schema。
+
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+fn default_spawn() -> String {
+    "default".to_string()
+}
+fn default_one() -> u32 {
+    1
+}
+fn default_true() -> bool {
+    true
+}
+fn is_true(v: &bool) -> bool {
+    *v
+}
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+fn is_zero_i64(v: &i64) -> bool {
+    *v == 0
+}
+fn is_one(v: &u32) -> bool {
+    *v == 1
+}
+fn is_default_spawn(v: &String) -> bool {
+    v == "default"
+}
+
+// ───────────────────────── 專案設定 ─────────────────────────
+
+/// project.json：標題、起點、玩家初始狀態。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectConfig {
+    /// 遊戲標題。
+    pub title: String,
+    /// 新遊戲的起點。
+    pub start: StartPoint,
+    /// 玩家初始狀態。
+    #[serde(default)]
+    pub player: PlayerInit,
+    /// 升級成長曲線。
+    #[serde(default)]
+    pub growth: Growth,
+    /// 自訂圖塊。鍵是圖塊名稱。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tiles: BTreeMap<String, TileDef>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StartPoint {
+    /// 起點地圖 ID。
+    pub map: String,
+    /// 起點地圖上的出生點名稱。
+    #[serde(default = "default_spawn", skip_serializing_if = "is_default_spawn")]
+    pub spawn: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct PlayerInit {
+    pub name: String,
+    pub sprite: String,
+    pub level: u32,
+    pub hp: i64,
+    pub attack: i64,
+    pub defense: i64,
+    pub gold: i64,
+    /// 初始道具。
+    pub items: Vec<ItemStack>,
+}
+
+impl Default for PlayerInit {
+    fn default() -> Self {
+        Self {
+            name: "勇者".into(),
+            sprite: "hero".into(),
+            level: 1,
+            hp: 100,
+            attack: 10,
+            defense: 3,
+            gold: 0,
+            items: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct Growth {
+    /// 升到下一級需要 exp_per_level × 目前等級 的經驗值。
+    pub exp_per_level: i64,
+    /// 每升一級增加的最大 HP。
+    pub hp: i64,
+    pub attack: i64,
+    pub defense: i64,
+}
+
+impl Default for Growth {
+    fn default() -> Self {
+        Self {
+            exp_per_level: 20,
+            hp: 10,
+            attack: 2,
+            defense: 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TileDef {
+    #[serde(default = "default_true")]
+    pub walkable: bool,
+    /// 圖片名稱，預設與圖塊同名。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ItemStack {
+    pub item: String,
+    #[serde(default = "default_one", skip_serializing_if = "is_one")]
+    pub count: u32,
+}
+
+/// 內建圖塊與是否可通行。
+pub const BUILTIN_TILES: &[(&str, bool)] = &[
+    ("grass", true),
+    ("grass_tall", true),
+    ("dirt", true),
+    ("sand", true),
+    ("floor_wood", true),
+    ("floor_stone", true),
+    ("bridge", true),
+    ("wall", false),
+    ("water", false),
+    ("tree", false),
+    ("rock", false),
+];
+
+// ───────────────────────── 條件與指令 ─────────────────────────
+
+/// 條件。所有寫出的欄位都必須成立（AND）；空物件永遠成立。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Condition {
+    /// 旗標為真（或整數非 0）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flag: Option<String>,
+    /// 旗標為假或未設定。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_flag: Option<String>,
+    /// 持有道具（含身上裝備）數量 ≥ count。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_item: Option<String>,
+    /// has_item 需要的數量，預設 1。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+    /// 任務 ID，搭配 state。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quest: Option<String>,
+    /// 任務狀態。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<QuestState>,
+    /// 全部成立。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all: Option<Vec<Condition>>,
+    /// 任一成立。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub any: Option<Vec<Condition>>,
+}
+
+impl Condition {
+    pub fn is_empty(&self) -> bool {
+        *self == Condition::default()
+    }
+}
+
+#[derive(
+    Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum QuestState {
+    NotStarted,
+    Active,
+    Ready,
+    Done,
+}
+
+impl QuestState {
+    pub fn label(self) -> &'static str {
+        match self {
+            QuestState::NotStarted => "未接",
+            QuestState::Active => "進行中",
+            QuestState::Ready => "可回報",
+            QuestState::Done => "完成",
+        }
+    }
+}
+
+/// 旗標值：布林或整數。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(untagged)]
+pub enum FlagValue {
+    Bool(bool),
+    Int(i64),
+}
+
+impl Default for FlagValue {
+    fn default() -> Self {
+        FlagValue::Bool(true)
+    }
+}
+
+impl FlagValue {
+    pub fn truthy(self) -> bool {
+        match self {
+            FlagValue::Bool(b) => b,
+            FlagValue::Int(i) => i != 0,
+        }
+    }
+}
+
+fn is_flag_true(v: &FlagValue) -> bool {
+    *v == FlagValue::Bool(true)
+}
+
+/// 指令。積木展開與萬用後門共用。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Step {
+    /// 播放一段對話。
+    Say {
+        dialogue: String,
+    },
+    /// 畫面上方短暫提示。
+    Toast {
+        text: String,
+    },
+    GiveItem {
+        item: String,
+        #[serde(default = "default_one", skip_serializing_if = "is_one")]
+        count: u32,
+    },
+    TakeItem {
+        item: String,
+        #[serde(default = "default_one", skip_serializing_if = "is_one")]
+        count: u32,
+    },
+    GiveGold {
+        amount: i64,
+    },
+    TakeGold {
+        amount: i64,
+    },
+    SetFlag {
+        flag: String,
+        #[serde(default, skip_serializing_if = "is_flag_true")]
+        value: FlagValue,
+    },
+    Teleport {
+        map: String,
+        #[serde(default = "default_spawn", skip_serializing_if = "is_default_spawn")]
+        spawn: String,
+    },
+    Battle {
+        encounter: String,
+    },
+    /// 補滿 HP。
+    Heal,
+    If {
+        when: Condition,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        then: Vec<Step>,
+        #[serde(default, rename = "else", skip_serializing_if = "Vec::is_empty")]
+        otherwise: Vec<Step>,
+    },
+}
+
+// ───────────────────────── 地圖與地圖積木 ─────────────────────────
+
+/// 一張地圖：ASCII grid + legend。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapDef {
+    /// 地圖 ID，必須等於檔名。
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// 背景音樂名稱（第一版播放器忽略）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub music: Option<String>,
+    /// 積木格子底下的預設地面，預設 grass。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor: Option<String>,
+    /// 每列一個字串，每列長度相同，限 ASCII 可列印字元。
+    pub grid: Vec<String>,
+    /// 字母 → 圖塊名稱（字串）或積木（物件，剛好一個積木鍵）。
+    pub legend: BTreeMap<String, LegendEntry>,
+}
+
+impl MapDef {
+    pub fn floor(&self) -> &str {
+        self.floor.as_deref().unwrap_or("grass")
+    }
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
+#[serde(untagged)]
+#[allow(clippy::large_enum_variant)]
+pub enum LegendEntry {
+    /// 圖塊名稱。
+    Tile(String),
+    /// 積木。
+    Block(Block),
+}
+
+impl<'de> Deserialize<'de> for LegendEntry {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let v = serde_json::Value::deserialize(d)?;
+        match v {
+            serde_json::Value::String(s) => Ok(LegendEntry::Tile(s)),
+            serde_json::Value::Object(_) => serde_json::from_value::<Block>(v)
+                .map(LegendEntry::Block)
+                .map_err(|e| D::Error::custom(e.to_string())),
+            _ => Err(D::Error::custom(
+                "legend 的值必須是圖塊名稱（字串）或積木（物件）",
+            )),
+        }
+    }
+}
+
+/// 地圖積木的種類鍵。
+pub const BLOCK_KEYS: &[&str] = &[
+    "npc",
+    "chest",
+    "door",
+    "encounter_zone",
+    "gate",
+    "spawn",
+    "script",
+];
+
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
+#[serde(untagged)]
+pub enum Block {
+    Npc(NpcBlock),
+    Chest(ChestBlock),
+    Door(DoorBlock),
+    EncounterZone(EncounterZoneBlock),
+    Gate(GateBlock),
+    Spawn(SpawnBlock),
+    Script(ScriptBlock),
+}
+
+impl<'de> Deserialize<'de> for Block {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let map = serde_json::Map::<String, serde_json::Value>::deserialize(d)?;
+        let mut found: Vec<&str> = BLOCK_KEYS
+            .iter()
+            .copied()
+            .filter(|k| map.contains_key(*k))
+            .collect();
+        // door 的 spawn 欄位是目標出生點，不是 spawn 積木
+        if found.len() > 1 {
+            found.retain(|k| *k != "spawn");
+        }
+        if found.len() != 1 {
+            return Err(D::Error::custom(format!(
+                "積木物件必須剛好有一個積木鍵（{}），目前找到 {} 個",
+                BLOCK_KEYS.join("、"),
+                found.len()
+            )));
+        }
+        let v = serde_json::Value::Object(map);
+        let r = match found[0] {
+            "npc" => serde_json::from_value(v).map(Block::Npc),
+            "chest" => serde_json::from_value(v).map(Block::Chest),
+            "door" => serde_json::from_value(v).map(Block::Door),
+            "encounter_zone" => serde_json::from_value(v).map(Block::EncounterZone),
+            "gate" => serde_json::from_value(v).map(Block::Gate),
+            "spawn" => serde_json::from_value(v).map(Block::Spawn),
+            _ => serde_json::from_value(v).map(Block::Script),
+        };
+        r.map_err(|e| D::Error::custom(format!("{} 積木：{e}", found[0])))
+    }
+}
+
+impl Block {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Block::Npc(_) => "npc",
+            Block::Chest(_) => "chest",
+            Block::Door(_) => "door",
+            Block::EncounterZone(_) => "encounter_zone",
+            Block::Gate(_) => "gate",
+            Block::Spawn(_) => "spawn",
+            Block::Script(_) => "script",
+        }
+    }
+    /// 單一實例積木的字母在 grid 只能出現一次。
+    pub fn single_instance(&self) -> bool {
+        !matches!(self, Block::EncounterZone(_) | Block::Gate(_))
+    }
+    /// 積木格子底下的圖塊。
+    pub fn tile(&self) -> Option<&str> {
+        match self {
+            Block::Npc(b) => b.tile.as_deref(),
+            Block::Chest(b) => b.tile.as_deref(),
+            Block::Door(b) => b.tile.as_deref(),
+            Block::EncounterZone(b) => b.tile.as_deref(),
+            Block::Gate(b) => b.tile.as_deref(),
+            Block::Spawn(b) => b.tile.as_deref(),
+            Block::Script(b) => b.tile.as_deref(),
+        }
+    }
+}
+
+/// NPC：說話、可依條件說不同的話；可擔任任務的 giver。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NpcBlock {
+    /// NPC 的全域 ID。
+    pub npc: String,
+    /// 顯示名稱，預設等於 ID。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// 圖片，預設 npc_{id}。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite: Option<String>,
+    /// 對話 ID，或依條件挑選的對話清單。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub talk: Option<Talk>,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub solid: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(untagged)]
+pub enum Talk {
+    One(String),
+    Cases(Vec<TalkCase>),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TalkCase {
+    #[serde(default, skip_serializing_if = "Condition::is_empty")]
+    pub when: Condition,
+    pub dialogue: String,
+}
+
+/// 寶箱：給道具，開過自動換圖、不能再開。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ChestBlock {
+    /// 道具 ID。
+    pub chest: String,
+    #[serde(default = "default_one", skip_serializing_if = "is_one")]
+    pub count: u32,
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub gold: i64,
+    /// 實例 ID，預設 {地圖ID}.{字母}。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile: Option<String>,
+}
+
+/// 門：踏上就傳送到目標地圖的出生點，可上鎖。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DoorBlock {
+    /// 目標地圖 ID。
+    pub door: String,
+    /// 目標地圖的出生點名稱。
+    #[serde(default = "default_spawn", skip_serializing_if = "is_default_spawn")]
+    pub spawn: String,
+    /// 需要的鑰匙道具 ID。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked_by: Option<String>,
+    /// 第一次通過時扣掉鑰匙並永久開啟。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub consume_key: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(untagged)]
+pub enum OneOrMany {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl OneOrMany {
+    pub fn to_vec(&self) -> Vec<String> {
+        match self {
+            OneOrMany::One(s) => vec![s.clone()],
+            OneOrMany::Many(v) => v.clone(),
+        }
+    }
+}
+
+/// 遇敵區：走在這些格子上會隨機遇敵。字母可出現多次。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct EncounterZoneBlock {
+    /// 遇敵組合 ID 或陣列。
+    pub encounter_zone: OneOrMany,
+    /// 每步遇敵機率，預設 0.08。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile: Option<String>,
+}
+
+impl EncounterZoneBlock {
+    pub fn rate(&self) -> f64 {
+        self.rate.unwrap_or(0.08)
+    }
+}
+
+/// 關卡：條件沒達成就擋路。字母可出現多次。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GateBlock {
+    /// 關卡的全域 ID。
+    pub gate: String,
+    /// 通行條件。
+    pub open_when: Condition,
+    /// 擋路時顯示的文字。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile: Option<String>,
+}
+
+/// 出生點。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SpawnBlock {
+    /// 出生點名稱，同一張地圖不可重複。
+    pub spawn: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Trigger {
+    /// 面對按確認。
+    #[default]
+    Interact,
+    /// 踏上。
+    Touch,
+}
+
+fn is_interact(t: &Trigger) -> bool {
+    *t == Trigger::Interact
+}
+
+/// 萬用後門：直接寫指令。常用的寫法應升級成新積木。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptBlock {
+    pub script: Vec<Step>,
+    #[serde(default, skip_serializing_if = "is_interact")]
+    pub trigger: Trigger,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite: Option<String>,
+    /// 只執行一次，之後消失。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub once: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile: Option<String>,
+}
+
+// ───────────────────────── 對話 ─────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Dialogue {
+    /// 預設說話者。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait: Option<String>,
+    /// 字串（用預設說話者）或 {speaker, text, portrait}。
+    pub lines: Vec<Line>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<Choice>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(untagged)]
+pub enum Line {
+    Text(String),
+    Full(FullLine),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FullLine {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait: Option<String>,
+}
+
+impl Line {
+    pub fn text(&self) -> &str {
+        match self {
+            Line::Text(t) => t,
+            Line::Full(f) => &f.text,
+        }
+    }
+    pub fn speaker(&self) -> Option<&str> {
+        match self {
+            Line::Text(_) => None,
+            Line::Full(f) => f.speaker.as_deref(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Choice {
+    pub label: String,
+    /// 選擇後跳到的對話；沒有就結束。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    /// 選擇後執行的指令。
+    #[serde(default, rename = "do", skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<Step>,
+    /// 不成立時不顯示這個選項。
+    #[serde(default, skip_serializing_if = "Condition::is_empty")]
+    pub when: Condition,
+}
+
+// ───────────────────────── 任務 ─────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Quest {
+    pub name: String,
+    /// 給任務、收任務的 NPC ID。
+    pub giver: String,
+    #[serde(default, skip_serializing_if = "Condition::is_empty")]
+    pub requires: Condition,
+    /// 任務未接時的對話；引擎會自動加上接受／拒絕選項，所以不能有自己的選項。
+    pub offer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accept_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decline_label: Option<String>,
+    /// 進行中、目標未完成時的對話。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_progress: Option<String>,
+    /// 目標完成後回報的對話，播完發獎勵。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_in: Option<String>,
+    /// 完成後的對話；沒寫就回到 NPC 自己的 talk。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    pub objectives: Vec<Objective>,
+    /// 回報時扣掉 collect 目標的道具。
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub take_items: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on_accept: Vec<Step>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on_complete: Vec<Step>,
+    #[serde(default, skip_serializing_if = "Rewards::is_empty")]
+    pub rewards: Rewards,
+}
+
+impl Quest {
+    pub fn accept_label(&self) -> &str {
+        self.accept_label.as_deref().unwrap_or("交給我吧！")
+    }
+    pub fn decline_label(&self) -> &str {
+        self.decline_label.as_deref().unwrap_or("我再想想")
+    }
+}
+
+/// 任務目標：defeat、collect、talk 三選一。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Objective {
+    /// 打倒的怪物 ID。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defeat: Option<String>,
+    /// 收集的道具 ID。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collect: Option<String>,
+    /// 交談的 NPC ID。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub talk: Option<String>,
+    #[serde(default = "default_one", skip_serializing_if = "is_one")]
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Rewards {
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub exp: i64,
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub gold: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<ItemStack>,
+}
+
+impl Rewards {
+    pub fn is_empty(&self) -> bool {
+        *self == Rewards::default()
+    }
+}
+
+// ───────────────────────── 資料積木（表格式） ─────────────────────────
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemKind {
+    #[default]
+    Consumable,
+    Weapon,
+    Armor,
+    Key,
+    Material,
+}
+
+fn is_consumable(k: &ItemKind) -> bool {
+    *k == ItemKind::Consumable
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Item {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "is_consumable")]
+    pub kind: ItemKind,
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub price: i64,
+    /// 消耗品回復的 HP。
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub heal: i64,
+    /// 裝備的攻擊加成。
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub attack: i64,
+    /// 裝備的防禦加成。
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub defense: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Enemy {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite: Option<String>,
+    pub hp: i64,
+    pub attack: i64,
+    pub defense: i64,
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub exp: i64,
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub gold: i64,
+    /// 掉落道具 ID。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drop: Option<String>,
+    /// 掉落機率 0～1。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drop_rate: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Encounter {
+    pub id: String,
+    /// 怪物 ID 陣列（第一版只取第一隻）。
+    pub enemies: Vec<String>,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub can_escape: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on_win: Vec<Step>,
+}

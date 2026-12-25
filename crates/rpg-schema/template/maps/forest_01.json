@@ -1,0 +1,23 @@
+{
+  "id": "forest_01",
+  "name": "村外的森林",
+  "floor": "grass",
+  "grid": [
+    "############",
+    "#TTTTTTTTTT#",
+    "#T,,,,,,,,T#",
+    "#T,,,,TT,,T#",
+    "#T,,,,,,,,T#",
+    "#T,,,,,,,,T#",
+    "#....v.....#",
+    "#####D######"
+  ],
+  "legend": {
+    "#": "wall",
+    "T": "tree",
+    ".": "grass",
+    ",": { "encounter_zone": "enc_forest_slime", "rate": 0.15, "tile": "grass_tall" },
+    "v": { "spawn": "from_village" },
+    "D": { "door": "village_01", "spawn": "from_forest" }
+  }
+}

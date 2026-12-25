@@ -1,0 +1,13 @@
+{
+  "title": "史萊姆討伐",
+  "start": { "map": "village_01" },
+  "player": {
+    "name": "勇者",
+    "sprite": "hero",
+    "hp": 100,
+    "attack": 12,
+    "defense": 4,
+    "gold": 20,
+    "items": [{ "item": "potion_hp" }]
+  }
+}

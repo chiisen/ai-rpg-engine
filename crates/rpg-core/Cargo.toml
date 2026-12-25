@@ -1,0 +1,6 @@
+[package]
+name = "rpg-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

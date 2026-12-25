@@ -1,0 +1,11 @@
+[package]
+name = "rpg-schema"
+description = "AI 優先 RPG 引擎的資料結構、JSON Schema、驗證與積木展開"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+serde_path_to_error.workspace = true

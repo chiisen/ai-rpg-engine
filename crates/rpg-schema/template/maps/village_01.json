@@ -1,0 +1,29 @@
+{
+  "id": "village_01",
+  "name": "新手村",
+  "music": "town_peaceful",
+  "floor": "grass",
+  "grid": [
+    "##############",
+    "#TT..E....C.T#",
+    "#T..........T#",
+    "#...~~~~.....#",
+    "#...~~~~..S..#",
+    "#......@f....#",
+    "#T.....G....T#",
+    "#######D######"
+  ],
+  "legend": {
+    "#": "wall",
+    ".": "grass",
+    "T": "tree",
+    "~": "water",
+    "@": { "spawn": "default" },
+    "f": { "spawn": "from_forest" },
+    "E": { "npc": "elder", "name": "村長", "sprite": "npc_elder", "talk": "dlg_elder_idle" },
+    "S": { "npc": "villager", "name": "村民", "sprite": "npc_villager", "talk": [{ "when": { "quest": "q_slime", "state": "done" }, "dialogue": "dlg_villager_thanks" }, { "dialogue": "dlg_villager_hint" }] },
+    "C": { "chest": "sword_iron" },
+    "G": { "gate": "village_exit", "open_when": { "has_item": "sword_iron" }, "blocked_text": "村外很危險，先找把武器吧。（寶箱裡好像有東西）" },
+    "D": { "door": "forest_01", "spawn": "from_village" }
+  }
+}

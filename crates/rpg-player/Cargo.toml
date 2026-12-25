@@ -1,0 +1,6 @@
+[package]
+name = "rpg-player"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

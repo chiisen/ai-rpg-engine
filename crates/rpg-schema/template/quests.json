@@ -1,0 +1,15 @@
+{
+  "q_slime": {
+    "name": "清除森林史萊姆",
+    "giver": "elder",
+    "offer": "dlg_q_slime_offer",
+    "in_progress": "dlg_q_slime_in_progress",
+    "turn_in": "dlg_q_slime_turn_in",
+    "objectives": [{ "defeat": "slime_green", "count": 3 }],
+    "on_accept": [
+      { "cmd": "give_item", "item": "potion_hp", "count": 2 },
+      { "cmd": "toast", "text": "獲得了【治療藥水】×2" }
+    ],
+    "rewards": { "exp": 30, "gold": 50, "items": [{ "item": "potion_hp" }] }
+  }
+}

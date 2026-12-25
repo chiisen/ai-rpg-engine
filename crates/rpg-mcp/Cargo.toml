@@ -1,0 +1,6 @@
+[package]
+name = "rpg-mcp"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

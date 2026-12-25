@@ -1,0 +1,747 @@
+//! 全專案驗證。錯誤會擋下寫入，警告不會。
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::issue::{suggest, valid_id, Issue, Report};
+use crate::model::*;
+use crate::project::Project;
+
+/// 驗證整個專案（合併後的狀態）。
+pub fn validate(p: &Project) -> Report {
+    let mut v = Validator::new(p);
+    v.run();
+    v.report
+}
+
+struct Validator<'a> {
+    p: &'a Project,
+    report: Report,
+    tiles: BTreeMap<String, bool>,
+    /// 地圖 → 出生點名稱
+    spawns: BTreeMap<String, BTreeSet<String>>,
+    npcs: BTreeMap<String, String>,
+    item_sources: BTreeSet<String>,
+    items_needed: Vec<(String, String)>,
+    encounter_refs: BTreeSet<String>,
+    map_targets: BTreeSet<String>,
+    raw_scripts: usize,
+}
+
+impl<'a> Validator<'a> {
+    fn new(p: &'a Project) -> Self {
+        let mut tiles: BTreeMap<String, bool> = BUILTIN_TILES
+            .iter()
+            .map(|(n, w)| (n.to_string(), *w))
+            .collect();
+        for (n, t) in &p.config.tiles {
+            tiles.insert(n.clone(), t.walkable);
+        }
+        Self {
+            p,
+            report: Report::default(),
+            tiles,
+            spawns: BTreeMap::new(),
+            npcs: BTreeMap::new(),
+            item_sources: BTreeSet::new(),
+            items_needed: Vec::new(),
+            encounter_refs: BTreeSet::new(),
+            map_targets: BTreeSet::new(),
+            raw_scripts: 0,
+        }
+    }
+
+    fn err(&mut self, code: &str, path: impl Into<String>, msg: impl Into<String>) {
+        self.report.error(Issue::new(code, path, msg));
+    }
+
+    fn missing<'b, I: IntoIterator<Item = &'b str>>(
+        &mut self,
+        what: &str,
+        id: &str,
+        path: &str,
+        candidates: I,
+    ) {
+        let hint = suggest(id, candidates);
+        self.report
+            .error(Issue::new("unknown_reference", path, format!("{what} {id} 不存在")).hint(hint));
+    }
+
+    fn check_id(&mut self, id: &str, path: &str) {
+        if !valid_id(id) {
+            self.report.error(
+                Issue::new("invalid_id", path, format!("ID「{id}」格式不對"))
+                    .hint("ID 必須是小寫英文字母開頭，只能用小寫英文、數字、底線，最長 48 字"),
+            );
+        }
+    }
+
+    fn run(&mut self) {
+        // 先收集各地圖的出生點與 NPC，供跨檔案引用檢查。
+        self.collect_globals();
+        self.check_config();
+        let map_ids: Vec<String> = self.p.maps.keys().cloned().collect();
+        for id in &map_ids {
+            self.check_map(id);
+        }
+        self.check_dialogues();
+        self.check_quests();
+        self.check_data();
+        self.check_reachability();
+        if self.raw_scripts > 0 {
+            self.report.warn(
+                Issue::new(
+                    "raw_script_used",
+                    "",
+                    format!("萬用後門 script 積木用了 {} 次", self.raw_scripts),
+                )
+                .hint("如果常用同一種寫法，考慮升級成正式積木"),
+            );
+        }
+    }
+
+    fn collect_globals(&mut self) {
+        for (mid, m) in &self.p.maps {
+            let mut names = BTreeSet::new();
+            for (letter, e) in &m.legend {
+                match e {
+                    LegendEntry::Block(Block::Spawn(s)) => {
+                        if !names.insert(s.spawn.clone()) {
+                            self.report.error(Issue::new(
+                                "duplicate_id",
+                                format!("maps/{mid}.legend.{letter}"),
+                                format!("地圖 {mid} 的出生點 {} 重複", s.spawn),
+                            ));
+                        }
+                    }
+                    LegendEntry::Block(Block::Npc(n)) => {
+                        if let Some(prev) = self.npcs.insert(n.npc.clone(), mid.clone()) {
+                            self.report.error(Issue::new(
+                                "duplicate_id",
+                                format!("maps/{mid}.legend.{letter}"),
+                                format!("NPC {} 已經在地圖 {prev} 定義過", n.npc),
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            self.spawns.insert(mid.clone(), names);
+        }
+    }
+
+    fn check_config(&mut self) {
+        let c = &self.p.config;
+        if !self.p.maps.contains_key(&c.start.map) {
+            let hint = suggest(&c.start.map, self.p.maps.keys().map(String::as_str));
+            self.report.error(
+                Issue::new(
+                    "start_missing",
+                    "project.start.map",
+                    format!("起點地圖 {} 不存在", c.start.map),
+                )
+                .hint(hint),
+            );
+        } else if !self.spawns[&c.start.map].contains(&c.start.spawn) {
+            self.report.error(Issue::new(
+                "start_missing",
+                "project.start.spawn",
+                format!("起點地圖 {} 沒有出生點 {}", c.start.map, c.start.spawn),
+            ));
+        }
+        self.map_targets.insert(c.start.map.clone());
+        for (i, s) in c.player.items.iter().enumerate() {
+            self.item_sources.insert(s.item.clone());
+            self.check_item_ref(&s.item, &format!("project.player.items[{i}]"));
+        }
+        let tile_names: Vec<String> = c.tiles.keys().cloned().collect();
+        for n in tile_names {
+            self.check_id(&n, &format!("project.tiles.{n}"));
+        }
+        if c.player.hp <= 0 {
+            self.err("invalid_value", "project.player.hp", "玩家 HP 必須大於 0");
+        }
+    }
+
+    fn check_tile(&mut self, name: &str, path: &str) {
+        if !self.tiles.contains_key(name) {
+            let hint = suggest(name, self.tiles.keys().map(String::as_str));
+            self.report.error(
+                Issue::new("unknown_tile", path, format!("圖塊 {name} 不存在"))
+                    .hint(format!("{hint}；自訂圖塊請寫在 project.json 的 tiles")),
+            );
+        }
+    }
+
+    fn walkable(&self, tile: &str) -> bool {
+        self.tiles.get(tile).copied().unwrap_or(false)
+    }
+
+    fn check_map(&mut self, mid: &str) {
+        let m = &self.p.maps[mid];
+        let base = format!("maps/{mid}");
+        self.check_id(mid, &base);
+        self.check_tile(m.floor(), &format!("{base}.floor"));
+        if m.grid.is_empty() {
+            self.err("grid_empty", format!("{base}.grid"), "grid 不能是空的");
+            return;
+        }
+        let width = m.grid[0].chars().count();
+        let mut counts: BTreeMap<char, usize> = BTreeMap::new();
+        for (y, row) in m.grid.iter().enumerate() {
+            let len = row.chars().count();
+            if len != width {
+                self.report.error(
+                    Issue::new(
+                        "grid_row_length",
+                        format!("{base}.grid[{y}]"),
+                        format!("第 {y} 列有 {len} 個字元，第 0 列有 {width} 個"),
+                    )
+                    .hint("每列字元數必須相同"),
+                );
+            }
+            for (x, ch) in row.chars().enumerate() {
+                if !('!'..='~').contains(&ch) {
+                    self.report.error(
+                        Issue::new(
+                            "grid_bad_char",
+                            format!("{base}.grid[{y}]"),
+                            format!("第 {y} 列第 {x} 欄的字元「{ch}」不是 ASCII 可列印字元"),
+                        )
+                        .hint("grid 只能用 ASCII 可列印字元，不能用空白或中文"),
+                    );
+                }
+                *counts.entry(ch).or_default() += 1;
+            }
+        }
+        for key in m.legend.keys() {
+            if key.chars().count() != 1 {
+                self.err(
+                    "legend_key",
+                    format!("{base}.legend.{key}"),
+                    format!("legend 的鍵「{key}」必須剛好是一個字元"),
+                );
+            }
+        }
+        let legend_chars: BTreeSet<char> =
+            m.legend.keys().filter_map(|k| k.chars().next()).collect();
+        for ch in counts.keys() {
+            if ('!'..='~').contains(ch) && !legend_chars.contains(ch) {
+                self.report.error(
+                    Issue::new(
+                        "legend_missing",
+                        format!("{base}.grid"),
+                        format!("grid 用到字母「{ch}」，但 legend 沒有定義"),
+                    )
+                    .hint("在 legend 加上這個字母，值是圖塊名稱或積木物件"),
+                );
+            }
+        }
+        let entries: Vec<(String, LegendEntry)> = m
+            .legend
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (key, entry) in entries {
+            let ch = key.chars().next().unwrap_or(' ');
+            let path = format!("{base}.legend.{key}");
+            let used = counts.get(&ch).copied().unwrap_or(0);
+            if used == 0 {
+                self.report.warn(Issue::new(
+                    "legend_unused",
+                    path.clone(),
+                    format!("legend 的「{key}」沒有在 grid 用到"),
+                ));
+            }
+            match entry {
+                LegendEntry::Tile(t) => self.check_tile(&t, &path),
+                LegendEntry::Block(b) => {
+                    if b.single_instance() && used > 1 {
+                        self.report.error(
+                            Issue::new(
+                                "single_instance_repeated",
+                                path.clone(),
+                                format!("{} 積木的字母「{key}」在 grid 出現 {used} 次", b.kind()),
+                            )
+                            .hint("npc、chest、door、spawn、script 每個字母只能出現一次；要放多個就用不同字母"),
+                        );
+                    }
+                    let tile = b.tile().unwrap_or(m.floor()).to_string();
+                    if let Some(t) = b.tile() {
+                        self.check_tile(t, &format!("{path}.tile"));
+                    }
+                    self.check_block(mid, &key, &b, &tile, &path);
+                }
+            }
+        }
+    }
+
+    fn check_block(&mut self, mid: &str, letter: &str, b: &Block, tile: &str, path: &str) {
+        match b {
+            Block::Npc(n) => {
+                self.check_id(&n.npc, &format!("{path}.npc"));
+                if let Some(talk) = &n.talk {
+                    match talk {
+                        Talk::One(d) => self.check_dialogue_ref(d, &format!("{path}.talk")),
+                        Talk::Cases(cases) => {
+                            for (i, c) in cases.iter().enumerate() {
+                                let cp = format!("{path}.talk[{i}]");
+                                self.check_condition(&c.when, &format!("{cp}.when"));
+                                self.check_dialogue_ref(&c.dialogue, &format!("{cp}.dialogue"));
+                            }
+                        }
+                    }
+                }
+            }
+            Block::Chest(c) => {
+                self.item_sources.insert(c.chest.clone());
+                self.check_item_ref(&c.chest, &format!("{path}.chest"));
+                if let Some(id) = &c.id {
+                    self.check_id(id, &format!("{path}.id"));
+                }
+                if c.count == 0 {
+                    self.err("invalid_value", format!("{path}.count"), "count 必須至少 1");
+                }
+            }
+            Block::Door(d) => {
+                self.map_targets.insert(d.door.clone());
+                self.check_spawn_ref(&d.door, &d.spawn, path);
+                if let Some(k) = &d.locked_by {
+                    self.items_needed
+                        .push((k.clone(), format!("{path}.locked_by")));
+                    self.check_item_ref(k, &format!("{path}.locked_by"));
+                }
+            }
+            Block::EncounterZone(z) => {
+                let list = z.encounter_zone.to_vec();
+                if list.is_empty() {
+                    self.err(
+                        "invalid_value",
+                        format!("{path}.encounter_zone"),
+                        "至少要有一個遇敵組合",
+                    );
+                }
+                for e in list {
+                    self.encounter_refs.insert(e.clone());
+                    if !self.p.encounters.contains_key(&e) {
+                        self.missing(
+                            "遇敵組合",
+                            &e,
+                            &format!("{path}.encounter_zone"),
+                            self.p.encounters.keys().map(String::as_str),
+                        );
+                    }
+                }
+                let r = z.rate();
+                if !(0.0..=1.0).contains(&r) {
+                    self.err(
+                        "invalid_value",
+                        format!("{path}.rate"),
+                        "rate 必須介於 0 到 1",
+                    );
+                }
+            }
+            Block::Gate(g) => {
+                self.check_id(&g.gate, &format!("{path}.gate"));
+                self.check_condition(&g.open_when, &format!("{path}.open_when"));
+                if let Some(it) = &g.open_when.has_item {
+                    self.items_needed
+                        .push((it.clone(), format!("{path}.open_when")));
+                }
+                // 同一個 gate ID 不能出現在兩張地圖
+                for (other, om) in &self.p.maps {
+                    if other.as_str() >= mid {
+                        continue;
+                    }
+                    let dup = om.legend.values().any(
+                        |e| matches!(e, LegendEntry::Block(Block::Gate(og)) if og.gate == g.gate),
+                    );
+                    if dup {
+                        self.report.error(Issue::new(
+                            "duplicate_id",
+                            path.to_string(),
+                            format!("關卡 {} 已經在地圖 {other} 定義過", g.gate),
+                        ));
+                    }
+                }
+            }
+            Block::Spawn(s) => {
+                self.check_id(&s.spawn, &format!("{path}.spawn"));
+                if !self.walkable(tile) {
+                    self.report.error(
+                        Issue::new(
+                            "spawn_not_walkable",
+                            path.to_string(),
+                            format!("出生點 {} 底下的圖塊 {tile} 不可通行", s.spawn),
+                        )
+                        .hint("給 spawn 積木加上可通行的 tile，或改地圖的 floor"),
+                    );
+                }
+            }
+            Block::Script(s) => {
+                self.raw_scripts += 1;
+                if let Some(id) = &s.id {
+                    self.check_id(id, &format!("{path}.id"));
+                }
+                let steps = s.script.clone();
+                self.check_steps(&steps, &format!("{path}.script"));
+            }
+        }
+        let _ = letter;
+    }
+
+    fn check_spawn_ref(&mut self, map: &str, spawn: &str, path: &str) {
+        match self.spawns.get(map) {
+            None => {
+                let hint = suggest(map, self.p.maps.keys().map(String::as_str));
+                self.report.error(
+                    Issue::new("unknown_reference", path, format!("地圖 {map} 不存在")).hint(hint),
+                );
+            }
+            Some(names) if !names.contains(spawn) => {
+                let hint = format!(
+                    "地圖 {map} 的出生點：{}",
+                    names.iter().cloned().collect::<Vec<_>>().join("、")
+                );
+                self.report.error(
+                    Issue::new(
+                        "unknown_reference",
+                        path,
+                        format!("地圖 {map} 沒有出生點 {spawn}"),
+                    )
+                    .hint(format!(
+                        "{hint}；在目標地圖放一個 {{\"spawn\": \"{spawn}\"}} 積木"
+                    )),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    fn check_item_ref(&mut self, id: &str, path: &str) {
+        if !self.p.items.contains_key(id) {
+            self.missing("道具", id, path, self.p.items.keys().map(String::as_str));
+        }
+    }
+
+    fn check_dialogue_ref(&mut self, id: &str, path: &str) {
+        if !self.p.dialogues.contains_key(id) {
+            self.missing(
+                "對話",
+                id,
+                path,
+                self.p.dialogues.keys().map(String::as_str),
+            );
+        }
+    }
+
+    fn check_condition(&mut self, c: &Condition, path: &str) {
+        if let Some(it) = &c.has_item {
+            self.check_item_ref(it, &format!("{path}.has_item"));
+        } else if c.count.is_some() {
+            self.err("condition_shape", path, "count 只能和 has_item 一起用");
+        }
+        match (&c.quest, &c.state) {
+            (Some(q), Some(_)) => {
+                if !self.p.quests.contains_key(q) {
+                    self.missing(
+                        "任務",
+                        q,
+                        &format!("{path}.quest"),
+                        self.p.quests.keys().map(String::as_str),
+                    );
+                }
+            }
+            (Some(_), None) => self.err("condition_shape", path, "quest 條件必須同時寫 state"),
+            (None, Some(_)) => self.err("condition_shape", path, "state 必須和 quest 一起用"),
+            _ => {}
+        }
+        for (name, list) in [("all", &c.all), ("any", &c.any)] {
+            if let Some(list) = list {
+                for (i, sub) in list.iter().enumerate() {
+                    self.check_condition(sub, &format!("{path}.{name}[{i}]"));
+                }
+            }
+        }
+    }
+
+    fn check_steps(&mut self, steps: &[Step], path: &str) {
+        for (i, s) in steps.iter().enumerate() {
+            let sp = format!("{path}[{i}]");
+            match s {
+                Step::Say { dialogue } => self.check_dialogue_ref(dialogue, &sp),
+                Step::GiveItem { item, .. } => {
+                    self.item_sources.insert(item.clone());
+                    self.check_item_ref(item, &sp);
+                }
+                Step::TakeItem { item, .. } => self.check_item_ref(item, &sp),
+                Step::Teleport { map, spawn } => {
+                    self.map_targets.insert(map.clone());
+                    self.check_spawn_ref(map, spawn, &sp);
+                }
+                Step::Battle { encounter } => {
+                    self.encounter_refs.insert(encounter.clone());
+                    if !self.p.encounters.contains_key(encounter) {
+                        self.missing(
+                            "遇敵組合",
+                            encounter,
+                            &sp,
+                            self.p.encounters.keys().map(String::as_str),
+                        );
+                    }
+                }
+                Step::If {
+                    when,
+                    then,
+                    otherwise,
+                } => {
+                    self.check_condition(when, &format!("{sp}.when"));
+                    self.check_steps(then, &format!("{sp}.then"));
+                    self.check_steps(otherwise, &format!("{sp}.else"));
+                }
+                Step::SetFlag { flag, .. } => {
+                    if flag.is_empty() {
+                        self.err("invalid_value", sp, "flag 不能是空字串");
+                    }
+                }
+                Step::Toast { .. } | Step::GiveGold { .. } | Step::TakeGold { .. } | Step::Heal => {
+                }
+            }
+        }
+    }
+
+    fn check_dialogues(&mut self) {
+        let ids: Vec<String> = self.p.dialogues.keys().cloned().collect();
+        for id in &ids {
+            let d = self.p.dialogues[id].clone();
+            let base = format!("dialogues.{id}");
+            self.check_id(id, &base);
+            if d.lines.is_empty() && d.choices.is_empty() {
+                self.err(
+                    "dialogue_empty",
+                    base.clone(),
+                    "對話至少要有一句 lines 或一個 choices",
+                );
+            }
+            for (i, c) in d.choices.iter().enumerate() {
+                let cp = format!("{base}.choices[{i}]");
+                if let Some(n) = &c.next {
+                    self.check_dialogue_ref(n, &format!("{cp}.next"));
+                }
+                self.check_steps(&c.actions, &format!("{cp}.do"));
+                self.check_condition(&c.when, &format!("{cp}.when"));
+            }
+        }
+        // 對話循環只警告
+        for start in &ids {
+            let mut seen = BTreeSet::new();
+            let mut stack = vec![start.clone()];
+            let mut cycle = false;
+            while let Some(cur) = stack.pop() {
+                if !seen.insert(cur.clone()) {
+                    continue;
+                }
+                if let Some(d) = self.p.dialogues.get(&cur) {
+                    for c in &d.choices {
+                        if let Some(n) = &c.next {
+                            if n == start {
+                                cycle = true;
+                            }
+                            stack.push(n.clone());
+                        }
+                    }
+                }
+            }
+            if cycle {
+                self.report.warn(
+                    Issue::new(
+                        "dialogue_cycle",
+                        format!("dialogues.{start}"),
+                        format!("對話 {start} 透過選項的 next 會繞回自己"),
+                    )
+                    .hint("重複對話是正常的；只要確定有選項可以離開就好"),
+                );
+            }
+        }
+    }
+
+    fn check_quests(&mut self) {
+        let ids: Vec<String> = self.p.quests.keys().cloned().collect();
+        for id in ids {
+            let q = self.p.quests[&id].clone();
+            let base = format!("quests.{id}");
+            self.check_id(&id, &base);
+            if !self.npcs.contains_key(&q.giver) {
+                let names: Vec<String> = self.npcs.keys().cloned().collect();
+                self.missing(
+                    "NPC",
+                    &q.giver,
+                    &format!("{base}.giver"),
+                    names.iter().map(String::as_str),
+                );
+            }
+            self.check_condition(&q.requires, &format!("{base}.requires"));
+            self.check_dialogue_ref(&q.offer, &format!("{base}.offer"));
+            if let Some(d) = self.p.dialogues.get(&q.offer) {
+                if !d.choices.is_empty() {
+                    self.report.error(
+                        Issue::new(
+                            "quest_offer_has_choices",
+                            format!("{base}.offer"),
+                            format!("任務的 offer 對話 {} 不能有自己的選項", q.offer),
+                        )
+                        .hint("引擎會自動加上接受／拒絕選項；把 choices 拿掉，選項文字可用 accept_label、decline_label 改"),
+                    );
+                }
+            }
+            for (field, d) in [
+                ("in_progress", &q.in_progress),
+                ("turn_in", &q.turn_in),
+                ("after", &q.after),
+            ] {
+                if let Some(d) = d {
+                    self.check_dialogue_ref(d, &format!("{base}.{field}"));
+                }
+            }
+            if q.objectives.is_empty() {
+                self.err(
+                    "invalid_value",
+                    format!("{base}.objectives"),
+                    "任務至少要有一個目標",
+                );
+            }
+            for (i, o) in q.objectives.iter().enumerate() {
+                let op = format!("{base}.objectives[{i}]");
+                let n = [o.defeat.is_some(), o.collect.is_some(), o.talk.is_some()]
+                    .iter()
+                    .filter(|x| **x)
+                    .count();
+                if n != 1 {
+                    self.report.error(Issue::new(
+                        "objective_shape",
+                        op.clone(),
+                        "目標必須剛好寫 defeat、collect、talk 其中一個",
+                    ));
+                }
+                if o.count == 0 {
+                    self.err("invalid_value", format!("{op}.count"), "count 必須至少 1");
+                }
+                if let Some(e) = &o.defeat {
+                    if !self.p.enemies.contains_key(e) {
+                        self.missing(
+                            "怪物",
+                            e,
+                            &format!("{op}.defeat"),
+                            self.p.enemies.keys().map(String::as_str),
+                        );
+                    } else {
+                        let in_any = self.p.encounters.values().any(|en| en.enemies.contains(e));
+                        if !in_any {
+                            self.report.warn(Issue::new(
+                                "enemy_not_encountered",
+                                format!("{op}.defeat"),
+                                format!("怪物 {e} 不在任何遇敵組合裡，玩家打不到"),
+                            ));
+                        }
+                    }
+                }
+                if let Some(it) = &o.collect {
+                    self.items_needed
+                        .push((it.clone(), format!("{op}.collect")));
+                    self.check_item_ref(it, &format!("{op}.collect"));
+                }
+                if let Some(n) = &o.talk {
+                    if !self.npcs.contains_key(n) {
+                        let names: Vec<String> = self.npcs.keys().cloned().collect();
+                        self.missing(
+                            "NPC",
+                            n,
+                            &format!("{op}.talk"),
+                            names.iter().map(String::as_str),
+                        );
+                    }
+                }
+            }
+            self.check_steps(&q.on_accept, &format!("{base}.on_accept"));
+            self.check_steps(&q.on_complete, &format!("{base}.on_complete"));
+            for (i, s) in q.rewards.items.iter().enumerate() {
+                self.item_sources.insert(s.item.clone());
+                self.check_item_ref(&s.item, &format!("{base}.rewards.items[{i}]"));
+            }
+        }
+    }
+
+    fn check_data(&mut self) {
+        let items: Vec<String> = self.p.items.keys().cloned().collect();
+        for id in items {
+            self.check_id(&id, &format!("data/items.{id}"));
+        }
+        let enemies: Vec<Enemy> = self.p.enemies.values().cloned().collect();
+        for e in enemies {
+            let base = format!("data/enemies.{}", e.id);
+            self.check_id(&e.id, &base);
+            if e.hp <= 0 {
+                self.err("invalid_value", format!("{base}.hp"), "怪物 HP 必須大於 0");
+            }
+            if let Some(d) = &e.drop {
+                self.item_sources.insert(d.clone());
+                self.check_item_ref(d, &format!("{base}.drop"));
+            }
+            if let Some(r) = e.drop_rate {
+                if !(0.0..=1.0).contains(&r) {
+                    self.err(
+                        "invalid_value",
+                        format!("{base}.drop_rate"),
+                        "drop_rate 必須介於 0 到 1",
+                    );
+                }
+            }
+        }
+        let encs: Vec<Encounter> = self.p.encounters.values().cloned().collect();
+        for en in encs {
+            let base = format!("data/encounters.{}", en.id);
+            self.check_id(&en.id, &base);
+            if en.enemies.is_empty() {
+                self.err(
+                    "invalid_value",
+                    format!("{base}.enemies"),
+                    "至少要有一隻怪物",
+                );
+            }
+            for e in &en.enemies {
+                if !self.p.enemies.contains_key(e) {
+                    self.missing(
+                        "怪物",
+                        e,
+                        &format!("{base}.enemies"),
+                        self.p.enemies.keys().map(String::as_str),
+                    );
+                }
+            }
+            self.check_steps(&en.on_win, &format!("{base}.on_win"));
+        }
+    }
+
+    fn check_reachability(&mut self) {
+        let maps: Vec<String> = self.p.maps.keys().cloned().collect();
+        for m in maps {
+            if !self.map_targets.contains(&m) {
+                self.report.warn(Issue::new(
+                    "map_unreachable",
+                    format!("maps/{m}"),
+                    format!("地圖 {m} 不是起點，也沒有任何門或傳送通往它"),
+                ));
+            }
+        }
+        let needed = std::mem::take(&mut self.items_needed);
+        for (item, path) in needed {
+            if self.p.items.contains_key(&item) && !self.item_sources.contains(&item) {
+                self.report.warn(Issue::new(
+                    "item_no_source",
+                    path,
+                    format!("需要道具 {item}，但寶箱、獎勵、掉落、指令都拿不到它"),
+                ));
+            }
+        }
+        let _ = &self.encounter_refs;
+    }
+}
