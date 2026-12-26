@@ -1,5 +1,5 @@
 //! MCP 工具：init_project、get_summary、read_entry、find_references、apply_changes、rename_id、list_assets、
-//! undo、list_history、validate、simulate、export_game、get_schema、launch_preview。
+//! undo、list_history、render_preview、generate_map、validate、simulate、export_game、get_schema、launch_preview。
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -115,6 +115,48 @@ struct AssetArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct PreviewArgs {
+    project_dir: String,
+    /// 地圖 ID。
+    map: String,
+    /// 畫格線，預設 true。
+    #[serde(default)]
+    grid: Option<bool>,
+    /// 標出出生點、遇敵區和看不見的劇情觸發點，預設 true。
+    #[serde(default)]
+    markers: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GenArgs {
+    project_dir: String,
+    /// 新地圖 ID（不可和現有地圖重複）。
+    id: String,
+    /// village（村莊：外牆、廣場、水池）、forest（森林：樹叢、草叢、小路）、cave（洞窟：岩壁）。
+    kind: String,
+    /// 寬 8～64，預設 20。
+    #[serde(default)]
+    width: Option<usize>,
+    /// 高 6～48，預設 12。
+    #[serde(default)]
+    height: Option<usize>,
+    /// 亂數種子，預設 1；同樣的種子產生同樣的地圖。
+    #[serde(default)]
+    seed: Option<u64>,
+    /// 出口方向：north、south、east、west。每個出口在邊的正中央，旁邊有 from_<方向> 出生點。
+    #[serde(default)]
+    exits: Vec<String>,
+    /// 顯示名稱（選填）。
+    #[serde(default)]
+    name: Option<String>,
+    /// 預設 true：只回傳草稿和預覽圖，不寫入。確定後再用 dry_run=false 寫入。
+    #[serde(default)]
+    dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct UndoArgs {
     project_dir: String,
     /// 退回幾步，預設 1。
@@ -189,6 +231,16 @@ pub fn list() -> Vec<Value> {
             "inputSchema": schema::<ProjectArg>(),
         }),
         json!({
+            "name": "render_preview",
+            "description": "把一張地圖畫成 PNG 圖片回傳（不用開視窗），含座標、格線、出生點與遇敵區標記；也會存一份到專案根目錄 export/preview/<地圖>.png。改完地圖後用它檢查排版。",
+            "inputSchema": schema::<PreviewArgs>(),
+        }),
+        json!({
+            "name": "generate_map",
+            "description": "依種類（village、forest、cave）產生一張保證可通行的草稿地圖：所有出口和出生點都互相走得到。預設 dry_run，回傳 grid、legend 和預覽圖；確定後用 dry_run=false 寫入，再用 apply_changes 加上 NPC、門、鄰接等。",
+            "inputSchema": schema::<GenArgs>(),
+        }),
+        json!({
             "name": "validate",
             "description": "驗證整個專案，回傳錯誤與警告。",
             "inputSchema": schema::<ProjectArg>(),
@@ -219,6 +271,9 @@ pub fn list() -> Vec<Value> {
 fn parse<T: for<'de> Deserialize<'de>>(args: Value) -> Result<T, Value> {
     serde_json::from_value(args).map_err(|e| json!({"error": format!("參數錯誤：{e}")}))
 }
+
+/// 回傳值裡帶這個鍵時，main 會把它轉成 MCP 的 image 內容（base64 PNG）。
+pub const IMAGE_KEY: &str = "_image_png_base64";
 
 pub fn call(state: &mut State, name: &str, args: Value) -> Result<Value, Value> {
     match name {
@@ -286,6 +341,37 @@ pub fn call(state: &mut State, name: &str, args: Value) -> Result<Value, Value> 
             let a: ProjectArg = parse(args)?;
             let dir = game_data_dir(&a.project_dir);
             Ok(json!({"history": crate::history::list(&dir), "keep": crate::history::KEEP}))
+        }
+        "render_preview" => {
+            let a: PreviewArgs = parse(args)?;
+            let (dir, p) = load(&a.project_dir)?;
+            let opt = crate::preview::Options {
+                grid: a.grid.unwrap_or(true),
+                markers: a.markers.unwrap_or(true),
+            };
+            let (png, notes) = crate::preview::render_map(&p, dir.parent(), &a.map, &opt)
+                .map_err(|e| json!({"error": e}))?;
+            let mut saved = None;
+            if let Some(root) = dir.parent() {
+                let out = root.join("export").join("preview");
+                let path = out.join(format!("{}.png", a.map));
+                if std::fs::create_dir_all(&out)
+                    .and_then(|_| std::fs::write(&path, &png))
+                    .is_ok()
+                {
+                    saved = Some(path.display().to_string());
+                }
+            }
+            Ok(json!({
+                "map": a.map,
+                "notes": notes,
+                "saved": saved,
+                IMAGE_KEY: rpg_schema::b64::encode(&png),
+            }))
+        }
+        "generate_map" => {
+            let a: GenArgs = parse(args)?;
+            generate_map(&a)
         }
         "validate" => {
             let a: ProjectArg = parse(args)?;
@@ -404,6 +490,63 @@ fn save_with_history(
     p.save_dir(dir)
         .map_err(|e| json!({"ok": false, "error": format!("寫入失敗：{e}")}))?;
     Ok(Some(id))
+}
+
+fn generate_map(a: &GenArgs) -> Result<Value, Value> {
+    use rpg_schema::mapgen::{generate, GenOptions, MapKind, Side};
+    let (dir, mut p) = load(&a.project_dir)?;
+    if !rpg_schema::issue::valid_id(&a.id) {
+        return Err(json!({"error": format!("地圖 ID「{}」格式不合法", a.id)}));
+    }
+    if p.maps.contains_key(&a.id) {
+        return Err(
+            json!({"error": format!("地圖 {} 已經存在", a.id), "hint": "換一個 ID，或先用 apply_changes 刪除舊地圖"}),
+        );
+    }
+    let exits = a
+        .exits
+        .iter()
+        .map(|s| Side::parse(s))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| json!({"error": e}))?;
+    let o = GenOptions {
+        id: a.id.clone(),
+        name: a.name.clone(),
+        kind: MapKind::parse(&a.kind).map_err(|e| json!({"error": e}))?,
+        width: a.width.unwrap_or(20),
+        height: a.height.unwrap_or(12),
+        seed: a.seed.unwrap_or(1),
+        exits,
+    };
+    let g = generate(&o).map_err(|e| json!({"error": e}))?;
+    p.maps.insert(a.id.clone(), g.map.clone());
+    let r = validate(&p);
+    if !r.ok() {
+        return Err(json!({"error": "產生的地圖沒通過驗證", "errors": r.errors}));
+    }
+    let dry = a.dry_run.unwrap_or(true);
+    let opt = crate::preview::Options {
+        grid: true,
+        markers: true,
+    };
+    let png = crate::preview::render_map(&p, dir.parent(), &a.id, &opt)
+        .ok()
+        .map(|(b, _)| b);
+    if !dry {
+        save_with_history(&dir, &p, &format!("generate_map：{}（{}）", a.id, a.kind))?;
+    }
+    let mut out = json!({
+        "ok": true,
+        "dry_run": dry,
+        "seed": g.seed,
+        "exits": g.exits.iter().map(|(s, x, y)| json!({"side": s, "x": x, "y": y})).collect::<Vec<_>>(),
+        "map": g.map,
+        "next": if dry { "滿意的話用同樣參數加 dry_run=false 寫入；不滿意就換 seed" } else { "已寫入。接著用 apply_changes 加 NPC、門或 neighbors，把出口接到其他地圖" },
+    });
+    if let (Some(png), Value::Object(o)) = (png, &mut out) {
+        o.insert(IMAGE_KEY.into(), json!(rpg_schema::b64::encode(&png)));
+    }
+    Ok(out)
 }
 
 fn rename(a: &RenameArgs) -> Result<Value, Value> {

@@ -1,0 +1,399 @@
+//! 地圖預覽：不用開視窗，直接把地圖畫成 PNG，讓看得懂圖的 AI 檢查排版。
+//!
+//! 圖片載入順序與播放器相同：專案 assets 的 PNG → 參數角色 → 內建圖 → 依名稱上色的佔位方塊。
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use image::{imageops, Rgba, RgbaImage};
+use rpg_schema::charagen::{render, CharFacing};
+use rpg_schema::{compile, InstanceKind, Project};
+
+/// 每格像素（16px 美術放大 2 倍，和遊戲畫面一樣大）。
+const T: u32 = 32;
+/// 上方與左方留給座標數字的邊。
+const MARGIN: u32 = 18;
+
+macro_rules! builtin {
+    ($($dir:literal / $name:literal),* $(,)?) => {
+        &[$(($name, include_bytes!(concat!("../../../assets/", $dir, "/", $name, ".png")) as &[u8])),*]
+    };
+}
+
+const BUILTIN: &[(&str, &[u8])] = builtin![
+    "tiles" / "grass",
+    "tiles" / "grass_tall",
+    "tiles" / "dirt",
+    "tiles" / "sand",
+    "tiles" / "floor_wood",
+    "tiles" / "floor_stone",
+    "tiles" / "bridge",
+    "tiles" / "wall",
+    "tiles" / "water",
+    "tiles" / "tree",
+    "tiles" / "rock",
+    "sprites" / "hero",
+    "sprites" / "hero_down",
+    "sprites" / "hero_up",
+    "sprites" / "hero_left",
+    "sprites" / "hero_right",
+    "sprites" / "npc_elder",
+    "sprites" / "npc_villager",
+    "sprites" / "enemy_slime",
+    "sprites" / "chest_closed",
+    "sprites" / "chest_open",
+    "sprites" / "door",
+    "sprites" / "gate_closed",
+    "sprites" / "npc_merchant",
+    "sprites" / "npc_innkeeper",
+    "sprites" / "sign",
+    "sprites" / "save_crystal",
+];
+
+pub struct Options {
+    pub grid: bool,
+    pub markers: bool,
+}
+
+struct Loader<'a> {
+    project: &'a Project,
+    root: Option<&'a Path>,
+    cache: HashMap<String, RgbaImage>,
+}
+
+impl Loader<'_> {
+    fn get(&mut self, name: &str) -> RgbaImage {
+        if let Some(i) = self.cache.get(name) {
+            return i.clone();
+        }
+        let img = self.load(name);
+        let img = imageops::resize(&img, T, T, imageops::FilterType::Nearest);
+        self.cache.insert(name.to_string(), img.clone());
+        img
+    }
+
+    fn load(&self, name: &str) -> RgbaImage {
+        if let Some(root) = self.root {
+            for dir in ["sprites", "tiles"] {
+                let p = root.join("assets").join(dir).join(format!("{name}.png"));
+                if let Ok(i) = image::open(&p) {
+                    return i.to_rgba8();
+                }
+            }
+        }
+        let chars = &self.project.config.characters;
+        let (spec, facing) = match chars.get(name) {
+            Some(s) => (Some(s), CharFacing::Down),
+            None => {
+                let (base, f) = CharFacing::split(name);
+                (chars.get(base), f)
+            }
+        };
+        if let Some(spec) = spec {
+            if let Some(i) = RgbaImage::from_raw(16, 16, render(spec, facing)) {
+                return i;
+            }
+        }
+        if let Some((_, bytes)) = BUILTIN.iter().find(|(n, _)| *n == name) {
+            if let Ok(i) = image::load_from_memory(bytes) {
+                return i.to_rgba8();
+            }
+        }
+        placeholder(name)
+    }
+}
+
+/// 依名稱雜湊上色的方塊，和播放器的佔位圖一樣。
+fn placeholder(name: &str) -> RgbaImage {
+    let h = name
+        .bytes()
+        .fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+    let c = Rgba([
+        (h >> 16) as u8 | 0x40,
+        (h >> 8) as u8 | 0x40,
+        h as u8 | 0x40,
+        255,
+    ]);
+    let mut i = RgbaImage::from_pixel(16, 16, c);
+    for k in 0..16 {
+        i.put_pixel(k, 0, Rgba([0, 0, 0, 255]));
+        i.put_pixel(k, 15, Rgba([0, 0, 0, 255]));
+        i.put_pixel(0, k, Rgba([0, 0, 0, 255]));
+        i.put_pixel(15, k, Rgba([0, 0, 0, 255]));
+    }
+    i
+}
+
+fn blend(img: &mut RgbaImage, x: i64, y: i64, c: [u8; 4]) {
+    if x < 0 || y < 0 || x >= img.width() as i64 || y >= img.height() as i64 {
+        return;
+    }
+    let p = img.get_pixel_mut(x as u32, y as u32);
+    let a = c[3] as u32;
+    for k in 0..3 {
+        p.0[k] = ((p.0[k] as u32 * (255 - a) + c[k] as u32 * a) / 255) as u8;
+    }
+    p.0[3] = 255;
+}
+
+fn rect(img: &mut RgbaImage, x: i64, y: i64, w: i64, h: i64, c: [u8; 4]) {
+    for yy in y..y + h {
+        for xx in x..x + w {
+            blend(img, xx, yy, c);
+        }
+    }
+}
+
+/// 3×5 的數字點陣。
+const DIGITS: [[u8; 5]; 10] = [
+    [7, 5, 5, 5, 7],
+    [2, 6, 2, 2, 7],
+    [7, 1, 7, 4, 7],
+    [7, 1, 7, 1, 7],
+    [5, 5, 7, 1, 1],
+    [7, 4, 7, 1, 7],
+    [7, 4, 7, 5, 7],
+    [7, 1, 1, 1, 1],
+    [7, 5, 7, 5, 7],
+    [7, 5, 7, 1, 7],
+];
+
+fn number(img: &mut RgbaImage, n: i32, cx: i64, y: i64, c: [u8; 4]) {
+    let s = n.to_string();
+    let scale = 2i64;
+    let w = s.len() as i64 * 4 * scale - scale;
+    let mut x = cx - w / 2;
+    for ch in s.bytes() {
+        let d = &DIGITS[(ch - b'0') as usize];
+        for (row, bits) in d.iter().enumerate() {
+            for col in 0..3 {
+                if bits & (4 >> col) != 0 {
+                    rect(
+                        img,
+                        x + col * scale,
+                        y + row as i64 * scale,
+                        scale,
+                        scale,
+                        c,
+                    );
+                }
+            }
+        }
+        x += 4 * scale;
+    }
+}
+
+/// 畫出地圖，回傳 PNG 位元組與圖例說明。
+pub fn render_map(
+    p: &Project,
+    root: Option<&Path>,
+    map_id: &str,
+    opt: &Options,
+) -> Result<(Vec<u8>, Vec<String>), String> {
+    let game = compile(p);
+    let m = game
+        .maps
+        .get(map_id)
+        .ok_or_else(|| format!("地圖 {map_id} 不存在"))?;
+    let (mw, mh) = (m.width as u32, m.height as u32);
+    let mut img = RgbaImage::from_pixel(mw * T + MARGIN, mh * T + MARGIN, Rgba([24, 26, 38, 255]));
+    let mut ld = Loader {
+        project: p,
+        root,
+        cache: HashMap::new(),
+    };
+    let ox = MARGIN as i64;
+    let oy = MARGIN as i64;
+    let at = |x: i32, y: i32| (ox + (x as u32 * T) as i64, oy + (y as u32 * T) as i64);
+
+    // 圖塊
+    for y in 0..m.height {
+        for x in 0..m.width {
+            let name = &m.cells[m.index(x, y)];
+            let info = game.tiles.get(name);
+            let sprite = info
+                .map(|t| t.sprite.clone())
+                .unwrap_or_else(|| name.clone());
+            let tile = ld.get(&sprite);
+            let (px, py) = at(x, y);
+            imageops::overlay(&mut img, &tile, px, py);
+            if info.is_some_and(|t| t.autotile) {
+                let differs = |dx: i32, dy: i32| m.tile(x + dx, y + dy).is_some_and(|t| t != name);
+                let rim = if name.contains("water") {
+                    [220, 242, 255, 216]
+                } else {
+                    [20, 20, 30, 178]
+                };
+                let (t, b) = (T as i64, 3);
+                if differs(0, -1) {
+                    rect(&mut img, px, py, t, b, rim);
+                }
+                if differs(0, 1) {
+                    rect(&mut img, px, py + t - b, t, b, rim);
+                }
+                if differs(-1, 0) {
+                    rect(&mut img, px, py, b, t, rim);
+                }
+                if differs(1, 0) {
+                    rect(&mut img, px + t - b, py, b, t, rim);
+                }
+            }
+        }
+    }
+    // 遇敵區
+    let mut notes = Vec::new();
+    if opt.markers && m.zone_at.iter().any(Option::is_some) {
+        for y in 0..m.height {
+            for x in 0..m.width {
+                if m.zone_at[m.index(x, y)].is_some() {
+                    let (px, py) = at(x, y);
+                    rect(&mut img, px, py, T as i64, T as i64, [255, 60, 60, 60]);
+                }
+            }
+        }
+        notes.push("淡紅色格子：遇敵區".into());
+    }
+    // 實例（顯示初始狀態：寶箱關著、門檻關著）
+    for inst in &m.instances {
+        let name = match &inst.kind {
+            InstanceKind::Npc(n) => {
+                Some(n.sprite.clone().unwrap_or_else(|| format!("npc_{}", n.npc)))
+            }
+            InstanceKind::Chest(_) => Some("chest_closed".into()),
+            InstanceKind::Door(d) => Some(d.sprite.clone().unwrap_or_else(|| "door".into())),
+            InstanceKind::Gate(g) => Some(g.sprite.clone().unwrap_or_else(|| "gate_closed".into())),
+            InstanceKind::Script(s) => s.sprite.clone(),
+            InstanceKind::Shop(b) => {
+                Some(b.sprite.clone().unwrap_or_else(|| "npc_merchant".into()))
+            }
+            InstanceKind::Inn(b) => {
+                Some(b.sprite.clone().unwrap_or_else(|| "npc_innkeeper".into()))
+            }
+            InstanceKind::Sign(b) => Some(b.sprite.clone().unwrap_or_else(|| "sign".into())),
+            InstanceKind::SavePoint(b) => {
+                Some(b.sprite.clone().unwrap_or_else(|| "save_crystal".into()))
+            }
+        };
+        let (px, py) = at(inst.x, inst.y);
+        match name {
+            Some(n) => imageops::overlay(&mut img, &ld.get(&n), px, py),
+            None if opt.markers => {
+                // 看不見的劇情觸發點
+                rect(&mut img, px + 10, py + 10, 12, 12, [255, 210, 60, 200]);
+            }
+            None => {}
+        }
+    }
+    if opt.markers
+        && m.instances
+            .iter()
+            .any(|i| matches!(&i.kind, InstanceKind::Script(s) if s.sprite.is_none()))
+    {
+        notes.push("黃色小方塊：看不見的劇情觸發點".into());
+    }
+    // 出生點
+    if opt.markers && !m.spawns.is_empty() {
+        for (x, y) in m.spawns.values() {
+            let (px, py) = at(*x, *y);
+            let c = [80, 230, 255, 255];
+            let t = T as i64;
+            for k in 0..t {
+                if k % 8 < 5 {
+                    for w in 0..3 {
+                        for (dx, dy) in [(k, w), (k, t - 1 - w), (w, k), (t - 1 - w, k)] {
+                            blend(&mut img, px + dx, py + dy, c);
+                        }
+                    }
+                }
+            }
+        }
+        notes.push(format!(
+            "青色虛線框：出生點（{}）",
+            m.spawns
+                .iter()
+                .map(|(k, (x, y))| format!("{k} 在 {x},{y}"))
+                .collect::<Vec<_>>()
+                .join("、")
+        ));
+    }
+    // 格線與座標
+    if opt.grid {
+        for x in 0..=mw {
+            let px = ox + (x * T) as i64;
+            rect(&mut img, px, oy, 1, (mh * T) as i64, [0, 0, 0, 60]);
+        }
+        for y in 0..=mh {
+            let py = oy + (y * T) as i64;
+            rect(&mut img, ox, py, (mw * T) as i64, 1, [0, 0, 0, 60]);
+        }
+    }
+    let label = [200, 205, 220, 255];
+    for x in 0..m.width {
+        let (px, _) = at(x, 0);
+        number(&mut img, x, px + T as i64 / 2, 4, label);
+    }
+    for y in 0..m.height {
+        let (_, py) = at(0, y);
+        number(&mut img, y, MARGIN as i64 / 2, py + T as i64 / 2 - 5, label);
+    }
+    notes.push(format!(
+        "地圖 {}（{}）{}×{} 格，上方與左方的數字是 x、y 座標，每格 {T} 像素",
+        m.id, m.name, m.width, m.height
+    ));
+
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(
+            &mut std::io::Cursor::new(&mut png),
+            image::ImageOutputFormat::Png,
+        )
+        .map_err(|e| format!("PNG 編碼失敗：{e}"))?;
+    Ok((png, notes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rpg_schema::template_project;
+
+    #[test]
+    fn builtin_list_matches_schema() {
+        let here: Vec<&str> = BUILTIN.iter().map(|(n, _)| *n).collect();
+        let schema: Vec<&str> = rpg_schema::assets::BUILTIN_IMAGES
+            .iter()
+            .map(|(_, n)| *n)
+            .collect();
+        assert_eq!(here, schema);
+    }
+
+    #[test]
+    fn renders_every_template_map() {
+        let p = template_project(None);
+        for (id, m) in &p.maps {
+            let (png, notes) = render_map(
+                &p,
+                None,
+                id,
+                &Options {
+                    grid: true,
+                    markers: true,
+                },
+            )
+            .unwrap();
+            let img = image::load_from_memory(&png).unwrap();
+            let w = m.grid[0].chars().count() as u32;
+            assert_eq!(img.width(), w * T + MARGIN, "{id}");
+            assert!(notes.iter().any(|n| n.contains("座標")));
+        }
+        assert!(render_map(
+            &p,
+            None,
+            "nope",
+            &Options {
+                grid: false,
+                markers: false
+            }
+        )
+        .is_err());
+    }
+}

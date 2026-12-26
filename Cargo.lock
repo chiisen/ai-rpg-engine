@@ -552,6 +552,7 @@ dependencies = [
 name = "rpg-mcp"
 version = "0.4.0"
 dependencies = [
+ "image",
  "rpg-core",
  "rpg-schema",
  "schemars",

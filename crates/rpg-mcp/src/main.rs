@@ -5,6 +5,7 @@
 
 mod history;
 mod log;
+mod preview;
 mod tools;
 
 use std::io::{BufRead, Write};
@@ -106,11 +107,17 @@ pub fn handle(state: &mut tools::State, msg: Value) -> Option<Value> {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
             match tools::call(state, name, args) {
-                Ok(v) => json!({
-                    "content": [{"type": "text", "text": serde_json::to_string(&v).unwrap_or_default()}],
-                    "structuredContent": v,
-                    "isError": false,
-                }),
+                Ok(mut v) => {
+                    let image = v.as_object_mut().and_then(|o| o.remove(tools::IMAGE_KEY));
+                    let mut content = vec![
+                        json!({"type": "text", "text": serde_json::to_string(&v).unwrap_or_default()}),
+                    ];
+                    if let Some(Value::String(data)) = image {
+                        content
+                            .push(json!({"type": "image", "data": data, "mimeType": "image/png"}));
+                    }
+                    json!({"content": content, "structuredContent": v, "isError": false})
+                }
                 Err(v) => json!({
                     "content": [{"type": "text", "text": serde_json::to_string(&v).unwrap_or_default()}],
                     "isError": true,
@@ -163,7 +170,7 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         )
         .unwrap();
-        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 14);
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 16);
         let r = handle(&mut s, json!({"jsonrpc": "2.0", "id": 3, "method": "nope"})).unwrap();
         assert_eq!(r["error"]["code"], -32601);
     }
@@ -287,6 +294,27 @@ mod tests {
             json!({"project_dir": pd, "kind": "dialogue", "id": "dlg_y"}),
         );
         assert!(v["error"].is_string(), "apply_changes 被復原：{v}");
+        // 地圖產生器：預設只預覽
+        let (err, v) = call(
+            &mut s,
+            "generate_map",
+            json!({"project_dir": pd, "id": "cave_gen", "kind": "cave", "exits": ["west"], "seed": 3}),
+        );
+        assert!(!err, "{v}");
+        assert!(!dir.join("game_data/maps/cave_gen.json").exists());
+        let (err, v) = call(
+            &mut s,
+            "generate_map",
+            json!({"project_dir": pd, "id": "cave_gen", "kind": "cave", "exits": ["west"], "seed": 3, "dry_run": false}),
+        );
+        assert!(!err, "{v}");
+        assert!(dir.join("game_data/maps/cave_gen.json").exists());
+        let (err, _) = call(
+            &mut s,
+            "generate_map",
+            json!({"project_dir": pd, "id": "cave_gen", "kind": "cave"}),
+        );
+        assert!(err, "不覆蓋既有地圖");
         // 素材清單
         let (err, v) = call(
             &mut s,

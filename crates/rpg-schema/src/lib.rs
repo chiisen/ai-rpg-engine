@@ -12,6 +12,7 @@ pub mod b64;
 pub mod charagen;
 pub mod compile;
 pub mod issue;
+pub mod mapgen;
 pub mod model;
 pub mod project;
 pub mod refs;
