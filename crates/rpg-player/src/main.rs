@@ -9,6 +9,7 @@
 
 mod app;
 mod assets;
+mod log;
 #[cfg(not(target_arch = "wasm32"))]
 mod watch;
 
@@ -116,6 +117,7 @@ fn main() {
             }
         }
         _ => {
+            log::init();
             // 決定要玩哪個專案
             let source = if let Some(arg) = cmd {
                 let p = PathBuf::from(arg);
@@ -146,6 +148,7 @@ fn main() {
             } else {
                 app::Source::Builtin
             };
+            log::line(&format!("記錄檔：{}", log::path()));
             macroquad::Window::from_config(window_conf(), app::run(source));
         }
     }
@@ -180,5 +183,6 @@ fn exe_bundle() -> Option<rpg_schema::Project> {
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
+    log::init();
     macroquad::Window::from_config(window_conf(), app::run(app::Source::Web));
 }

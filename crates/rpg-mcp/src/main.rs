@@ -3,6 +3,7 @@
 //! 透過 stdio 收發 JSON-RPC 2.0（一行一則訊息），實作 MCP 的 initialize、tools/list、tools/call。
 //! 所有寫入都先合併變更再整體驗證，有錯就全部不寫。
 
+mod log;
 mod tools;
 
 use std::io::{BufRead, Write};
@@ -24,6 +25,7 @@ pub const INSTRUCTIONS: &str = "\
 - 不確定欄位時用 get_schema 取得該種類的 JSON Schema。";
 
 fn main() {
+    log::init();
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     let mut state = tools::State::default();
@@ -34,6 +36,7 @@ fn main() {
         if line.trim().is_empty() {
             continue;
         }
+        log::line(&format!("收到：{}", log::clip(&line, 1500)));
         let reply = match serde_json::from_str::<Value>(&line) {
             Ok(msg) => handle(&mut state, msg),
             Err(e) => Some(error_response(
@@ -42,6 +45,9 @@ fn main() {
                 &format!("JSON 解析失敗：{e}"),
             )),
         };
+        if let Some(r) = &reply {
+            log::line(&format!("回覆：{}", log::clip(&r.to_string(), 1500)));
+        }
         if let Some(r) = reply {
             let _ = writeln!(stdout, "{r}");
             let _ = stdout.flush();

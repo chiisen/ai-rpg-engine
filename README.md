@@ -67,6 +67,12 @@ AI 每次寫入，開著的遊戲視窗會自動熱重載；有錯誤時不會�
 
 自訂圖片放在專案根目錄的 `assets\sprites\{名稱}.png` 或 `assets\tiles\{名稱}.png`（建議 16×16），會覆蓋內建圖。找不到圖時會自動畫一個帶名稱縮寫的彩色方塊，所以沒有美術也能玩。
 
+## 除錯與回報問題
+
+- `rpg-player.exe` 和 `rpg-mcp.exe` 每次啟動都會在執行檔旁邊寫記錄檔：`rpg-player.log`（載入結果、換地圖、戰鬥、提示訊息、熱重載錯誤）與 `rpg-mcp.log`（每則 MCP 請求與回覆）。資料夾不能寫入時改寫到暫存資料夾（`%TEMP%`）。
+- 遇到問題時把這兩個檔案傳給 Claude 就能查。
+- 直接雙擊 `rpg-mcp.exe` 只會看到空白視窗，這是正常的：它在等 Claude Code 透過 stdio 傳訊息。
+
 ## 從原始碼編譯（Windows 11 + PowerShell 7）
 
 1. 安裝 Rust：

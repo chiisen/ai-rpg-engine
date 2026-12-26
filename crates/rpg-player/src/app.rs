@@ -284,6 +284,10 @@ struct App {
     move_cooldown: f32,
     /// 補間中按下的方向，補間結束後執行（避免快速點按被吃掉）。
     queued_dir: Option<Input>,
+    /// 剛換地圖，等方向鍵全部放開才能再走。
+    warp_hold: bool,
+    /// 換地圖的淡入（秒）。
+    fade: f32,
     banner: Vec<String>,
     pad: Pad,
     enemy_flash: f32,
@@ -306,6 +310,7 @@ fn seed() -> u64 {
 impl App {
     fn start_new(&mut self) {
         if let Some(p) = &self.project {
+            crate::log::line("新遊戲");
             self.engine = Some(Engine::new(compile(p), seed()));
             self.anim = None;
             self.screen = Screen::Playing;
@@ -318,6 +323,14 @@ impl App {
 
     fn set_project(&mut self, p: Project) {
         let report = validate(&p);
+        crate::log::line(&format!(
+            "重新載入：{} 個錯誤、{} 個警告",
+            report.errors.len(),
+            report.warnings.len()
+        ));
+        for e in &report.errors {
+            crate::log::line(&format!("  [{}] {}：{}", e.code, e.path, e.message));
+        }
         if report.ok() {
             self.banner.clear();
             if let Some(e) = &mut self.engine {
@@ -337,7 +350,12 @@ impl App {
         };
         match Project::load_dir(&dir) {
             Ok(p) => self.set_project(p),
-            Err(errors) => self.banner = issues_to_lines(&errors),
+            Err(errors) => {
+                for e in &errors {
+                    crate::log::line(&format!("讀取失敗 [{}] {}：{}", e.code, e.path, e.message));
+                }
+                self.banner = issues_to_lines(&errors);
+            }
         }
     }
 
@@ -396,6 +414,7 @@ impl App {
         self.enemy_flash = (self.enemy_flash - dt).max(0.0);
         self.player_flash = (self.player_flash - dt).max(0.0);
         self.move_cooldown = (self.move_cooldown - dt).max(0.0);
+        self.fade = (self.fade - dt).max(0.0);
 
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -459,7 +478,15 @@ impl App {
         e.tick(dt);
         let exploring = matches!(e.mode, Mode::Explore);
         let mut inputs = pressed.clone();
-        if exploring {
+        let any_dir_held = (0..4).any(|i| key_down(KEYS[i]) || self.pad.held[i]);
+        if self.warp_hold && !any_dir_held {
+            self.warp_hold = false;
+        }
+        if exploring && self.warp_hold {
+            // 剛穿過門：方向鍵放開前不移動，避免一落地就踩回對面的門
+            inputs.retain(|i| i.facing().is_none());
+            self.queued_dir = None;
+        } else if exploring {
             if let Some(d) = inputs.iter().copied().find(|i| i.facing().is_some()) {
                 self.queued_dir = Some(d);
             }
@@ -480,8 +507,9 @@ impl App {
         }
         if !inputs.is_empty() && std::env::var("RPG_DEBUG").is_ok() {
             eprintln!(
-                "inputs {:?} pos {:?} anim {}",
+                "inputs {:?} map {} pos {:?} anim {}",
                 inputs,
+                e.state.map,
                 (e.state.x, e.state.y),
                 self.anim.is_some()
             );
@@ -492,7 +520,28 @@ impl App {
                 _ => (0, e.state.player.hp),
             };
             let pos_before = (e.state.x, e.state.y);
+            let was_battle = matches!(e.mode, Mode::Battle(_));
+            let toasts_before = e.toasts.len();
             e.press(inp);
+            let is_battle = matches!(e.mode, Mode::Battle(_));
+            if was_battle != is_battle {
+                crate::log::line(&format!(
+                    "{}（HP {}/{}，地圖 {}）",
+                    if is_battle {
+                        "進入戰鬥"
+                    } else {
+                        "戰鬥結束"
+                    },
+                    e.state.player.hp,
+                    e.state.player.max_hp,
+                    e.state.map
+                ));
+            }
+            if e.toasts.len() > toasts_before {
+                if let Some(t) = e.toasts.last() {
+                    crate::log::line(&format!("提示：{}", t.text));
+                }
+            }
             if let Mode::Battle(b) = &e.mode {
                 if b.enemy.hp < before_flash.0 {
                     self.enemy_flash = 0.35;
@@ -510,6 +559,14 @@ impl App {
                     });
                 } else {
                     self.anim = None;
+                    self.warp_hold = true;
+                    self.queued_dir = None;
+                    self.fade = 0.35;
+                    crate::log::line(&format!(
+                        "換地圖：{} ({}, {})",
+                        e.state.map, e.state.x, e.state.y
+                    ));
+                    break;
                 }
             } else if inp.facing().is_some()
                 && matches!(e.mode, Mode::Explore)
@@ -544,6 +601,15 @@ impl App {
                     self.draw_toasts();
                 }
             }
+        }
+        if self.fade > 0.0 {
+            self.ui.rect(
+                0.0,
+                0.0,
+                VW,
+                VH,
+                Color::new(0.0, 0.0, 0.0, self.fade / 0.35),
+            );
         }
         self.pad.draw(&self.ui);
         self.draw_banner();
@@ -1147,6 +1213,14 @@ pub async fn run(source: Source) {
         }
     };
 
+    match (&project, banner.is_empty()) {
+        (Some(p), true) => crate::log::line(&format!(
+            "載入專案：{}（{} 張地圖）",
+            p.config.title,
+            p.maps.len()
+        )),
+        _ => crate::log::line(&format!("專案有錯：{}", banner.join(" | "))),
+    }
     #[cfg(not(target_arch = "wasm32"))]
     let root = dir
         .as_ref()
@@ -1176,6 +1250,8 @@ pub async fn run(source: Source) {
         anim: None,
         move_cooldown: 0.0,
         queued_dir: None,
+        warp_hold: false,
+        fade: 0.0,
         banner,
         pad: Pad::default(),
         enemy_flash: 0.0,
