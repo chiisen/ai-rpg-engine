@@ -44,7 +44,7 @@ There is no editor. You describe the game to an AI agent (for example Claude Cod
 5. The sample doubles as an engine tour. Take the "Ancient Coin" quest from the traveler in the market and head to the deep forest. The 【引擎導覽】 signs explain the feature shown in each area.
 6. Lina, the apprentice mage in the market, can join your party. Party members take turns in battle: the hero knows Power Strike, Lina knows Fireball and Heal (in the Esc menu, Left/Right switches members).
 
-Controls: arrow keys or WASD to move, Space / Enter / Z to confirm, Esc / X for the menu, F5 save, F9 load, M mute, F2 toggle smooth scaling (Scale2x), F3 performance panel (FPS, frame time, memory), F12 save a debug snapshot. Click (or tap) a tile to walk there; click an NPC, chest or sign to walk over and interact; click to advance dialogue. Touch screens get on-screen buttons automatically. The web build saves to the browser (localStorage).
+Controls: arrow keys or WASD to move, Space / Enter / Z to confirm, Esc / X for the menu, Tab or the Settings button (top right) for the system menu (save, load, sound effects and music on/off, controls), F5 save and F9 load (Windows), M mute, Shift+F2 toggle smooth scaling (Scale2x), Shift+F3 performance panel (FPS, frame time, memory), Shift+F12 save a debug snapshot. Click (or tap) a tile to walk there; click an NPC, chest or sign to walk over and interact; click to advance dialogue. Touch screens get on-screen buttons automatically. The web build saves to the browser (localStorage).
 
 ## Build games with an AI agent (Claude Code)
 
@@ -155,7 +155,7 @@ Custom images go in `assets\sprites\{name}.png` or `assets\tiles\{name}.png` at 
 - **Save files** use checksums, atomic writes and three rotating backups; a damaged save falls back to the latest good backup.
 - **Regression snapshots** (`tests/regressions/`) and a **golden playthrough** (`tests/golden/`) are replayed on every `cargo test`.
 - **CI** runs tests, clippy, fuzzing, a web build and performance thresholds under a virtual display, and opens an issue automatically when it fails.
-- `rpg-player.log` and `rpg-mcp.log` are written next to the executables; press F12 in game to save a snapshot that reproduces the exact state.
+- `rpg-player.log` and `rpg-mcp.log` are written next to the executables; press Shift+F12 in game to save a snapshot that reproduces the exact state.
 
 ## Build from source
 

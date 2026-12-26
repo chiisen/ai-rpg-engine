@@ -201,3 +201,22 @@ fn escaping_revives_downed_members() {
     );
     assert_eq!(e.member(1).hp, 1, "倒下的莉娜逃走後以 1 HP 爬起來");
 }
+
+#[test]
+fn skills_carry_battle_effects() {
+    let mut e = engine();
+    fight(&mut e);
+    until_command(&mut e);
+    e.press(Input::Down); // 技能
+    e.press(Input::Confirm);
+    e.press(Input::Confirm); // 強擊
+    let b = battle(&e);
+    assert_eq!(b.fx_seq, 1);
+    let fx = b.fx.as_ref().expect("技能要有特效");
+    assert!(fx.on_enemy);
+    assert_eq!(fx.style, "slash");
+    let skills = &e.game.project.skills;
+    assert_eq!(skills["fire"].effect_style(), "fire");
+    assert_eq!(skills["heal"].effect_style(), "heal");
+    assert_eq!(skills["poison_powder"].effect_style(), "poison");
+}

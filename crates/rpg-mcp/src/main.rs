@@ -31,7 +31,7 @@ pub const INSTRUCTIONS: &str = "\
 - 音效與音樂也用參數產生：地圖的 music 寫曲名就會播放（含 forest、cave、battle 等字會自動換風格），要細調在 project.json 的 music 寫 {\"tempo\", \"scale\", \"root\", \"wave\", \"bars\", \"seed\"}；sounds 可覆蓋內建事件音效，指令 {\"cmd\": \"sound\", \"name\": ...} 播放音效。
 - 任務（kind=quest）：giver、offer、in_progress、turn_in、objectives [{defeat|collect|talk, count}]、rewards。offer 對話不要有 choices，引擎會自動加接受／拒絕。
 - item、enemy、encounter、skill 可用表格式 {cols, rows} 一次寫多筆。
-- 技能：data/skills.json（kind attack／heal、mp、power、heal、all）；主角在 project.player.skills、夥伴在 project.companions 寫 [{skill, level}] 學會技能。
+- 技能：data/skills.json（kind attack／heal、mp、power、heal、all，effect 可選 fire／ice／thunder／poison／heal／slash 指定戰鬥特效）；主角在 project.player.skills、夥伴在 project.companions 寫 [{skill, level}] 學會技能。
 - 隊伍：project.json 的 companions 定義夥伴，指令 join_party／leave_party 加入或離開（最多 4 人）。
 - 同一批 changes 裡的順序不重要，引擎驗證的是合併後的結果。
 - 不確定欄位時用 get_schema 取得該種類的 JSON Schema。";

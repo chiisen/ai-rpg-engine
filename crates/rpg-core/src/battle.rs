@@ -65,7 +65,30 @@ pub struct Battle {
     pub player_flash: u8,
     /// 剛被打的是哪位隊員。
     pub hurt: usize,
+    /// 最近一次技能特效（播放器看 fx_seq 變了就播一次）。
+    pub fx: Option<SkillFx>,
+    pub fx_seq: u32,
     rewarded: bool,
+}
+
+/// 技能特效：種類（fire、ice、thunder、poison、heal、slash）與打到誰。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkillFx {
+    pub style: String,
+    /// true：打在敵人身上；false：打在 members 這幾位隊員身上。
+    pub on_enemy: bool,
+    pub members: Vec<usize>,
+}
+
+impl Battle {
+    fn effect(&mut self, sk: &rpg_schema::model::Skill, on_enemy: bool, members: Vec<usize>) {
+        self.fx = Some(SkillFx {
+            style: sk.effect_style().to_string(),
+            on_enemy,
+            members,
+        });
+        self.fx_seq = self.fx_seq.wrapping_add(1);
+    }
 }
 
 pub const COMMANDS: [&str; 4] = ["攻擊", "技能", "道具", "逃跑"];
@@ -114,6 +137,8 @@ impl Battle {
             enemy_flash: 0,
             player_flash: 0,
             hurt: 0,
+            fx: None,
+            fx_seq: 0,
             rewarded: false,
         }
     }
@@ -282,6 +307,7 @@ fn use_skill(e: &mut Engine, b: &mut Battle, sk: &rpg_schema::model::Skill) {
             e.member_mut(who).mp -= sk.mp;
             let atk = e.attack_of(who);
             let dmg = damage(e.rng(), atk, sk.power(), b.enemy.defense);
+            b.effect(sk, true, Vec::new());
             hit_enemy(b, dmg, format!("{name}使出了{}！", sk.name));
         }
         SkillKind::Heal => {
@@ -301,6 +327,7 @@ fn use_skill(e: &mut Engine, b: &mut Battle, sk: &rpg_schema::model::Skill) {
             }
             e.member_mut(who).mp -= sk.mp;
             b.say(format!("{name}使出了{}！", sk.name));
+            b.effect(sk, false, targets.clone());
             for t in targets {
                 let m = e.member_mut(t);
                 let before = m.hp;
@@ -346,6 +373,7 @@ fn enemy_turn(e: &mut Engine, b: &mut Battle) {
     };
     match skill {
         Some(sk) if sk.kind == SkillKind::Heal => {
+            b.effect(&sk, true, Vec::new());
             let before = b.enemy.hp;
             b.enemy.hp = (b.enemy.hp + sk.heal).min(b.enemy.max_hp);
             b.say(format!(
@@ -362,6 +390,7 @@ fn enemy_turn(e: &mut Engine, b: &mut Battle) {
             } else {
                 vec![alive[pick(e, alive.len())]]
             };
+            b.effect(&sk, false, targets.clone());
             for t in targets {
                 let def = e.defense_of(t);
                 let dmg = damage(e.rng(), b.enemy.attack, sk.power(), def);

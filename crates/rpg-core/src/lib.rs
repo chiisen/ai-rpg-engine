@@ -82,6 +82,14 @@ pub struct MenuState {
     pub confirm: Option<ConfirmBox>,
 }
 
+/// 任務完成演出的內容。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Celebration {
+    pub quest: String,
+    /// 獎勵（「經驗值 +30」「金幣 +50」「【鐵劍】×1」）。
+    pub rewards: Vec<String>,
+}
+
 /// 選單與商店動作前的確認框：按確認選「是」才執行，取消或選「否」就關掉。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConfirmBox {
@@ -196,6 +204,8 @@ pub struct Engine {
     pub save_requested: bool,
     /// 這次按鍵要播的音效名稱，播放器取走後清掉。
     pub sounds: Vec<String>,
+    /// 任務完成演出（播放器顯示後清掉；無頭模式不理它）。
+    pub celebration: Option<Celebration>,
     /// 除錯快照用：最近一次「平靜時刻」的狀態與之後的輸入。
     pub recorder: debug::Recorder,
     /// 給 Some 就把每個按鍵和直接使用道具記下來（黃金破關紀錄用）。
@@ -257,6 +267,7 @@ impl Engine {
             last_move: None,
             save_requested: false,
             sounds: Vec::new(),
+            celebration: None,
             recorder: debug::Recorder::default(),
             trace: None,
             queue: VecDeque::new(),
@@ -1459,20 +1470,24 @@ impl Engine {
         if let Some(p) = self.state.quests.get_mut(qid) {
             p.state = QuestState::Done;
         }
-        self.toast(format!("任務完成：{}", q.name));
         let r = &q.rewards;
+        let mut rewards = Vec::new();
+        if r.exp > 0 {
+            rewards.push(format!("經驗值 +{}", r.exp));
+        }
         if r.gold > 0 {
             self.state.player.gold += r.gold;
-            self.toast(format!("獲得 {} 金幣", r.gold));
+            rewards.push(format!("金幣 +{}", r.gold));
         }
         for s in &r.items {
             self.add_item(&s.item, s.count);
-            self.toast(format!(
-                "獲得了【{}】×{}",
-                self.game.item_name(&s.item),
-                s.count
-            ));
+            rewards.push(format!("【{}】×{}", self.game.item_name(&s.item), s.count));
         }
+        self.celebration = Some(Celebration {
+            quest: q.name.clone(),
+            rewards,
+        });
+        self.sound("fanfare");
         if r.exp > 0 {
             for m in self.gain_exp(r.exp) {
                 self.toast(m);

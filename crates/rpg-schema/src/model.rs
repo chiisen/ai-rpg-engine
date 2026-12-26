@@ -1158,6 +1158,9 @@ pub struct Skill {
     pub all: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+    /// 戰鬥特效：fire、ice、thunder、poison、heal、slash。不寫就依名稱與種類自動選。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<String>,
 }
 
 impl Skill {
@@ -1176,4 +1179,28 @@ pub struct Encounter {
     pub can_escape: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub on_win: Vec<Step>,
+}
+
+impl Skill {
+    /// 戰鬥特效的種類：有寫 effect 就用它，不然依名稱（火、冰、雷、毒）與種類（回復）判斷，其餘是斬擊。
+    pub fn effect_style(&self) -> &str {
+        if let Some(e) = &self.effect {
+            return e;
+        }
+        let n = &self.name;
+        let has = |cs: &[char]| n.chars().any(|c| cs.contains(&c));
+        if self.kind == SkillKind::Heal {
+            "heal"
+        } else if has(&['火', '炎', '焰', '爆']) {
+            "fire"
+        } else if has(&['冰', '凍', '雪', '霜']) {
+            "ice"
+        } else if has(&['雷', '電', '閃']) {
+            "thunder"
+        } else if has(&['毒', '粉']) {
+            "poison"
+        } else {
+            "slash"
+        }
+    }
 }

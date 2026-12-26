@@ -10,7 +10,10 @@ use rpg_schema::Project;
 
 pub struct Audio {
     enabled: bool,
-    pub muted: bool,
+    /// 音效開關（系統設定，會記住）。
+    pub sfx_on: bool,
+    /// 背景音樂開關（系統設定，會記住）。
+    pub music_on: bool,
     sfx: HashMap<String, Sound>,
     sound_specs: BTreeMap<String, SoundSpec>,
     music_specs: BTreeMap<String, MusicSpec>,
@@ -26,7 +29,8 @@ impl Audio {
         let enabled = std::env::var("RPG_NO_AUDIO").is_err();
         Audio {
             enabled,
-            muted: false,
+            sfx_on: true,
+            music_on: true,
             sfx: HashMap::new(),
             sound_specs: BTreeMap::new(),
             music_specs: BTreeMap::new(),
@@ -81,7 +85,7 @@ impl Audio {
         if !self.enabled {
             return;
         }
-        if !self.muted {
+        if self.sfx_on {
             for n in sounds {
                 if let Some(s) = self.sound(&n).await {
                     play_sound(
@@ -94,7 +98,7 @@ impl Audio {
                 }
             }
         }
-        let want = if self.muted { None } else { want };
+        let want = if self.music_on { want } else { None };
         let want_spec = want.as_ref().map(|n| {
             (
                 n.clone(),

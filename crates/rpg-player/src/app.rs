@@ -161,21 +161,35 @@ impl Ui {
             },
         );
     }
+    fn line(&self, x0: f32, y0: f32, x1: f32, y1: f32, w: f32, c: Color) {
+        crate::perf::count_draw();
+        draw_line(
+            self.sx(x0),
+            self.sy(y0),
+            self.sx(x1),
+            self.sy(y1),
+            w * self.scale,
+            c,
+        );
+    }
     fn circle(&self, x: f32, y: f32, r: f32, c: Color) {
         draw_circle(self.sx(x), self.sy(y), r * self.scale, c);
     }
     fn px(&self, size: f32) -> u16 {
         (size * self.scale).round().clamp(6.0, 200.0) as u16
     }
-    /// 字型快取只用三種點陣大小（12、16、20），其他字級從最接近的較大一級縮小畫。
+    /// 字型快取只用四種點陣大小（12、16、20、32），其他字級從最接近的一級縮放畫。
     /// 每多一種大小，每個字就要多畫一張貼圖放進快取。
     fn font_bucket(size: f32) -> f32 {
         if size <= 12.0 {
             12.0
         } else if size <= 16.0 {
             16.0
-        } else {
+        } else if size <= 22.0 {
             20.0
+        } else {
+            // 標題、演出這類大字：用大一級的點陣，不要放大太多變糊
+            32.0
         }
     }
     /// y 是文字頂端。
@@ -512,6 +526,10 @@ impl Pad {
     }
 }
 
+fn shift_down() -> bool {
+    is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift)
+}
+
 fn key_pressed(keys: &[KeyCode]) -> bool {
     keys.iter().any(|k| is_key_pressed(*k))
 }
@@ -676,6 +694,71 @@ enum Screen {
     Playing,
 }
 
+/// 系統選單的項目。
+#[derive(Clone, Copy, PartialEq)]
+enum SystemItem {
+    Save,
+    Load,
+    Sfx,
+    Music,
+    Smooth,
+    Perf,
+    Snapshot,
+    Help,
+    Close,
+}
+
+fn system_items() -> Vec<SystemItem> {
+    use SystemItem::*;
+    let mut v = vec![Save, Load, Sfx, Music, Smooth, Perf];
+    if cfg!(not(target_arch = "wasm32")) {
+        v.push(Snapshot);
+    }
+    v.extend([Help, Close]);
+    v
+}
+
+/// 右上角「設定」按鈕的位置（邏輯座標）。
+const SETTINGS_BUTTON: (f32, f32, f32, f32) = (VW - 52.0, 6.0, 46.0, 22.0);
+const SYSTEM_TOP: f32 = 40.0;
+const SYSTEM_ROW: f32 = 24.0;
+
+fn settings_button_hit(p: Vec2) -> bool {
+    let (x, y, w, h) = SETTINGS_BUTTON;
+    p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h
+}
+
+fn system_panel(n: usize) -> (f32, f32, f32, f32) {
+    let (w, h) = (280.0, SYSTEM_TOP + n as f32 * SYSTEM_ROW + 36.0);
+    ((VW - w) / 2.0, (VH - h) / 2.0, w, h)
+}
+
+fn system_panel_hit(p: Vec2, n: usize) -> bool {
+    let (x, y, w, h) = system_panel(n);
+    p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h
+}
+
+fn system_row_hit(p: Vec2, n: usize) -> Option<usize> {
+    let (x, y, w, _) = system_panel(n);
+    if p.x < x || p.x > x + w {
+        return None;
+    }
+    let i = ((p.y - y - SYSTEM_TOP + 4.0) / SYSTEM_ROW).floor();
+    (i >= 0.0 && (i as usize) < n).then_some(i as usize)
+}
+
+const HELP_LINES: [&str; 9] = [
+    "方向鍵／WASD：移動",
+    "滑鼠點擊：走過去、調查、對話下一句",
+    "Space／Enter／Z：調查、確定",
+    "Esc／X：選單、取消",
+    "Tab 或右上角「設定」：系統選單（存檔、音效）",
+    "F5／F9：存檔、讀檔（Windows 版）",
+    "M：靜音",
+    "Shift+F2：平滑畫面　Shift+F3：效能面板",
+    "Shift+F12：存除錯快照",
+];
+
 /// F5 存檔、F9 讀檔前的確認。
 #[derive(Clone, Copy)]
 enum Pending {
@@ -705,6 +788,12 @@ struct App {
     queued_dir: Option<Input>,
     /// 滑鼠點擊移動的目標。
     walk: Option<WalkTarget>,
+    /// 系統選單開著時的游標（存讀檔、音效、音樂、按鍵說明……）。
+    system: Option<usize>,
+    /// 按鍵說明開著。
+    help: bool,
+    /// 任務完成演出與開始時間。
+    celebrate: Option<(rpg_core::Celebration, f32)>,
     /// 剛換地圖，等方向鍵全部放開才能再走。
     warp_hold: bool,
     /// 換地圖的淡入（秒）。
@@ -725,6 +814,9 @@ struct App {
     player_flash: f32,
     /// 剛被打的隊員是第幾列。
     hurt_row: usize,
+    /// 正在播的技能特效與開始時間；fx_seen 是看過的特效序號。
+    fx: Option<(rpg_core::battle::SkillFx, f32)>,
+    fx_seen: u32,
     time: f32,
     #[cfg(not(target_arch = "wasm32"))]
     dir: Option<PathBuf>,
@@ -783,40 +875,63 @@ impl App {
         self.ui.measure_raw(warm, 16.0);
     }
 
-    /// 換語言：重建翻譯器；remember 為 true 時記到 settings.json。
+    /// 換語言：重建翻譯器；remember 為 true 時記到設定。
     fn set_language(&mut self, lang: &str, remember: bool) {
         self.lang = lang.to_string();
         self.ui.tr = rpg_schema::i18n::Translator::new(self.project.as_ref(), lang);
         crate::log::line(&format!("語言：{lang}"));
-        #[cfg(not(target_arch = "wasm32"))]
         if remember {
-            let path = self.save_path.with_file_name("settings.json");
-            let _ = std::fs::write(&path, serde_json::json!({ "language": lang }).to_string());
-        }
-        #[cfg(target_arch = "wasm32")]
-        if remember {
-            crate::storage::set(
-                WEB_SETTINGS_KEY,
-                &serde_json::json!({ "language": lang }).to_string(),
-            );
+            self.save_settings();
         }
     }
 
-    /// 玩家上次選的語言（settings.json）。
-    fn saved_language(&self) -> Option<String> {
-        {
-            #[cfg(not(target_arch = "wasm32"))]
-            let text =
-                std::fs::read_to_string(self.save_path.with_file_name("settings.json")).ok()?;
-            #[cfg(target_arch = "wasm32")]
-            let text = crate::storage::get(WEB_SETTINGS_KEY)?;
-            let v: serde_json::Value = serde_json::from_str(&text).ok()?;
-            let l = v.get("language")?.as_str()?;
-            rpg_schema::i18n::LANGUAGES
-                .iter()
-                .any(|(c, _)| *c == l)
-                .then(|| l.to_string())
+    /// 玩家設定（語言、音效、音樂、平滑畫面）：桌面版寫 settings.json，網頁版寫 localStorage。
+    fn save_settings(&self) {
+        let text = serde_json::json!({
+            "language": self.lang,
+            "sfx": self.audio.sfx_on,
+            "music": self.audio.music_on,
+            "smooth": self.assets.smooth,
+        })
+        .to_string();
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = std::fs::write(self.save_path.with_file_name("settings.json"), text);
+        #[cfg(target_arch = "wasm32")]
+        crate::storage::set(WEB_SETTINGS_KEY, &text);
+    }
+
+    fn read_settings(&self) -> Option<serde_json::Value> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let text = std::fs::read_to_string(self.save_path.with_file_name("settings.json")).ok()?;
+        #[cfg(target_arch = "wasm32")]
+        let text = crate::storage::get(WEB_SETTINGS_KEY)?;
+        serde_json::from_str(&text).ok()
+    }
+
+    /// 套用記住的音效、音樂、平滑畫面設定。
+    fn apply_saved_settings(&mut self) {
+        let Some(v) = self.read_settings() else {
+            return;
+        };
+        if let Some(b) = v.get("sfx").and_then(|b| b.as_bool()) {
+            self.audio.sfx_on = b;
         }
+        if let Some(b) = v.get("music").and_then(|b| b.as_bool()) {
+            self.audio.music_on = b;
+        }
+        if let Some(b) = v.get("smooth").and_then(|b| b.as_bool()) {
+            self.assets.smooth = b;
+        }
+    }
+
+    /// 玩家上次選的語言。
+    fn saved_language(&self) -> Option<String> {
+        let v = self.read_settings()?;
+        let l = v.get("language")?.as_str()?;
+        rpg_schema::i18n::LANGUAGES
+            .iter()
+            .any(|(c, _)| *c == l)
+            .then(|| l.to_string())
     }
 
     fn set_project(&mut self, p: Project) {
@@ -1100,46 +1215,31 @@ impl App {
                 self.reload_at = None;
                 self.reload_from_disk();
             }
-            if is_key_pressed(KeyCode::F12) {
+            if shift_down() && is_key_pressed(KeyCode::F12) {
                 self.debug_snapshot();
+            }
+            // 桌面版保留 F5／F9（網頁版在瀏覽器裡是重新整理，改從系統選單存讀檔）
+            if is_key_pressed(KeyCode::F5) && self.pending.is_none() {
+                self.ask_save();
+            }
+            if is_key_pressed(KeyCode::F9) && self.pending.is_none() {
+                self.ask_load();
             }
         }
 
-        // 已經有存檔時，覆蓋或讀回之前都先確認（讀檔會丟掉還沒存的進度）
-        let playing = matches!(self.screen, Screen::Playing) && self.engine.is_some();
-        if is_key_pressed(KeyCode::F5) && self.pending.is_none() {
-            if playing && self.save_exists() {
-                self.pending = Some((
-                    rpg_core::ConfirmBox::new("要存檔嗎？之前的存檔會被取代。".into()),
-                    Pending::Save,
-                ));
-            } else {
-                self.save();
-            }
-        }
-        if is_key_pressed(KeyCode::F9) && self.pending.is_none() {
-            if playing && self.save_exists() {
-                self.pending = Some((
-                    rpg_core::ConfirmBox::new("要讀取存檔嗎？還沒存檔的進度會不見。".into()),
-                    Pending::Load,
-                ));
-            } else {
-                self.load();
-            }
-        }
-        if is_key_pressed(KeyCode::F3) {
+        // 開發用熱鍵要按住 Shift，避免誤按
+        if shift_down() && is_key_pressed(KeyCode::F3) {
             self.perf.show = !self.perf.show;
         }
-        if is_key_pressed(KeyCode::F2) {
-            self.assets.smooth = !self.assets.smooth;
-            self.assets.clear();
-            if let Some(e) = &mut self.engine {
-                e.toast(if self.assets.smooth {
-                    "圖片：平滑放大"
-                } else {
-                    "圖片：原始像素"
-                });
-            }
+        if shift_down() && is_key_pressed(KeyCode::F2) {
+            self.toggle_smooth();
+        }
+        if is_key_pressed(KeyCode::Tab)
+            && matches!(self.screen, Screen::Playing)
+            && self.pending.is_none()
+        {
+            self.system = if self.system.is_some() { None } else { Some(0) };
+            self.help = false;
         }
 
         let mut pressed: Vec<Input> = (0..6)
@@ -1152,6 +1252,87 @@ impl App {
             let (p, h) = a.next(matches!(self.screen, Screen::Title { .. }));
             pressed = p;
             auto_held = h;
+        }
+
+        // 滑鼠或觸控點擊（避開觸控按鍵）：換成地圖座標
+        let click = if is_mouse_button_pressed(MouseButton::Left) && self.autoplay.is_none() {
+            let p = self.ui.to_logical(mouse_position().into());
+            let on_pad = self.pad.seen_touch
+                && Pad::buttons()
+                    .iter()
+                    .any(|(x, y, r)| (p.x - x).powi(2) + (p.y - y).powi(2) <= (r * 1.4).powi(2));
+            let inside = p.x >= 0.0 && p.y >= 0.0 && p.x < VW && p.y < VH;
+            (!on_pad && inside).then_some(p)
+        } else {
+            None
+        };
+
+        // 右上角「設定」按鈕
+        if let Some(p) = click {
+            if matches!(self.screen, Screen::Playing)
+                && self.pending.is_none()
+                && self.system.is_none()
+                && settings_button_hit(p)
+            {
+                self.system = Some(0);
+                self.help = false;
+                return;
+            }
+        }
+
+        // 任務完成演出：半秒後按任意鍵或點一下關閉
+        if let Some((_, t0)) = &self.celebrate {
+            if self.time - t0 > 0.5 && (!pressed.is_empty() || click.is_some()) {
+                self.celebrate = None;
+            }
+            return;
+        }
+
+        // 系統選單與按鍵說明：吃掉這一幀的按鍵
+        if self.help {
+            if pressed.contains(&Input::Confirm)
+                || pressed.contains(&Input::Cancel)
+                || click.is_some()
+            {
+                self.help = false;
+            }
+            return;
+        }
+        if self.pending.is_none() {
+            if let Some(mut cur) = self.system {
+                let items = system_items();
+                let n = items.len();
+                let mut act = None;
+                for inp in &pressed {
+                    match inp {
+                        Input::Up => cur = (cur + n - 1) % n,
+                        Input::Down => cur = (cur + 1) % n,
+                        Input::Confirm | Input::Left | Input::Right => act = Some(cur),
+                        Input::Cancel => {
+                            self.system = None;
+                            return;
+                        }
+                    }
+                }
+                if let Some(p) = click {
+                    match system_row_hit(p, n) {
+                        Some(i) => {
+                            cur = i;
+                            act = Some(i);
+                        }
+                        None if !system_panel_hit(p, n) => {
+                            self.system = None;
+                            return;
+                        }
+                        None => {}
+                    }
+                }
+                self.system = Some(cur);
+                if let Some(i) = act {
+                    self.system_activate(items[i]);
+                }
+                return;
+            }
         }
 
         // F5／F9 的確認框：吃掉這一幀的按鍵
@@ -1220,18 +1401,6 @@ impl App {
             }
         }
 
-        // 滑鼠或觸控點擊（避開觸控按鍵）：換成地圖座標
-        let click = if is_mouse_button_pressed(MouseButton::Left) && self.autoplay.is_none() {
-            let p = self.ui.to_logical(mouse_position().into());
-            let on_pad = self.pad.seen_touch
-                && Pad::buttons()
-                    .iter()
-                    .any(|(x, y, r)| (p.x - x).powi(2) + (p.y - y).powi(2) <= (r * 1.4).powi(2));
-            let inside = p.x >= 0.0 && p.y >= 0.0 && p.x < VW && p.y < VH;
-            (!on_pad && inside).then_some(p)
-        } else {
-            None
-        };
         let cam = self.engine.as_ref().map(|e| self.camera(e));
 
         let Some(e) = &mut self.engine else {
@@ -1343,6 +1512,16 @@ impl App {
                 }
             }
             if let Mode::Battle(b) = &e.mode {
+                if b.fx_seq != self.fx_seen {
+                    self.fx_seen = b.fx_seq;
+                    if let Some(f) = &b.fx {
+                        self.fx = Some((f.clone(), self.time));
+                    }
+                }
+            } else {
+                self.fx_seen = 0;
+            }
+            if let Mode::Battle(b) = &e.mode {
                 if b.enemy.hp < before_flash.0 {
                     self.enemy_flash = 0.35;
                     self.pops.push((
@@ -1427,17 +1606,25 @@ impl App {
         #[cfg(target_arch = "wasm32")]
         let _ = new_violation;
         self.handle_save_point();
+        if let Some(e) = &mut self.engine {
+            if let Some(c) = e.celebration.take() {
+                self.celebrate = Some((c, self.time));
+            }
+        }
     }
 
     /// 取走引擎這一格要播的音效，決定背景音樂。
     async fn sync_audio(&mut self) {
         if is_key_pressed(KeyCode::M) {
-            self.audio.muted = !self.audio.muted;
+            let on = !(self.audio.sfx_on || self.audio.music_on);
+            self.audio.sfx_on = on;
+            self.audio.music_on = on;
+            self.save_settings();
             if let Some(e) = &mut self.engine {
-                e.toast(if self.audio.muted {
-                    "已靜音（M 恢復）"
-                } else {
+                e.toast(if on {
                     "已開啟聲音"
+                } else {
+                    "已靜音（M 恢復）"
                 });
             }
         }
@@ -1537,6 +1724,7 @@ impl App {
                         matches!(self.engine.as_ref().map(|e| &e.mode), Some(Mode::Battle(_)));
                     if battle {
                         self.draw_battle();
+                        self.draw_skill_fx();
                         self.draw_pops();
                     } else {
                         self.draw_world();
@@ -1562,6 +1750,21 @@ impl App {
         }
         self.pad.draw(&self.ui);
         self.draw_banner();
+        if matches!(self.screen, Screen::Playing)
+            && self.system.is_none()
+            && self.celebrate.is_none()
+        {
+            self.draw_settings_button();
+        }
+        if let Some((c, t0)) = &self.celebrate {
+            self.draw_celebration(c, self.time - t0);
+        }
+        if let Some(cur) = self.system {
+            self.draw_system(cur);
+        }
+        if self.help {
+            self.draw_help();
+        }
         if let Some((c, _)) = &self.pending {
             self.draw_confirm(c);
         }
@@ -2134,7 +2337,7 @@ impl App {
             let hint = if self.pad.seen_touch {
                 "A 調查／對話　B 選單"
             } else {
-                "方向鍵 移動　Space 調查／對話　Esc 選單　F5 存檔"
+                "方向鍵／滑鼠 移動　Space 調查　Esc 選單　Tab 設定（存檔、音效）"
             };
             let w = u.measure(hint, 11.0) + 16.0;
             u.rect(
@@ -2382,6 +2585,368 @@ impl App {
         if let Some(c) = &v.confirm {
             self.draw_confirm(c);
         }
+    }
+
+    /// 存檔：已有存檔先確認。
+    fn ask_save(&mut self) {
+        if self.engine.is_none() {
+            return;
+        }
+        if self.save_exists() {
+            self.pending = Some((
+                rpg_core::ConfirmBox::new("要存檔嗎？之前的存檔會被取代。".into()),
+                Pending::Save,
+            ));
+        } else {
+            self.save();
+        }
+    }
+
+    /// 讀檔：遊戲中先確認（會丟掉還沒存的進度）。
+    fn ask_load(&mut self) {
+        if self.engine.is_some() && self.save_exists() {
+            self.pending = Some((
+                rpg_core::ConfirmBox::new("要讀取存檔嗎？還沒存檔的進度會不見。".into()),
+                Pending::Load,
+            ));
+        } else {
+            self.load();
+        }
+    }
+
+    fn toggle_smooth(&mut self) {
+        self.assets.smooth = !self.assets.smooth;
+        self.assets.clear();
+        self.save_settings();
+        if let Some(e) = &mut self.engine {
+            e.toast(if self.assets.smooth {
+                "圖片：平滑放大"
+            } else {
+                "圖片：原始像素"
+            });
+        }
+    }
+
+    fn system_activate(&mut self, item: SystemItem) {
+        match item {
+            SystemItem::Save => {
+                self.system = None;
+                self.ask_save();
+            }
+            SystemItem::Load => {
+                self.system = None;
+                self.ask_load();
+            }
+            SystemItem::Sfx => {
+                self.audio.sfx_on = !self.audio.sfx_on;
+                self.save_settings();
+            }
+            SystemItem::Music => {
+                self.audio.music_on = !self.audio.music_on;
+                self.save_settings();
+            }
+            SystemItem::Smooth => self.toggle_smooth(),
+            SystemItem::Perf => self.perf.show = !self.perf.show,
+            SystemItem::Snapshot => {
+                self.system = None;
+                #[cfg(not(target_arch = "wasm32"))]
+                self.debug_snapshot();
+            }
+            SystemItem::Help => self.help = true,
+            SystemItem::Close => self.system = None,
+        }
+    }
+
+    /// 右上角的「設定」按鈕（滑鼠、觸控都能按）。
+    fn draw_settings_button(&self) {
+        let u = &self.ui;
+        let (x, y, w, h) = SETTINGS_BUTTON;
+        u.rect(x, y, w, h, Color::new(0.0, 0.0, 0.0, 0.45));
+        let label = u.tr.t("設定");
+        let tw = u.measure_raw(&label, 12.0);
+        u.text(&label, x + (w - tw) / 2.0, y + 4.0, 12.0, INK);
+    }
+
+    fn system_label(&self, item: SystemItem) -> String {
+        let onoff = |b: bool| if b { "開" } else { "關" };
+        let t = |s: &str| self.ui.tr.t(s);
+        match item {
+            SystemItem::Save => t("存檔"),
+            SystemItem::Load => t("讀檔"),
+            SystemItem::Sfx => format!("{}　{}", t("音效"), t(onoff(self.audio.sfx_on))),
+            SystemItem::Music => format!("{}　{}", t("背景音樂"), t(onoff(self.audio.music_on))),
+            SystemItem::Smooth => format!(
+                "{}　{}",
+                t("畫面"),
+                t(if self.assets.smooth {
+                    "平滑"
+                } else {
+                    "像素"
+                })
+            ),
+            SystemItem::Perf => format!("{}　{}", t("效能面板"), t(onoff(self.perf.show))),
+            SystemItem::Snapshot => t("存除錯快照"),
+            SystemItem::Help => t("按鍵說明"),
+            SystemItem::Close => t("關閉"),
+        }
+    }
+
+    fn draw_system(&self, cur: usize) {
+        let u = &self.ui;
+        let items = system_items();
+        u.rect(0.0, 0.0, VW, VH, Color::new(0.0, 0.0, 0.0, 0.45));
+        let (x, y, w, h) = system_panel(items.len());
+        u.frame(x, y, w, h);
+        u.text("系統", x + 16.0, y + 10.0, 16.0, GOLD);
+        for (i, item) in items.iter().enumerate() {
+            let ry = y + SYSTEM_TOP + i as f32 * SYSTEM_ROW;
+            let col = if i == cur { GOLD } else { INK };
+            if i == cur {
+                u.cursor(x + 14.0, ry, 15.0);
+            }
+            // 已經翻譯好，直接畫（避免再翻一次）
+            let label = self.system_label(*item);
+            let px = u.px(16.0);
+            u.glyphs.draw(
+                &label,
+                u.sx(x + 36.0).round(),
+                (u.sy(ry) + px as f32 * (15.0 / 16.0) * 0.82).round(),
+                px,
+                15.0 / 16.0,
+                col,
+            );
+        }
+        u.text(
+            "↑↓ 選擇　Enter／點一下 切換　Esc 關閉",
+            x + 16.0,
+            y + h - 22.0,
+            11.0,
+            DIM,
+        );
+    }
+
+    /// 技能特效（0.7 秒）：依種類畫在敵人或隊員那一列上。
+    fn draw_skill_fx(&mut self) {
+        const DUR: f32 = 0.7;
+        let Some((fx, t0)) = &self.fx else {
+            return;
+        };
+        let t = self.time - t0;
+        if t > DUR {
+            self.fx = None;
+            return;
+        }
+        let k = t / DUR;
+        let u = &self.ui;
+        let targets: Vec<(f32, f32, f32)> = if fx.on_enemy {
+            vec![(VW / 2.0, 148.0, 1.0)]
+        } else {
+            fx.members
+                .iter()
+                .map(|&i| (150.0, PARTY_Y + 8.0 + i as f32 * PARTY_ROW, 0.6))
+                .collect()
+        };
+        let fade = 1.0 - k;
+        for (x, y, sc) in targets {
+            match fx.style.as_str() {
+                "fire" => {
+                    // 火球爆開：一圈圈擴散的火焰與往上飄的火星
+                    for r in 0..3 {
+                        let rr = (k * 70.0 + r as f32 * 12.0) * sc;
+                        u.circle(
+                            x,
+                            y,
+                            rr,
+                            Color::new(1.0, 0.45 + r as f32 * 0.15, 0.1, 0.35 * fade),
+                        );
+                    }
+                    u.circle(
+                        x,
+                        y,
+                        22.0 * sc * (1.0 - k * 0.5),
+                        Color::new(1.0, 0.9, 0.5, 0.7 * fade),
+                    );
+                    for i in 0..16 {
+                        let a = i as f32 * 0.39;
+                        let px = x + a.cos() * k * 80.0 * sc;
+                        let py = y + a.sin() * k * 50.0 * sc - k * 30.0;
+                        u.rect(
+                            px - 2.0,
+                            py - 2.0,
+                            4.0,
+                            4.0,
+                            Color::new(1.0, 0.7, 0.2, fade),
+                        );
+                    }
+                }
+                "ice" => {
+                    // 冰晶從四周收攏，最後白光一閃
+                    for i in 0..12 {
+                        let a = i as f32 * 0.52;
+                        let d = (1.0 - k) * 70.0 * sc + 6.0;
+                        let px = x + a.cos() * d;
+                        let py = y + a.sin() * d * 0.7;
+                        u.rect(
+                            px - 3.0,
+                            py - 6.0,
+                            6.0,
+                            12.0,
+                            Color::new(0.7, 0.9, 1.0, 0.9 * fade),
+                        );
+                    }
+                    if k > 0.6 {
+                        u.circle(x, y, 40.0 * sc, Color::new(0.9, 0.97, 1.0, (1.0 - k) * 1.5));
+                    }
+                }
+                "thunder" => {
+                    // 閃電從上方劈下（鋸齒線），閃兩下
+                    let on = (t * 20.0).sin() > -0.2;
+                    if on {
+                        let mut px = x;
+                        let mut py = y - 120.0 * sc;
+                        for i in 0..6 {
+                            let nx = x + if i % 2 == 0 { 14.0 } else { -14.0 } * sc;
+                            let ny = py + 20.0 * sc;
+                            u.line(px, py, nx, ny, 3.0, Color::new(1.0, 1.0, 0.5, fade));
+                            px = nx;
+                            py = ny;
+                        }
+                        u.circle(x, y, 26.0 * sc, Color::new(1.0, 1.0, 0.7, 0.4 * fade));
+                    }
+                }
+                "poison" => {
+                    // 紫色毒粉往上飄散
+                    for i in 0..18 {
+                        let a = i as f32 * 1.7;
+                        let px = x + a.sin() * 50.0 * sc + (t * 6.0 + i as f32).sin() * 6.0;
+                        let py = y + 20.0 * sc - ((k + i as f32 * 0.05) % 1.0) * 70.0 * sc;
+                        u.circle(
+                            px,
+                            py,
+                            4.0 + (i % 3) as f32,
+                            Color::new(0.7, 0.3, 0.9, 0.7 * fade),
+                        );
+                    }
+                }
+                "heal" => {
+                    // 綠色光點往上升，底下一圈柔光
+                    u.circle(x, y, 30.0 * sc, Color::new(0.4, 1.0, 0.5, 0.25 * fade));
+                    for i in 0..14 {
+                        let px = x + (i as f32 * 2.3).sin() * 40.0 * sc;
+                        let py = y + 10.0 - ((k * 1.3 + i as f32 * 0.07) % 1.0) * 60.0;
+                        u.rect(
+                            px - 2.0,
+                            py - 2.0,
+                            4.0,
+                            4.0,
+                            Color::new(0.6, 1.0, 0.6, fade),
+                        );
+                    }
+                }
+                _ => {
+                    // 斬擊：一道斜向白光劃過
+                    let len = 120.0 * sc;
+                    let p0 = (x - len / 2.0, y - len / 2.0);
+                    let e = (k * 2.0).min(1.0);
+                    let p1 = (p0.0 + len * e, p0.1 + len * e);
+                    u.line(
+                        p0.0,
+                        p0.1,
+                        p1.0,
+                        p1.1,
+                        9.0,
+                        Color::new(1.0, 0.95, 0.7, 0.5 * fade),
+                    );
+                    u.line(p0.0, p0.1, p1.0, p1.1, 4.0, Color::new(1.0, 1.0, 1.0, fade));
+                    u.line(
+                        p0.0 + 8.0,
+                        p0.1 - 8.0,
+                        p1.0 + 8.0,
+                        p1.1 - 8.0,
+                        2.0,
+                        Color::new(1.0, 0.9, 0.6, fade),
+                    );
+                    if k < 0.3 {
+                        u.circle(
+                            x,
+                            y,
+                            30.0 * sc,
+                            Color::new(1.0, 1.0, 1.0, 0.4 * (1.0 - k / 0.3)),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// 任務完成演出：標題放大彈出、閃光粒子、獎勵一行一行出現。
+    fn draw_celebration(&self, c: &rpg_core::Celebration, t: f32) {
+        let u = &self.ui;
+        u.rect(
+            0.0,
+            0.0,
+            VW,
+            VH,
+            Color::new(0.0, 0.0, 0.0, (t * 2.0).min(0.55)),
+        );
+        let (cx, cy) = (VW / 2.0, 120.0);
+        // 閃光粒子：從標題往外散開、閃爍淡出
+        for i in 0..48 {
+            let a = i as f32 * 2.399_963;
+            let speed = 50.0 + (i % 7) as f32 * 18.0;
+            let life = (t * 0.8 + (i % 5) as f32 * 0.07).fract();
+            let r = life * speed * 1.6;
+            let x = cx + a.cos() * r * 1.6;
+            let y = cy + a.sin() * r * 0.9;
+            let alpha = (1.0 - life) * (0.6 + 0.4 * ((t * 12.0 + i as f32).sin()));
+            let col = if i % 3 == 0 {
+                Color::new(1.0, 1.0, 1.0, alpha)
+            } else {
+                Color::new(1.0, 0.84, 0.35, alpha)
+            };
+            let sz = 3.0 + (i % 3) as f32 * 1.5;
+            u.rect(x - sz / 2.0, y - sz / 2.0, sz, sz, col);
+        }
+        // 標題：0.25 秒內從大縮到正常（輕微回彈）
+        let k = (t / 0.25).min(1.0);
+        let size = 34.0 * (1.0 + (1.0 - k) * 0.8 + (k * std::f32::consts::PI).sin() * 0.08);
+        let title = u.tr.t("任務完成！");
+        let w = u.measure_raw(&title, size);
+        u.text_shadow(&title, cx - w / 2.0, cy - size / 2.0, size, GOLD);
+        let name = format!("「{}」", u.tr.t(&c.quest));
+        let nw = u.measure_raw(&name, 18.0);
+        u.text_shadow(&name, cx - nw / 2.0, cy + 30.0, 18.0, INK);
+        // 獎勵：每 0.25 秒出現一行
+        let h = 24.0 + c.rewards.len() as f32 * 24.0;
+        if !c.rewards.is_empty() {
+            let (bw, bx, by) = (260.0, cx - 130.0, cy + 64.0);
+            u.frame(bx, by, bw, h);
+            for (i, r) in c.rewards.iter().enumerate() {
+                if t < 0.3 + i as f32 * 0.25 {
+                    break;
+                }
+                let line = u.tr.t(r);
+                let lw = u.measure_raw(&line, 16.0);
+                u.text(&line, cx - lw / 2.0, by + 12.0 + i as f32 * 24.0, 16.0, INK);
+            }
+        }
+        if t > 0.5 && (self.time * 3.0).sin() > -0.3 {
+            let hint = u.tr.t("按任意鍵繼續");
+            let hw = u.measure_raw(&hint, 12.0);
+            u.text(&hint, cx - hw / 2.0, VH - 40.0, 12.0, DIM);
+        }
+    }
+
+    fn draw_help(&self) {
+        let u = &self.ui;
+        u.rect(0.0, 0.0, VW, VH, Color::new(0.0, 0.0, 0.0, 0.55));
+        let (x, y, w, h) = (90.0, 34.0, VW - 180.0, VH - 68.0);
+        u.frame(x, y, w, h);
+        u.text("按鍵說明", x + 16.0, y + 10.0, 16.0, GOLD);
+        for (i, line) in HELP_LINES.iter().enumerate() {
+            u.text(line, x + 20.0, y + 40.0 + i as f32 * 22.0, 13.0, INK);
+        }
+        u.text("按任意鍵關閉", x + 16.0, y + h - 22.0, 11.0, DIM);
     }
 
     /// 選單與商店動作前的「是／否」確認框（畫在畫面中央）。
@@ -2966,6 +3531,9 @@ pub async fn run(source: Source) {
         warp_hold: false,
         pending: None,
         walk: None,
+        system: None,
+        help: false,
+        celebrate: None,
         fade: 0.0,
         banner,
         pad: Pad::default(),
@@ -2977,6 +3545,8 @@ pub async fn run(source: Source) {
         violation_codes: Default::default(),
         player_flash: 0.0,
         hurt_row: 0,
+        fx: None,
+        fx_seen: 0,
         time: 0.0,
         #[cfg(not(target_arch = "wasm32"))]
         dir,
@@ -2991,6 +3561,7 @@ pub async fn run(source: Source) {
     if let Some(p) = &app.project {
         app.audio.set_project(p);
     }
+    app.apply_saved_settings();
     // 語言：玩家選過的 → 專案預設 → 原文
     let lang = app
         .saved_language()

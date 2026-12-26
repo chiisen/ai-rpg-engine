@@ -114,6 +114,7 @@ pub const SOUND_EVENTS: &[&str] = &[
     "heal",
     "save",
     "quest",
+    "fanfare",
     "error",
 ];
 
@@ -142,6 +143,15 @@ pub fn builtin_sound(name: &str) -> Option<SoundSpec> {
         "heal" => s(Wave::Sine, 440.0, Some(880.0), 0.35, 0.45, &[]),
         "save" => s(Wave::Triangle, 659.0, None, 0.5, 0.45, &[0, 7, 12, 19]),
         "quest" => s(Wave::Square, 440.0, None, 0.45, 0.35, &[0, 4, 7, 11, 12]),
+        // 任務完成演出：較長的上行琶音
+        "fanfare" => s(
+            Wave::Square,
+            523.0,
+            None,
+            1.2,
+            0.4,
+            &[0, 4, 7, 12, 7, 12, 16, 19, 24],
+        ),
         "error" => s(Wave::Square, 180.0, None, 0.15, 0.35, &[]),
         _ => return None,
     })

@@ -143,6 +143,9 @@ fn slime_quest_full_flow() {
     talk(&mut e, Input::Up);
     finish_dialogue(&mut e);
     assert_eq!(e.quest_state("q_slime"), QuestState::Done);
+    // 任務完成演出：播放器顯示後清掉
+    let c = e.celebration.take().expect("任務完成要有演出");
+    assert!(!c.rewards.is_empty(), "演出要列出獎勵");
     assert_eq!(e.state.player.gold, gold_before + 50);
     assert!(e.state.player.level >= 2, "打 3 隻史萊姆加任務經驗應該升級");
 
