@@ -97,6 +97,9 @@ pub struct DebugReport {
     pub toasts: Vec<String>,
     /// 記錄檔最後幾行。
     pub log_tail: Vec<String>,
+    /// 存快照當下的不變量違反（空的代表狀態正常）。
+    #[serde(default)]
+    pub violations: Vec<crate::invariants::Violation>,
 }
 
 pub fn make_report(
@@ -127,6 +130,7 @@ pub fn make_report(
         mode_detail: format!("{:#?}", e.mode),
         toasts: e.toasts.iter().map(|t| t.text.clone()).collect(),
         log_tail,
+        violations: crate::invariants::check(e),
     }
 }
 

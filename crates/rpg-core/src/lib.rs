@@ -5,6 +5,7 @@
 pub mod balance;
 pub mod battle;
 pub mod debug;
+pub mod invariants;
 pub mod rng;
 pub mod sim;
 pub mod state;
@@ -652,7 +653,7 @@ impl Engine {
     }
 
     /// 不看動態狀態（關卡、寶箱）的可通行判斷，只看圖塊。
-    fn cell_walkable_static(&self, x: i32, y: i32) -> bool {
+    pub(crate) fn cell_walkable_static(&self, x: i32, y: i32) -> bool {
         Self::tile_walkable(&self.game, self.map(), x, y)
     }
 

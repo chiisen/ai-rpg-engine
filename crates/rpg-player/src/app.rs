@@ -445,6 +445,10 @@ struct App {
     banner: Vec<String>,
     pad: Pad,
     enemy_flash: f32,
+    /// 每步檢查遊戲狀態有沒有壞掉。
+    watcher: rpg_core::invariants::Watcher,
+    /// 這次執行已經回報過的違反代碼（每種只自動存一次快照）。
+    violation_codes: std::collections::BTreeSet<String>,
     /// 戰鬥中跳出的數字：(文字, x, y, 經過秒數, 顏色)。
     pops: Vec<(String, f32, f32, f32, Color)>,
     player_flash: f32,
@@ -468,6 +472,7 @@ impl App {
         if let Some(p) = &self.project {
             crate::log::line("新遊戲");
             self.engine = Some(Engine::new(compile(p), seed()));
+            self.watcher.reset();
             self.anim = None;
             self.screen = Screen::Playing;
             if let Some(e) = &mut self.engine {
@@ -593,6 +598,7 @@ impl App {
                 let mut e = Engine::from_save(compile(p), s, seed());
                 e.toast("已讀取存檔");
                 self.engine = Some(e);
+                self.watcher.reset();
                 self.anim = None;
                 self.screen = Screen::Playing;
                 true
@@ -722,6 +728,7 @@ impl App {
         } else {
             self.queued_dir = None;
         }
+        let mut new_violation = false;
         if !inputs.is_empty() && std::env::var("RPG_DEBUG").is_ok() {
             eprintln!(
                 "inputs {:?} map {} pos {:?} anim {}",
@@ -740,6 +747,12 @@ impl App {
             let was_battle = matches!(e.mode, Mode::Battle(_));
             let toasts_before = e.toasts.len();
             e.press(inp);
+            for bad in self.watcher.after_press(e) {
+                if self.violation_codes.insert(bad.code.to_string()) {
+                    crate::log::line(&format!("不變量違反 {}：{}", bad.code, bad.message));
+                    new_violation = true;
+                }
+            }
             let is_battle = matches!(e.mode, Mode::Battle(_));
             if was_battle != is_battle {
                 crate::log::line(&format!(
@@ -825,6 +838,13 @@ impl App {
                 self.move_cooldown = 0.12;
             }
         }
+        // 第一次遇到某種狀態錯誤：自動存一份除錯快照，玩家不用自己按 F12
+        #[cfg(not(target_arch = "wasm32"))]
+        if new_violation {
+            self.debug_snapshot();
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = new_violation;
         self.handle_save_point();
     }
 
@@ -1868,6 +1888,8 @@ pub async fn run(source: Source) {
         pad: Pad::default(),
         enemy_flash: 0.0,
         pops: Vec::new(),
+        watcher: Default::default(),
+        violation_codes: Default::default(),
         player_flash: 0.0,
         time: 0.0,
         #[cfg(not(target_arch = "wasm32"))]

@@ -92,6 +92,8 @@ pub struct SimReport {
     pub timeline: Vec<String>,
     /// 沒達成目標時的可能原因。
     pub stuck: Vec<String>,
+    /// 不變量違反（第幾鍵、代碼、說明）；正常應該是空的。
+    pub violations: Vec<String>,
 }
 
 /// 世界中的一格。
@@ -132,6 +134,8 @@ pub fn simulate(game: CompiledGame, opts: &SimOptions) -> SimReport {
     e.toasts.clear();
     let mut presses = 0u32;
     let mut stuck: Vec<String> = Vec::new();
+    let mut watcher = crate::invariants::Watcher::default();
+    let mut violations: Vec<String> = Vec::new();
     let mut reached = goal_reached(&e, &opts.goal, &bot.visited);
     while !reached && presses < opts.max_steps {
         let Some(input) = bot.decide(&mut e) else {
@@ -148,6 +152,11 @@ pub fn simulate(game: CompiledGame, opts: &SimOptions) -> SimReport {
         e.sounds.clear();
         presses += 1;
         let step = presses;
+        for bad in watcher.after_press(&e) {
+            if violations.len() < 50 {
+                violations.push(format!("第 {step} 鍵 {}：{}", bad.code, bad.message));
+            }
+        }
         for t in e.toasts.drain(..) {
             bot.timeline
                 .push(format!("第 {step} 鍵［{}］{}", e.state.map, t.text));
@@ -187,7 +196,9 @@ pub fn simulate(game: CompiledGame, opts: &SimOptions) -> SimReport {
     if !reached {
         stuck.extend(explain(&e, &bot.visited));
     }
-    report(&e, opts, reached, presses, bot, stuck)
+    let mut r = report(&e, opts, reached, presses, bot, stuck);
+    r.violations = violations;
+    r
 }
 
 fn goal_reached(e: &Engine, g: &Goal, visited: &BTreeSet<String>) -> bool {
@@ -840,5 +851,6 @@ fn report(
         inventory: e.state.inventory.clone(),
         timeline,
         stuck,
+        violations: Vec::new(),
     }
 }
