@@ -45,6 +45,111 @@ const BUILTIN: &[(&str, &[u8])] = builtin![
     "sprites" / "save_crystal",
 ];
 
+/// 介面外觀：Kenney「UI Pack: RPG Expansion」（CC0）的面板、游標與血條。
+pub struct Skin {
+    pub panel: Texture2D,
+    pub cursor: Texture2D,
+    /// 顏色名稱 → 左端、中段、右端。
+    pub bars: HashMap<&'static str, [Texture2D; 3]>,
+}
+
+macro_rules! ui_png {
+    ($name:literal) => {
+        include_bytes!(concat!("../../../assets/ui/", $name, ".png")) as &[u8]
+    };
+}
+
+fn ui_texture(bytes: &[u8]) -> Texture2D {
+    let img = Image::from_file_with_format(bytes, Some(ImageFormat::Png)).expect("內建介面圖");
+    let t = Texture2D::from_image(&img);
+    t.set_filter(FilterMode::Linear);
+    t
+}
+
+pub fn load_skin() -> Skin {
+    let mut bars = HashMap::new();
+    for (name, l, m, r) in [
+        (
+            "green",
+            ui_png!("bar_green_left"),
+            ui_png!("bar_green_mid"),
+            ui_png!("bar_green_right"),
+        ),
+        (
+            "red",
+            ui_png!("bar_red_left"),
+            ui_png!("bar_red_mid"),
+            ui_png!("bar_red_right"),
+        ),
+        (
+            "yellow",
+            ui_png!("bar_yellow_left"),
+            ui_png!("bar_yellow_mid"),
+            ui_png!("bar_yellow_right"),
+        ),
+        (
+            "blue",
+            ui_png!("bar_blue_left"),
+            ui_png!("bar_blue_mid"),
+            ui_png!("bar_blue_right"),
+        ),
+    ] {
+        bars.insert(name, [ui_texture(l), ui_texture(m), ui_texture(r)]);
+    }
+    Skin {
+        panel: ui_texture(ui_png!("panel")),
+        cursor: ui_texture(ui_png!("cursor")),
+        bars,
+    }
+}
+
+/// Scale2x（EPX）：把像素圖放大兩倍並修圓斜邊，讓放大後的圖不那麼方塊。
+pub fn scale2x(img: &Image) -> Image {
+    let (w, h) = (img.width() as i32, img.height() as i32);
+    let src = img.get_image_data();
+    let at = |x: i32, y: i32| src[(y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) as usize];
+    let mut out = Image::gen_image_color((w * 2) as u16, (h * 2) as u16, BLANK);
+    let ow = w * 2;
+    let dst = out.get_image_data_mut();
+    for y in 0..h {
+        for x in 0..w {
+            let p = at(x, y);
+            let (a, b, c, d) = (at(x, y - 1), at(x + 1, y), at(x - 1, y), at(x, y + 1));
+            let mut e = [p; 4];
+            if c == a && c != d && a != b {
+                e[0] = a;
+            }
+            if a == b && a != c && b != d {
+                e[1] = b;
+            }
+            if d == c && d != b && c != a {
+                e[2] = c;
+            }
+            if b == d && b != a && d != c {
+                e[3] = d;
+            }
+            let (ox, oy) = (x * 2, y * 2);
+            dst[(oy * ow + ox) as usize] = e[0];
+            dst[(oy * ow + ox + 1) as usize] = e[1];
+            dst[((oy + 1) * ow + ox) as usize] = e[2];
+            dst[((oy + 1) * ow + ox + 1) as usize] = e[3];
+        }
+    }
+    out
+}
+
+/// 依設定把圖做成貼圖：smooth 時先 Scale2x 兩次（四倍）。
+pub fn make_texture(img: Image, smooth: bool) -> Texture2D {
+    let img = if smooth && img.width() <= 64 {
+        scale2x(&scale2x(&img))
+    } else {
+        img
+    };
+    let t = Texture2D::from_image(&img);
+    t.set_filter(FilterMode::Nearest);
+    t
+}
+
 /// 引擎有沒有內建這張圖。
 pub fn is_builtin(name: &str) -> bool {
     BUILTIN.iter().any(|(n, _)| *n == name)
@@ -62,6 +167,8 @@ pub struct Assets {
     root: Option<PathBuf>,
     /// 打包在 game.json 裡的圖片。
     embedded: HashMap<String, Vec<u8>>,
+    /// 放大時用 Scale2x 修圓邊緣（F2 切換）。
+    pub smooth: bool,
     /// project.json 的 characters：用參數產生的角色。
     characters: HashMap<String, rpg_schema::model::CharacterSpec>,
     cache: HashMap<String, Sprite>,
@@ -73,6 +180,7 @@ impl Assets {
         Assets {
             root,
             embedded: HashMap::new(),
+            smooth: true,
             characters: HashMap::new(),
             cache: HashMap::new(),
         }
@@ -82,6 +190,7 @@ impl Assets {
     pub fn new() -> Self {
         Assets {
             embedded: HashMap::new(),
+            smooth: true,
             characters: HashMap::new(),
             cache: HashMap::new(),
         }
@@ -125,7 +234,7 @@ impl Assets {
 
     fn load(&self, name: &str) -> Sprite {
         if let Some(bytes) = self.embedded.get(name) {
-            if let Some(t) = texture(bytes) {
+            if let Some(t) = texture(bytes, self.smooth) {
                 return Sprite::Texture(t);
             }
         }
@@ -134,7 +243,7 @@ impl Assets {
             for dir in ["sprites", "tiles"] {
                 let p = root.join("assets").join(dir).join(format!("{name}.png"));
                 if let Ok(bytes) = std::fs::read(&p) {
-                    if let Some(t) = texture(&bytes) {
+                    if let Some(t) = texture(&bytes, self.smooth) {
                         return Sprite::Texture(t);
                     }
                 }
@@ -150,13 +259,16 @@ impl Assets {
                 }
             };
             if let Some(spec) = spec {
-                let t = Texture2D::from_rgba8(16, 16, &render(spec, facing));
-                t.set_filter(FilterMode::Nearest);
-                return Sprite::Texture(t);
+                let img = Image {
+                    bytes: render(spec, facing),
+                    width: 16,
+                    height: 16,
+                };
+                return Sprite::Texture(make_texture(img, self.smooth));
             }
         }
         if let Some((_, bytes)) = BUILTIN.iter().find(|(n, _)| *n == name) {
-            if let Some(t) = texture(bytes) {
+            if let Some(t) = texture(bytes, self.smooth) {
                 return Sprite::Texture(t);
             }
         }
@@ -164,11 +276,9 @@ impl Assets {
     }
 }
 
-fn texture(bytes: &[u8]) -> Option<Texture2D> {
+fn texture(bytes: &[u8], smooth: bool) -> Option<Texture2D> {
     let img = Image::from_file_with_format(bytes, Some(ImageFormat::Png)).ok()?;
-    let t = Texture2D::from_image(&img);
-    t.set_filter(FilterMode::Nearest);
-    Some(t)
+    Some(make_texture(img, smooth))
 }
 
 /// 依名稱雜湊產生穩定的顏色與縮寫。

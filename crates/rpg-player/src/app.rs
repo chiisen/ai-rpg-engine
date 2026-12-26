@@ -37,6 +37,10 @@ struct Ui {
     scale: f32,
     ox: f32,
     oy: f32,
+    /// 介面圖（面板、游標、血條）。
+    skin: crate::assets::Skin,
+    /// 秒數，給游標晃動等小動畫用。
+    time: f32,
 }
 
 const INK: Color = Color::new(0.96, 0.96, 0.96, 1.0);
@@ -66,15 +70,80 @@ impl Ui {
     fn rect(&self, x: f32, y: f32, w: f32, h: f32, c: Color) {
         draw_rectangle(self.sx(x), self.sy(y), w * self.scale, h * self.scale, c);
     }
+    /// 九宮格面板：四角不變形，邊與中間拉伸。
     fn frame(&self, x: f32, y: f32, w: f32, h: f32) {
-        self.rect(x, y, w, h, PANEL);
-        draw_rectangle_lines(
+        let t = &self.skin.panel;
+        let (tw, th) = (t.width(), t.height());
+        let m = 14.0; // 來源圖的角落大小（像素）
+        let d = (7.0f32).min(w / 2.0).min(h / 2.0); // 畫面上的角落大小（邏輯座標）
+        let tint = Color::new(0.38, 0.41, 0.55, 1.0);
+        // 先鋪一層不透明的底，避免面板圖半透明時看到後面的地圖
+        self.rect(
+            x + 2.0,
+            y + 2.0,
+            w - 4.0,
+            h - 4.0,
+            Color::new(0.12, 0.13, 0.2, 1.0),
+        );
+        let xs = [x, x + d, x + w - d, x + w];
+        let ys = [y, y + d, y + h - d, y + h];
+        let us = [0.0, m, tw - m, tw];
+        let vs = [0.0, m, th - m, th];
+        for j in 0..3 {
+            for i in 0..3 {
+                let (dx0, dx1, dy0, dy1) = (xs[i], xs[i + 1], ys[j], ys[j + 1]);
+                if dx1 <= dx0 || dy1 <= dy0 {
+                    continue;
+                }
+                draw_texture_ex(
+                    t,
+                    self.sx(dx0),
+                    self.sy(dy0),
+                    tint,
+                    DrawTextureParams {
+                        dest_size: Some(vec2((dx1 - dx0) * self.scale, (dy1 - dy0) * self.scale)),
+                        source: Some(Rect::new(
+                            us[i],
+                            vs[j],
+                            us[i + 1] - us[i],
+                            vs[j + 1] - vs[j],
+                        )),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        let _ = (PANEL, EDGE);
+    }
+    /// 選項游標：金色箭頭，左右輕輕晃動。
+    fn cursor(&self, x: f32, y: f32, size: f32) {
+        let s = size * 0.85;
+        let bob = (self.time * 6.0).sin() * 1.5;
+        draw_texture_ex(
+            &self.skin.cursor,
+            self.sx(x + bob),
+            self.sy(y + size * 0.12),
+            GOLD,
+            DrawTextureParams {
+                dest_size: Some(vec2(s * self.scale, s * self.scale)),
+                ..Default::default()
+            },
+        );
+    }
+    /// 「還有下一句」的提示：向下的小三角，上下跳動。
+    fn more(&self, x: f32, y: f32, size: f32) {
+        let s = size * 0.8;
+        let bob = (self.time * 5.0).sin().abs() * 3.0;
+        draw_texture_ex(
+            &self.skin.cursor,
             self.sx(x),
-            self.sy(y),
-            w * self.scale,
-            h * self.scale,
-            (2.0 * self.scale).max(1.0),
-            EDGE,
+            self.sy(y + bob),
+            DIM,
+            DrawTextureParams {
+                dest_size: Some(vec2(s * self.scale, s * self.scale)),
+                rotation: std::f32::consts::FRAC_PI_2,
+                ..Default::default()
+            },
         );
     }
     fn circle(&self, x: f32, y: f32, r: f32, c: Color) {
@@ -159,15 +228,98 @@ impl Ui {
             }
         }
     }
-    fn bar(&self, x: f32, y: f32, w: f32, h: f32, frac: f32, c: Color) {
-        self.rect(x, y, w, h, Color::new(0.0, 0.0, 0.0, 0.6));
-        self.rect(
-            x + 1.0,
-            y + 1.0,
-            (w - 2.0) * frac.clamp(0.0, 1.0),
-            h - 2.0,
-            c,
+    /// 圓角血條：底是半透明黑，前景用介面圖的左端、中段、右端拼出來。
+    /// 角色腳下的橢圓陰影。
+    fn shadow(&self, cx: f32, cy: f32, rx: f32) {
+        draw_ellipse(
+            self.sx(cx),
+            self.sy(cy),
+            rx * self.scale,
+            rx * 0.38 * self.scale,
+            0.0,
+            Color::new(0.0, 0.0, 0.0, 0.28),
         );
+    }
+    /// 可以左右鏡像、以腳底為基準上下伸縮的圖。
+    #[allow(clippy::too_many_arguments)]
+    fn sprite_ex(
+        &self,
+        s: &Sprite,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        tint: Color,
+        flip: bool,
+        sy: f32,
+    ) {
+        match s {
+            Sprite::Texture(t) => {
+                let hh = h * sy;
+                draw_texture_ex(
+                    t,
+                    self.sx(x).floor(),
+                    self.sy(y + h - hh).floor(),
+                    tint,
+                    DrawTextureParams {
+                        dest_size: Some(vec2((w * self.scale).ceil(), (hh * self.scale).ceil())),
+                        flip_x: flip,
+                        ..Default::default()
+                    },
+                )
+            }
+            Sprite::Placeholder(..) => self.sprite(s, x, y, w, h, tint),
+        }
+    }
+    fn bar(&self, x: f32, y: f32, w: f32, h: f32, frac: f32, c: Color) {
+        self.rect(x + h / 2.0, y, w - h, h, Color::new(0.0, 0.0, 0.0, 0.55));
+        self.circle(
+            x + h / 2.0,
+            y + h / 2.0,
+            h / 2.0,
+            Color::new(0.0, 0.0, 0.0, 0.55),
+        );
+        self.circle(
+            x + w - h / 2.0,
+            y + h / 2.0,
+            h / 2.0,
+            Color::new(0.0, 0.0, 0.0, 0.55),
+        );
+        let name = if c == GREEN {
+            "green"
+        } else if c == RED {
+            "red"
+        } else if c == GOLD {
+            "yellow"
+        } else {
+            "blue"
+        };
+        let Some([l, m, r]) = self.skin.bars.get(name) else {
+            return;
+        };
+        let fill = w * frac.clamp(0.0, 1.0);
+        if fill <= 0.5 {
+            return;
+        }
+        let cap = (h / 2.0).min(fill / 2.0);
+        let mid = (fill - cap * 2.0).max(0.0);
+        let piece = |t: &Texture2D, px: f32, pw: f32| {
+            draw_texture_ex(
+                t,
+                self.sx(px),
+                self.sy(y),
+                WHITE,
+                DrawTextureParams {
+                    dest_size: Some(vec2(pw * self.scale, h * self.scale)),
+                    ..Default::default()
+                },
+            );
+        };
+        piece(l, x, cap);
+        if mid > 0.0 {
+            piece(m, x + cap, mid);
+        }
+        piece(r, x + cap + mid, cap);
     }
 }
 
@@ -293,6 +445,8 @@ struct App {
     banner: Vec<String>,
     pad: Pad,
     enemy_flash: f32,
+    /// 戰鬥中跳出的數字：(文字, x, y, 經過秒數, 顏色)。
+    pops: Vec<(String, f32, f32, f32, Color)>,
     player_flash: f32,
     time: f32,
     #[cfg(not(target_arch = "wasm32"))]
@@ -413,9 +567,14 @@ impl App {
     fn update(&mut self) {
         let dt = get_frame_time().min(0.1);
         self.time += dt;
+        self.ui.time = self.time;
         self.pad.update(&self.ui);
         self.enemy_flash = (self.enemy_flash - dt).max(0.0);
         self.player_flash = (self.player_flash - dt).max(0.0);
+        for p in &mut self.pops {
+            p.3 += dt;
+        }
+        self.pops.retain(|p| p.3 < 1.0);
         self.move_cooldown = (self.move_cooldown - dt).max(0.0);
         self.fade = (self.fade - dt).max(0.0);
 
@@ -439,6 +598,18 @@ impl App {
             }
             if is_key_pressed(KeyCode::F9) {
                 self.load();
+            }
+        }
+
+        if is_key_pressed(KeyCode::F2) {
+            self.assets.smooth = !self.assets.smooth;
+            self.assets.clear();
+            if let Some(e) = &mut self.engine {
+                e.toast(if self.assets.smooth {
+                    "圖片：平滑放大"
+                } else {
+                    "圖片：原始像素"
+                });
             }
         }
 
@@ -548,9 +719,31 @@ impl App {
             if let Mode::Battle(b) = &e.mode {
                 if b.enemy.hp < before_flash.0 {
                     self.enemy_flash = 0.35;
+                    self.pops.push((
+                        format!("{}", before_flash.0 - b.enemy.hp),
+                        VW / 2.0 + 30.0,
+                        110.0,
+                        0.0,
+                        Color::new(1.0, 0.95, 0.6, 1.0),
+                    ));
                 }
                 if e.state.player.hp < before_flash.1 {
                     self.player_flash = 0.35;
+                    self.pops.push((
+                        format!("{}", before_flash.1 - e.state.player.hp),
+                        110.0,
+                        226.0,
+                        0.0,
+                        Color::new(1.0, 0.45, 0.45, 1.0),
+                    ));
+                } else if e.state.player.hp > before_flash.1 {
+                    self.pops.push((
+                        format!("+{}", e.state.player.hp - before_flash.1),
+                        110.0,
+                        226.0,
+                        0.0,
+                        GREEN,
+                    ));
                 }
             }
             if let Some(m) = e.last_move.take() {
@@ -665,6 +858,7 @@ impl App {
                         matches!(self.engine.as_ref().map(|e| &e.mode), Some(Mode::Battle(_)));
                     if battle {
                         self.draw_battle();
+                        self.draw_pops();
                     } else {
                         self.draw_world();
                         self.draw_hud();
@@ -785,6 +979,7 @@ impl App {
         // 圖塊
         let mut draws: Vec<(f32, f32, String, Color)> = Vec::new();
         let mut edges: Vec<(f32, f32, f32, f32, Color)> = Vec::new();
+        let mut waters: Vec<(f32, f32, f32)> = Vec::new();
         for y in 0..m.height {
             for x in 0..m.width {
                 let px = x as f32 * T - cam.x;
@@ -797,12 +992,16 @@ impl App {
                 if info.is_some_and(|t| t.autotile) {
                     edges.extend(autotile_edges(&m, x, y, &name, px, py));
                 }
+                if name.contains("water") {
+                    waters.push((px, py, (x * 7 + y * 13) as f32));
+                }
                 let sprite = info.map(|t| t.sprite.clone()).unwrap_or(name);
                 draws.push((px, py, sprite, WHITE));
             }
         }
         // 實例
-        let mut actors: Vec<(f32, f32, String)> = Vec::new();
+        // (x, y, 圖片, 是不是會呼吸的角色)
+        let mut actors: Vec<(f32, f32, String, bool)> = Vec::new();
         for inst in &m.instances {
             let used = e.state.instances.get(&inst.id).is_some_and(|s| s.used);
             let name = match &inst.kind {
@@ -840,8 +1039,17 @@ impl App {
                     Some(b.sprite.clone().unwrap_or_else(|| "save_crystal".into()))
                 }
             };
+            let alive = matches!(
+                inst.kind,
+                InstanceKind::Npc(_) | InstanceKind::Shop(_) | InstanceKind::Inn(_)
+            );
             if let Some(n) = name {
-                actors.push((inst.x as f32 * T - cam.x, inst.y as f32 * T - cam.y, n));
+                actors.push((
+                    inst.x as f32 * T - cam.x,
+                    inst.y as f32 * T - cam.y,
+                    n,
+                    alive,
+                ));
             }
         }
         let pp = self.player_pos(e);
@@ -852,18 +1060,51 @@ impl App {
             Facing::Right => "right",
         };
         let base = e.state.player.sprite.clone();
-        let hop = if self.anim.is_some() { -2.0 } else { 0.0 };
+        // 走路：每一步上下跳一下、身體壓扁再彈回；面向上下時左右腳交替（左右鏡像）
+        let (hop, squash, flip) = match &self.anim {
+            Some(a) => {
+                let s = (a.t * std::f32::consts::PI).sin();
+                let vertical = matches!(e.state.facing, Facing::Up | Facing::Down);
+                (-3.0 * s, 1.0 - 0.06 * s, vertical && e.state.steps % 2 == 1)
+            }
+            None => (0.0, 1.0 + 0.025 * (self.time * 2.2).sin(), false),
+        };
         let player = (pp.x * T - cam.x, pp.y * T - cam.y + hop);
         for (x, y, s, c) in draws {
             let sp = self.assets.get(&s);
             self.ui.sprite(&sp, x, y, T, T, c);
         }
+        // 水面：慢慢明暗起伏，加上會漂移的反光
+        let t = self.time;
+        for &(x, y, seed) in &waters {
+            let a = 0.06 + 0.05 * (t * 1.3 + seed).sin();
+            self.ui
+                .rect(x, y, T, T, Color::new(0.75, 0.9, 1.0, a.max(0.0)));
+            for k in 0..2 {
+                let phase = seed * 3.1 + k as f32 * 2.3;
+                let sx = ((t * 6.0 + phase * 5.0) % (T + 10.0)) - 6.0;
+                let sy = (phase * 7.0) % (T - 6.0) + 3.0;
+                let alpha = 0.55 * ((t * 2.0 + phase).sin() * 0.5 + 0.5);
+                let w = 6.0f32.min(T - sx).max(0.0);
+                if sx >= 0.0 && w > 0.0 {
+                    self.ui
+                        .rect(x + sx, y + sy, w, 1.5, Color::new(1.0, 1.0, 1.0, alpha));
+                }
+            }
+        }
         for (x, y, w, h, c) in edges {
             self.ui.rect(x, y, w, h, c);
         }
-        for (x, y, s) in actors {
+        for (i, (x, y, s, alive)) in actors.into_iter().enumerate() {
             let sp = self.assets.get(&s);
-            self.ui.sprite(&sp, x, y, T, T, WHITE);
+            if alive {
+                self.ui.shadow(x + T / 2.0, y + T - 3.0, T * 0.34);
+                // 呼吸：腳不動，身體上下伸縮一點點
+                let breath = 1.0 + 0.035 * (t * 2.4 + i as f32 * 1.7).sin();
+                self.ui.sprite_ex(&sp, x, y, T, T, WHITE, false, breath);
+            } else {
+                self.ui.sprite(&sp, x, y, T, T, WHITE);
+            }
         }
         let directional = format!("{base}_{facing}");
         let sp = if self.assets.exists(&directional) {
@@ -871,7 +1112,10 @@ impl App {
         } else {
             self.assets.get(&base)
         };
-        self.ui.sprite(&sp, player.0, player.1, T, T, WHITE);
+        self.ui
+            .shadow(player.0 + T / 2.0, pp.y * T - cam.y + T - 3.0, T * 0.34);
+        self.ui
+            .sprite_ex(&sp, player.0, player.1, T, T, WHITE, flip, squash);
     }
 
     fn draw_hud(&mut self) {
@@ -1001,12 +1245,12 @@ impl App {
             for (i, c) in v.choices.iter().enumerate() {
                 let col = if i == v.cursor { GOLD } else { INK };
                 if i == v.cursor {
-                    u.text("▶", cx + 10.0, cy + 8.0 + i as f32 * 26.0, 16.0, GOLD);
+                    u.cursor(cx + 10.0, cy + 8.0 + i as f32 * 26.0, 16.0);
                 }
                 u.text(&c.label, cx + 30.0, cy + 8.0 + i as f32 * 26.0, 16.0, col);
             }
         } else if (self.time * 3.0).sin() > 0.0 {
-            u.text("▼", x + w - 24.0, y + h - 22.0, 13.0, DIM);
+            u.more(x + w - 24.0, y + h - 22.0, 13.0);
         }
     }
 
@@ -1034,7 +1278,7 @@ impl App {
         }
         if v.choices.is_empty() {
             if (self.time * 3.0).sin() > 0.0 {
-                u.text("▼", x + w - 24.0, y + h - 22.0, 13.0, DIM);
+                u.more(x + w - 24.0, y + h - 22.0, 13.0);
             }
             return;
         }
@@ -1050,7 +1294,7 @@ impl App {
         for (i, c) in v.choices.iter().enumerate() {
             let col = if i == v.cursor { GOLD } else { INK };
             if i == v.cursor {
-                u.text("▶", cx + 10.0, cy + 8.0 + i as f32 * 26.0, 16.0, GOLD);
+                u.cursor(cx + 10.0, cy + 8.0 + i as f32 * 26.0, 16.0);
             }
             u.text(c, cx + 30.0, cy + 8.0 + i as f32 * 26.0, 16.0, col);
         }
@@ -1118,7 +1362,7 @@ impl App {
                 DIM
             };
             if i == v.cursor {
-                u.text("▶", x + 18.0, ry, 15.0, GOLD);
+                u.cursor(x + 18.0, ry, 15.0);
             }
             u.text(name, x + 40.0, ry, 15.0, c);
             u.text(&format!("{price} 金"), x + w - 200.0, ry, 15.0, c);
@@ -1203,7 +1447,7 @@ impl App {
             let y = 52.0 + row as f32 * 24.0;
             let c = if i == m.cursor { GOLD } else { INK };
             if i == m.cursor {
-                u.text("▶", 244.0, y, 14.0, GOLD);
+                u.cursor(244.0, y, 14.0);
             }
             let tag = if *equipped { "【裝備中】" } else { "" };
             u.text(&format!("{name}{tag}"), 262.0, y, 14.0, c);
@@ -1354,7 +1598,7 @@ impl App {
                     u.text(m, 32.0, 318.0, 16.0, INK);
                 }
                 if (self.time * 3.0).sin() > 0.0 {
-                    u.text("▼", VW - 40.0, 330.0, 12.0, DIM);
+                    u.more(VW - 40.0, 330.0, 12.0);
                 }
             }
             BattlePhase::Command => {
@@ -1363,7 +1607,7 @@ impl App {
                     let y = 248.0 + i as f32 * 32.0;
                     let col = if i == b.cursor { GOLD } else { INK };
                     if i == b.cursor {
-                        u.text("▶", 436.0, y, 18.0, GOLD);
+                        u.cursor(436.0, y, 18.0);
                     }
                     u.text(c, 462.0, y, 18.0, col);
                 }
@@ -1383,11 +1627,22 @@ impl App {
                     let y = 230.0 + i as f32 * 24.0;
                     let col = if i == b.cursor { GOLD } else { INK };
                     if i == b.cursor {
-                        u.text("▶", 312.0, y, 15.0, GOLD);
+                        u.cursor(312.0, y, 15.0);
                     }
                     u.text(&format!("{name}　×{n}"), 332.0, y, 15.0, col);
                 }
             }
+        }
+    }
+
+    /// 戰鬥數字：往上飄、先放大再淡出。
+    fn draw_pops(&self) {
+        let u = &self.ui;
+        for (text, x, y, age, c) in &self.pops {
+            let rise = age * 34.0;
+            let size = 22.0 + 10.0 * (1.0 - (age * 6.0).min(1.0));
+            let a = (1.0 - age).clamp(0.0, 1.0);
+            u.text_shadow(text, *x, y - rise, size, Color::new(c.r, c.g, c.b, a));
         }
     }
 
@@ -1479,6 +1734,8 @@ pub async fn run(source: Source) {
         scale: 1.0,
         ox: 0.0,
         oy: 0.0,
+        skin: crate::assets::load_skin(),
+        time: 0.0,
     };
 
     #[allow(unused_mut)]
@@ -1567,6 +1824,7 @@ pub async fn run(source: Source) {
         banner,
         pad: Pad::default(),
         enemy_flash: 0.0,
+        pops: Vec::new(),
         player_flash: 0.0,
         time: 0.0,
         #[cfg(not(target_arch = "wasm32"))]
