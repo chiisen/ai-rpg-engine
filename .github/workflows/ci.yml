@@ -71,8 +71,34 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p rpg-player --target wasm32-unknown-unknown
 
+  changes:
+    name: 判斷改了哪些程式
+    runs-on: ubuntu-latest
+    outputs:
+      engine: ${{ steps.diff.outputs.engine }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        name: 引擎或播放器程式有沒有改
+        run: |
+          # 手動觸發、PR 或抓不到上一個 commit 時一律當作有改
+          before="${{ github.event.before }}"
+          if [ "${{ github.event_name }}" != "push" ] || [ -z "$before" ] || ! git cat-file -e "$before" 2>/dev/null; then
+            echo "engine=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if git diff --name-only "$before" "${{ github.sha }}" | grep -qE '^(crates/(rpg-core|rpg-player|rpg-schema)/|assets/|Cargo\.(toml|lock)|tools/check_perf\.py)'; then
+            echo "engine=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "engine=false" >> "$GITHUB_OUTPUT"
+          fi
+
   perf:
     name: 效能與記憶體（虛擬畫面自動遊玩）
+    needs: changes
+    # 只在引擎、播放器或素材有改時跑（最花時間的一項）
+    if: needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -121,7 +147,7 @@ jobs:
 
   report:
     name: 回報結果（失敗開 issue、恢復時關閉）
-    needs: [check, wasm, perf]
+    needs: [check, wasm, changes, perf]
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
