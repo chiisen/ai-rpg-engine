@@ -1,5 +1,5 @@
 //! MCP 工具：init_project、get_summary、read_entry、find_references、apply_changes、rename_id、list_assets、
-//! undo、list_history、render_preview、generate_map、balance_report、replay_report、validate、simulate、export_game、get_schema、launch_preview。
+//! undo、list_history、render_preview、generate_map、balance_report、replay_report、fuzz、validate、simulate、export_game、get_schema、launch_preview。
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -179,6 +179,21 @@ struct ReplayArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct FuzzArgs {
+    project_dir: String,
+    /// 跑幾組亂數種子，預設 20。
+    #[serde(default)]
+    seeds: Option<u32>,
+    /// 每組按幾步，預設 5000。
+    #[serde(default)]
+    steps: Option<usize>,
+    /// 時間上限（秒），預設 30。
+    #[serde(default)]
+    seconds: Option<f64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct UndoArgs {
     project_dir: String,
     /// 退回幾步，預設 1。
@@ -271,6 +286,11 @@ pub fn list() -> Vec<Value> {
             "name": "replay_report",
             "description": "讀取玩家在遊戲中按 F12 產生的除錯快照：回傳當下狀態（地圖、座標、旗標、背包、任務、目前畫面在記憶體裡的內容、記錄檔最後幾行），並從快照起點重播最近的輸入，確認能重現。可用 stop_at 重播到某一步，看那一步的狀態。",
             "inputSchema": schema::<ReplayArgs>(),
+        }),
+        json!({
+            "name": "fuzz",
+            "description": "亂按測試：用多組亂數種子各隨機按幾千步，抓程式當機與不變量違反（例如 HP 超過上限、站在牆裡、任務倒退）。發現問題會自動縮小成最短重現步驟，存成快照到專案根目錄 export/fuzz/，可用 replay_report 查看。",
+            "inputSchema": schema::<FuzzArgs>(),
         }),
         json!({
             "name": "validate",
@@ -437,6 +457,50 @@ pub fn call(state: &mut State, name: &str, args: Value) -> Result<Value, Value> 
                     Err(e) => json!({"error": e}),
                 },
             }))
+        }
+        "fuzz" => {
+            let a: FuzzArgs = parse(args)?;
+            let (dir, p) = load(&a.project_dir)?;
+            let r = validate(&p);
+            if !r.ok() {
+                return Err(json!({"error": "專案有錯誤，先修好再測", "errors": r.errors}));
+            }
+            let opts = rpg_core::fuzz::FuzzOptions {
+                seeds: a.seeds.unwrap_or(20).clamp(1, 1000),
+                steps: a.steps.unwrap_or(5000).clamp(10, 200_000),
+                seconds: Some(a.seconds.unwrap_or(30.0).clamp(1.0, 600.0)),
+                ..Default::default()
+            };
+            let game = rpg_schema::compile(&p);
+            let s = rpg_core::fuzz::fuzz(&game, &opts);
+            let mut reports = Vec::new();
+            if let Some(root) = dir.parent() {
+                let out = root.join("export").join("fuzz");
+                for f in &s.findings {
+                    let rep = rpg_core::fuzz::finding_report(
+                        &game,
+                        rpg_schema::bundle(&p),
+                        f,
+                        env!("CARGO_PKG_VERSION"),
+                    );
+                    let path = out.join(format!("fuzz_report_{}_{}.json", f.code, f.seed));
+                    if std::fs::create_dir_all(&out).is_ok()
+                        && std::fs::write(
+                            &path,
+                            serde_json::to_string_pretty(&rep).unwrap_or_default(),
+                        )
+                        .is_ok()
+                    {
+                        reports.push(path.display().to_string());
+                    }
+                }
+            }
+            let mut v = serde_json::to_value(&s).unwrap_or_default();
+            if let Value::Object(o) = &mut v {
+                o.insert("reports".into(), json!(reports));
+                o.insert("ok".into(), json!(s.findings.is_empty()));
+            }
+            Ok(v)
         }
         "validate" => {
             let a: ProjectArg = parse(args)?;

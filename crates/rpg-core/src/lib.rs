@@ -5,6 +5,7 @@
 pub mod balance;
 pub mod battle;
 pub mod debug;
+pub mod fuzz;
 pub mod invariants;
 pub mod rng;
 pub mod savefile;

@@ -170,7 +170,7 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         )
         .unwrap();
-        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 18);
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 19);
         let r = handle(&mut s, json!({"jsonrpc": "2.0", "id": 3, "method": "nope"})).unwrap();
         assert_eq!(r["error"]["code"], -32601);
     }
@@ -343,6 +343,14 @@ mod tests {
         );
         assert!(!err, "{v}");
         assert_eq!(v["replay"]["matches"], true, "{v}");
+        // 亂按測試
+        let (err, v) = call(
+            &mut s,
+            "fuzz",
+            json!({"project_dir": pd, "seeds": 2, "steps": 500}),
+        );
+        assert!(!err, "{v}");
+        assert_eq!(v["ok"], true, "{v}");
         // 素材清單
         let (err, v) = call(
             &mut s,

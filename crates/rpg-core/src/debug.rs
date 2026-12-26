@@ -181,7 +181,18 @@ pub fn replay(r: &DebugReport, stop_at: Option<usize>) -> Result<ReplayResult, S
     for (i, name) in r.inputs.iter().take(n).enumerate() {
         let input =
             parse_input(name).ok_or_else(|| format!("第 {} 個輸入「{name}」看不懂", i + 1))?;
-        e.press(input);
+        let prev_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| e.press(input)));
+        std::panic::set_hook(prev_hook);
+        if let Err(p) = res {
+            let msg = p
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default();
+            return Err(format!("重播到第 {} 步（{name}）時程式當機：{msg}", i + 1));
+        }
         steps.push(ReplayStep {
             n: i + 1,
             input: name.clone(),

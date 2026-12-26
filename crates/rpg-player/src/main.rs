@@ -8,6 +8,7 @@
 //! rpg-player simulate <game_data> [目標]     自動試玩（目標：all_quests、quest:ID、item:ID、map:ID）
 //! rpg-player export <game_data> <輸出資料夾> [--web]  匯出成可以直接發給別人玩的資料夾
 //! rpg-player replay <debug_report.json> [步數]  載入 F12 除錯快照並重播
+//! rpg-player fuzz <game_data> [--seeds N] [--steps N] [--seconds N] [--out 資料夾]  亂按測試
 //! ```
 
 mod app;
@@ -51,7 +52,8 @@ fn main() {
                  rpg-player pack <game_data> [-o game.json] 打包成單一檔\n  \
                  rpg-player simulate <game_data> [目標]    自動試玩，目標預設完成所有任務\n  \
                  rpg-player export <game_data> <資料夾> [--web] 匯出成可發佈的遊戲資料夾\n  \
-                 rpg-player replay <快照檔> [步數]         載入 F12 除錯快照並重播\n\n\
+                 rpg-player replay <快照檔> [步數]         載入 F12 除錯快照並重播\n  \
+                 rpg-player fuzz <game_data> [--seconds N] 亂按測試，抓當機與狀態錯誤\n\n\
                  遊戲中：方向鍵／WASD 移動，Space／Enter／Z 確認，Esc／X 取消與選單，F5 存檔，F9 讀檔，\
                  F2 切換平滑畫面，F12 存除錯快照"
             );
@@ -90,6 +92,66 @@ fn main() {
                     eprintln!("{e}");
                     std::process::exit(1);
                 }
+            }
+        }
+        Some("fuzz") => {
+            // rpg-player fuzz <game_data> [--seeds N] [--steps N] [--seconds N] [--out 資料夾]
+            use rpg_core::fuzz::{finding_report, fuzz, FuzzOptions};
+            let dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("game_data"));
+            let dir = find_game_data(&dir).unwrap_or(dir);
+            let p = Project::load_dir(&dir).unwrap_or_else(|errors| {
+                eprintln!(
+                    "讀取失敗：{}",
+                    serde_json::to_string_pretty(&errors).unwrap_or_default()
+                );
+                std::process::exit(1);
+            });
+            let flag = |name: &str| {
+                args.iter()
+                    .position(|a| a == name)
+                    .and_then(|i| args.get(i + 1))
+                    .cloned()
+            };
+            let opts = FuzzOptions {
+                // 只給時間上限時，一直換種子跑到時間到
+                seeds: flag("--seeds")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(if flag("--seconds").is_some() { u32::MAX } else { 20 }),
+                steps: flag("--steps").and_then(|v| v.parse().ok()).unwrap_or(5000),
+                seconds: flag("--seconds").and_then(|v| v.parse().ok()),
+                ..Default::default()
+            };
+            let out = flag("--out")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("."));
+            let game = rpg_schema::compile(&p);
+            let s = fuzz(&game, &opts);
+            println!("{}", serde_json::to_string_pretty(&s).unwrap_or_default());
+            for f in &s.findings {
+                let r = finding_report(&game, rpg_schema::bundle(&p), f, env!("CARGO_PKG_VERSION"));
+                let _ = std::fs::create_dir_all(&out);
+                let path = out.join(format!("fuzz_report_{}_{}.json", f.code, f.seed));
+                if std::fs::write(&path, serde_json::to_string_pretty(&r).unwrap_or_default())
+                    .is_ok()
+                {
+                    eprintln!(
+                        "發現 {}：{}（縮小成 {} 步）→ {}",
+                        f.code,
+                        f.message,
+                        f.minimized_steps,
+                        path.display()
+                    );
+                }
+            }
+            eprintln!(
+                "亂按 {} 輪、{} 步、{:.1} 秒，發現 {} 個問題",
+                s.runs,
+                s.presses,
+                s.seconds,
+                s.findings.len()
+            );
+            if !s.findings.is_empty() {
+                std::process::exit(1);
             }
         }
         Some("replay") => {

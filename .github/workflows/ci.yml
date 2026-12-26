@@ -23,6 +23,21 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: 測試
         run: cargo test --workspace
+      - name: 範例專案：驗證、自動試玩、亂按 30 秒
+        run: |
+          cargo build --release -p rpg-player
+          ./target/release/rpg-player new /tmp/ci_game
+          ./target/release/rpg-player verify /tmp/ci_game/game_data
+          ./target/release/rpg-player simulate /tmp/ci_game/game_data > /tmp/sim.json
+          python3 -c "import json,sys; v=json.load(open('/tmp/sim.json')).get('violations',[]); print('不變量違反：', v); sys.exit(1 if v else 0)"
+          ./target/release/rpg-player fuzz /tmp/ci_game/game_data --seconds 30 --out ci_reports
+      - name: 上傳失敗快照
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-reports
+          path: ci_reports/
+          if-no-files-found: ignore
 
   wasm:
     name: 網頁版編譯
