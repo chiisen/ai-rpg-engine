@@ -114,9 +114,13 @@ fn main() {
             };
             let opts = FuzzOptions {
                 // 只給時間上限時，一直換種子跑到時間到
-                seeds: flag("--seeds")
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(if flag("--seconds").is_some() { u32::MAX } else { 20 }),
+                seeds: flag("--seeds").and_then(|v| v.parse().ok()).unwrap_or(
+                    if flag("--seconds").is_some() {
+                        u32::MAX
+                    } else {
+                        20
+                    },
+                ),
                 steps: flag("--steps").and_then(|v| v.parse().ok()).unwrap_or(5000),
                 seconds: flag("--seconds").and_then(|v| v.parse().ok()),
                 ..Default::default()

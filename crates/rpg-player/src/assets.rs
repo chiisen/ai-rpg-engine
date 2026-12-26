@@ -27,6 +27,15 @@ const BUILTIN: &[(&str, &[u8])] = builtin![
     "tiles" / "water",
     "tiles" / "tree",
     "tiles" / "rock",
+    "tiles" / "grass_v1",
+    "tiles" / "grass_v2",
+    "tiles" / "grass_v3",
+    "tiles" / "decor_flower_a",
+    "tiles" / "decor_flower_b",
+    "tiles" / "decor_flower_c",
+    "tiles" / "decor_flower_d",
+    "tiles" / "decor_rock_a",
+    "tiles" / "decor_rock_b",
     "sprites" / "hero",
     "sprites" / "hero_down",
     "sprites" / "hero_up",
@@ -157,7 +166,10 @@ pub fn is_builtin(name: &str) -> bool {
 
 #[derive(Clone)]
 pub enum Sprite {
-    Texture(Texture2D),
+    /// 一般圖：貼圖與原始像素大小（16×16 是一格；更大的圖底部對齊格子、往上長）。
+    Texture(Texture2D, Vec2),
+    /// 走路圖：64×128，4 列（下、右、上、左）× 4 格，每格 16×32。
+    Sheet(Texture2D),
     /// 找不到圖：顏色 + 名稱縮寫。
     Placeholder(Color, String),
 }
@@ -219,8 +231,25 @@ impl Assets {
         self.cache.clear();
     }
 
+    /// 專案自己放了同名圖（或打包附帶），就不要套用內建的草地裝飾。
+    pub fn overridden(&self, name: &str) -> bool {
+        if self.embedded.contains_key(name) {
+            return true;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(root) = &self.root {
+            return ["sprites", "tiles"].iter().any(|d| {
+                root.join("assets")
+                    .join(d)
+                    .join(format!("{name}.png"))
+                    .is_file()
+            });
+        }
+        false
+    }
+
     pub fn exists(&mut self, name: &str) -> bool {
-        matches!(self.get(name), Sprite::Texture(_))
+        !matches!(self.get(name), Sprite::Placeholder(..))
     }
 
     pub fn get(&mut self, name: &str) -> Sprite {
@@ -234,8 +263,8 @@ impl Assets {
 
     fn load(&self, name: &str) -> Sprite {
         if let Some(bytes) = self.embedded.get(name) {
-            if let Some(t) = texture(bytes, self.smooth) {
-                return Sprite::Texture(t);
+            if let Some(s) = texture(bytes, self.smooth) {
+                return s;
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -243,10 +272,27 @@ impl Assets {
             for dir in ["sprites", "tiles"] {
                 let p = root.join("assets").join(dir).join(format!("{name}.png"));
                 if let Ok(bytes) = std::fs::read(&p) {
-                    if let Some(t) = texture(&bytes, self.smooth) {
-                        return Sprite::Texture(t);
+                    if let Some(s) = texture(&bytes, self.smooth) {
+                        return s;
                     }
                 }
+            }
+        }
+        // 用參數產生的角色、內建角色：走路圖
+        {
+            use rpg_schema::charagen::{builtin_sheet_spec, render_sheet, SHEET_H, SHEET_W};
+            let spec = self
+                .characters
+                .get(name)
+                .map(|s| Some(s.clone()))
+                .or_else(|| builtin_sheet_spec(name));
+            if let Some(spec) = spec {
+                let img = Image {
+                    bytes: render_sheet(spec.as_ref()),
+                    width: SHEET_W as u16,
+                    height: SHEET_H as u16,
+                };
+                return Sprite::Sheet(make_texture(img, self.smooth));
             }
         }
         {
@@ -264,21 +310,27 @@ impl Assets {
                     width: 16,
                     height: 16,
                 };
-                return Sprite::Texture(make_texture(img, self.smooth));
+                return Sprite::Texture(make_texture(img, self.smooth), vec2(16.0, 16.0));
             }
         }
         if let Some((_, bytes)) = BUILTIN.iter().find(|(n, _)| *n == name) {
-            if let Some(t) = texture(bytes, self.smooth) {
-                return Sprite::Texture(t);
+            if let Some(s) = texture(bytes, self.smooth) {
+                return s;
             }
         }
         placeholder(name)
     }
 }
 
-fn texture(bytes: &[u8], smooth: bool) -> Option<Texture2D> {
+fn texture(bytes: &[u8], smooth: bool) -> Option<Sprite> {
     let img = Image::from_file_with_format(bytes, Some(ImageFormat::Png)).ok()?;
-    Some(make_texture(img, smooth))
+    let size = vec2(img.width() as f32, img.height() as f32);
+    let t = make_texture(img, smooth);
+    Some(if size == vec2(64.0, 128.0) {
+        Sprite::Sheet(t)
+    } else {
+        Sprite::Texture(t, size)
+    })
 }
 
 /// 依名稱雜湊產生穩定的顏色與縮寫。

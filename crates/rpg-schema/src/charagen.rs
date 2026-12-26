@@ -476,3 +476,81 @@ mod tests {
         assert_eq!(CharFacing::split("npc_a"), ("npc_a", CharFacing::Down));
     }
 }
+
+// ───────────────────────── 走路圖（16×32，四方向四格） ─────────────────────────
+
+/// 走路圖的大小：64×128，4 列（下、右、上、左）× 4 格，每格 16×32。
+pub const SHEET_W: u32 = 64;
+pub const SHEET_H: u32 = 128;
+pub const FRAME_W: u32 = 16;
+pub const FRAME_H: u32 = 32;
+
+/// 內建角色（主角與範例 NPC）對應的外觀參數；None 代表不是內建角色。
+/// hero 用原圖顏色，其餘用換色。
+pub fn builtin_sheet_spec(name: &str) -> Option<Option<CharacterSpec>> {
+    let spec = |skin, hair_color, outfit_color| CharacterSpec {
+        skin,
+        hair_color,
+        outfit_color,
+        ..Default::default()
+    };
+    Some(match name {
+        "hero" => None,
+        "npc_elder" => Some(spec(Skin::Fair, Palette::White, Palette::Purple)),
+        "npc_villager" => Some(spec(Skin::Tan, Palette::Black, Palette::Green)),
+        "npc_merchant" => Some(spec(Skin::Light, Palette::Blonde, Palette::Blue)),
+        "npc_innkeeper" => Some(spec(Skin::Brown, Palette::Brown, Palette::Orange)),
+        _ => return None,
+    })
+}
+
+/// 產生走路圖（RGBA）。`spec` 為 None 時用原圖顏色。
+/// 走路圖只換膚色、髮色、衣服顏色；髮型、服裝樣式、配件只影響 16×16 的單張圖。
+pub fn render_sheet(spec: Option<&CharacterSpec>) -> Vec<u8> {
+    use crate::hero_sheet::{PALETTE, PIXELS};
+    let mut pal: Vec<[u8; 4]> = PALETTE.to_vec();
+    if let Some(s) = spec {
+        let rgb = |c: [u8; 3]| [c[0], c[1], c[2], 255];
+        let hair = palette_rgb(s.hair_color);
+        let cloth = palette_rgb(s.outfit_color);
+        let skin = skin_rgb(s.skin);
+        for p in pal.iter_mut() {
+            let new = match [p[0], p[1], p[2]] {
+                [106, 72, 52] => Some(hair),
+                [67, 46, 39] => Some(shade(hair, 0.62)),
+                [232, 212, 178] => Some(skin),
+                [191, 167, 135] => Some(shade(skin, 0.82)),
+                [196, 60, 60] => Some(cloth),
+                [136, 46, 46] => Some(shade(cloth, 0.7)),
+                [104, 28, 28] => Some(shade(cloth, 0.52)),
+                _ => None,
+            };
+            if let Some(c) = new {
+                *p = rgb(c);
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(PIXELS.len() * 4);
+    for &i in PIXELS.iter() {
+        out.extend_from_slice(&pal[i as usize]);
+    }
+    out
+}
+
+#[cfg(test)]
+mod sheet_tests {
+    use super::*;
+
+    #[test]
+    fn sheet_recolors_outfit() {
+        let orig = render_sheet(None);
+        assert_eq!(orig.len(), (SHEET_W * SHEET_H * 4) as usize);
+        let elder = builtin_sheet_spec("npc_elder").unwrap();
+        let recolored = render_sheet(elder.as_ref());
+        assert_ne!(orig, recolored);
+        // 原本的紅衣服在長老身上不見了
+        let has_red = recolored.chunks(4).any(|p| p == [196, 60, 60, 255]);
+        assert!(!has_red);
+        assert!(builtin_sheet_spec("slime").is_none());
+    }
+}

@@ -11,6 +11,7 @@ pub mod assets;
 pub mod b64;
 pub mod charagen;
 pub mod compile;
+pub mod hero_sheet;
 pub mod issue;
 pub mod mapgen;
 pub mod model;

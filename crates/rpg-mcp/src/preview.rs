@@ -32,6 +32,15 @@ const BUILTIN: &[(&str, &[u8])] = builtin![
     "tiles" / "water",
     "tiles" / "tree",
     "tiles" / "rock",
+    "tiles" / "grass_v1",
+    "tiles" / "grass_v2",
+    "tiles" / "grass_v3",
+    "tiles" / "decor_flower_a",
+    "tiles" / "decor_flower_b",
+    "tiles" / "decor_flower_c",
+    "tiles" / "decor_flower_d",
+    "tiles" / "decor_rock_a",
+    "tiles" / "decor_rock_b",
     "sprites" / "hero",
     "sprites" / "hero_down",
     "sprites" / "hero_up",
@@ -67,7 +76,14 @@ impl Loader<'_> {
             return i.clone();
         }
         let img = self.load(name);
-        let img = imageops::resize(&img, T, T, imageops::FilterType::Nearest);
+        // 原圖每 16 像素是一格，放大到每格 T 像素
+        let k = T / 16;
+        let img = imageops::resize(
+            &img,
+            img.width() * k,
+            img.height() * k,
+            imageops::FilterType::Nearest,
+        );
         self.cache.insert(name.to_string(), img.clone());
         img
     }
@@ -82,6 +98,23 @@ impl Loader<'_> {
             }
         }
         let chars = &self.project.config.characters;
+        // 走路圖：取面向下方的第一格（16×32）
+        {
+            use rpg_schema::charagen::{
+                builtin_sheet_spec, render_sheet, FRAME_H, FRAME_W, SHEET_H, SHEET_W,
+            };
+            let spec = chars
+                .get(name)
+                .map(|s| Some(s.clone()))
+                .or_else(|| builtin_sheet_spec(name));
+            if let Some(spec) = spec {
+                if let Some(sheet) =
+                    RgbaImage::from_raw(SHEET_W, SHEET_H, render_sheet(spec.as_ref()))
+                {
+                    return imageops::crop_imm(&sheet, 0, 0, FRAME_W, FRAME_H).to_image();
+                }
+            }
+        }
         let (spec, facing) = match chars.get(name) {
             Some(s) => (Some(s), CharFacing::Down),
             None => {
@@ -206,6 +239,8 @@ pub fn render_map(
     let oy = MARGIN as i64;
     let at = |x: i32, y: i32| (ox + (x as u32 * T) as i64, oy + (y as u32 * T) as i64);
 
+    // 依腳底排序後再畫的東西：(腳底 y, 左邊 x, 圖)
+    let mut tall: Vec<(i64, i64, RgbaImage)> = Vec::new();
     // 圖塊
     for y in 0..m.height {
         for x in 0..m.width {
@@ -214,9 +249,32 @@ pub fn render_map(
             let sprite = info
                 .map(|t| t.sprite.clone())
                 .unwrap_or_else(|| name.clone());
-            let tile = ld.get(&sprite);
             let (px, py) = at(x, y);
-            imageops::overlay(&mut img, &tile, px, py);
+            let overridden = root.is_some_and(|r| r.join("assets/tiles/grass.png").is_file());
+            if sprite == "grass" && !overridden {
+                let (variant, decor) = rpg_schema::assets::grass_decor(&m.id, x, y);
+                imageops::overlay(&mut img, &ld.get(variant.unwrap_or("grass")), px, py);
+                if let Some(d) = decor.filter(|_| !m.instances.iter().any(|i| (i.x, i.y) == (x, y)))
+                {
+                    imageops::overlay(&mut img, &ld.get(d), px, py);
+                }
+            } else {
+                let tile = ld.get(&sprite);
+                if tile.width() == T && tile.height() == T {
+                    imageops::overlay(&mut img, &tile, px, py);
+                } else {
+                    // 大樹這類比一格大的圖：先鋪草地，圖本身之後跟角色一起依腳底排序
+                    let under = rpg_schema::assets::grass_decor(&m.id, x, y)
+                        .0
+                        .unwrap_or("grass");
+                    imageops::overlay(&mut img, &ld.get(under), px, py);
+                    tall.push((
+                        py + T as i64,
+                        px + (T as i64 - tile.width() as i64) / 2,
+                        tile,
+                    ));
+                }
+            }
             if info.is_some_and(|t| t.autotile) {
                 let differs = |dx: i32, dy: i32| m.tile(x + dx, y + dy).is_some_and(|t| t != name);
                 let rim = if name.contains("water") {
@@ -276,7 +334,10 @@ pub fn render_map(
         };
         let (px, py) = at(inst.x, inst.y);
         match name {
-            Some(n) => imageops::overlay(&mut img, &ld.get(&n), px, py),
+            Some(n) => {
+                let sp = ld.get(&n);
+                tall.push((py + T as i64, px + (T as i64 - sp.width() as i64) / 2, sp));
+            }
             None if opt.markers => {
                 // 看不見的劇情觸發點
                 rect(&mut img, px + 10, py + 10, 12, 12, [255, 210, 60, 200]);
@@ -290,6 +351,10 @@ pub fn render_map(
             .any(|i| matches!(&i.kind, InstanceKind::Script(s) if s.sprite.is_none()))
     {
         notes.push("黃色小方塊：看不見的劇情觸發點".into());
+    }
+    tall.sort_by_key(|(bottom, _, _)| *bottom);
+    for (bottom, x, sp) in &tall {
+        imageops::overlay(&mut img, sp, *x, bottom - sp.height() as i64);
     }
     // 出生點
     if opt.markers && !m.spawns.is_empty() {

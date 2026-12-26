@@ -203,7 +203,8 @@ impl Ui {
     }
     fn sprite(&self, s: &Sprite, x: f32, y: f32, w: f32, h: f32, tint: Color) {
         match s {
-            Sprite::Texture(t) => draw_texture_ex(
+            Sprite::Sheet(t) => self.sheet_frame(t, 0, 0, x, y + h, w, h, tint, 1.0),
+            Sprite::Texture(t, _) => draw_texture_ex(
                 t,
                 self.sx(x).floor(),
                 self.sy(y).floor(),
@@ -254,7 +255,8 @@ impl Ui {
         sy: f32,
     ) {
         match s {
-            Sprite::Texture(t) => {
+            Sprite::Sheet(t) => self.sheet_frame(t, 0, 0, x, y + h, w, h * 2.0, tint, sy),
+            Sprite::Texture(t, _) => {
                 let hh = h * sy;
                 draw_texture_ex(
                     t,
@@ -270,6 +272,40 @@ impl Ui {
             }
             Sprite::Placeholder(..) => self.sprite(s, x, y, w, h, tint),
         }
+    }
+    /// 畫走路圖的一格（row：0 下、1 右、2 上、3 左；col：0～3），底部對齊 bottom。
+    #[allow(clippy::too_many_arguments)]
+    fn sheet_frame(
+        &self,
+        t: &Texture2D,
+        row: usize,
+        col: usize,
+        x: f32,
+        bottom: f32,
+        w: f32,
+        h: f32,
+        tint: Color,
+        sy: f32,
+    ) {
+        let k = t.width() / 64.0;
+        let src = Rect::new(
+            col as f32 * 16.0 * k,
+            row as f32 * 32.0 * k,
+            16.0 * k,
+            32.0 * k,
+        );
+        let hh = h * sy;
+        draw_texture_ex(
+            t,
+            self.sx(x).floor(),
+            self.sy(bottom - hh).floor(),
+            tint,
+            DrawTextureParams {
+                dest_size: Some(vec2((w * self.scale).ceil(), (hh * self.scale).ceil())),
+                source: Some(src),
+                ..Default::default()
+            },
+        );
     }
     fn bar(&self, x: f32, y: f32, w: f32, h: f32, frac: f32, c: Color) {
         self.rect(x + h / 2.0, y, w - h, h, Color::new(0.0, 0.0, 0.0, 0.55));
@@ -415,6 +451,24 @@ const KEYS: [&[KeyCode]; 6] = [
 ];
 
 // ───────────────────────── App ─────────────────────────
+
+/// 地圖上要依腳底排序的東西（角色、大樹）。
+struct Drawable {
+    bottom: f32,
+    sprite: Sprite,
+    x: f32,
+    w: f32,
+    h: f32,
+    kind: DrawKind,
+}
+
+#[derive(Clone, Copy)]
+enum DrawKind {
+    Plain,
+    Breathing { breath: f32 },
+    Walker { row: usize, col: usize, breath: f32 },
+    Hopping { hop: f32, squash: f32, flip: bool },
+}
 
 struct Anim {
     from: Vec2,
@@ -1073,15 +1127,26 @@ impl App {
         let cam = self.camera(e);
         let m = e.map().clone();
         let tiles = e.game.tiles.clone();
-        // 圖塊
-        let mut draws: Vec<(f32, f32, String, Color)> = Vec::new();
+        let floor = e
+            .game
+            .project
+            .maps
+            .get(&m.id)
+            .map(|d| d.floor().to_string())
+            .unwrap_or_else(|| "grass".into());
+        // 地面：(x, y, 圖片)
+        let mut ground: Vec<(f32, f32, String)> = Vec::new();
         let mut edges: Vec<(f32, f32, f32, f32, Color)> = Vec::new();
         let mut waters: Vec<(f32, f32, f32)> = Vec::new();
+        // 依「腳底的 y」排序後再畫的東西，前面的會被後面的擋住
+        let mut tall: Vec<Drawable> = Vec::new();
+        let occupied: std::collections::HashSet<(i32, i32)> =
+            m.instances.iter().map(|i| (i.x, i.y)).collect();
         for y in 0..m.height {
             for x in 0..m.width {
                 let px = x as f32 * T - cam.x;
                 let py = y as f32 * T - cam.y;
-                if px < -T || py < -T || px > VW || py > VH {
+                if px < -2.0 * T || py < -T || px > VW + T || py > VH + 2.0 * T {
                     continue;
                 }
                 let name = m.cells[m.index(x, y)].clone();
@@ -1093,13 +1158,45 @@ impl App {
                     waters.push((px, py, (x * 7 + y * 13) as f32));
                 }
                 let sprite = info.map(|t| t.sprite.clone()).unwrap_or(name);
-                draws.push((px, py, sprite, WHITE));
+                // 內建草地：加上花紋變化與花草石頭
+                if sprite == "grass" && !self.assets.overridden("grass") {
+                    let (variant, decor) = rpg_schema::assets::grass_decor(&m.id, x, y);
+                    ground.push((px, py, variant.unwrap_or("grass").to_string()));
+                    if let Some(d) = decor.filter(|_| !occupied.contains(&(x, y))) {
+                        ground.push((px, py, d.to_string()));
+                    }
+                    continue;
+                }
+                let sp = self.assets.get(&sprite);
+                match &sp {
+                    // 比一格大的圖（大樹）：先鋪地面，圖本身底部對齊格子、往上長，跟角色一起排序
+                    Sprite::Texture(_, size) if *size != vec2(16.0, 16.0) => {
+                        let under = if floor == "grass" {
+                            rpg_schema::assets::grass_decor(&m.id, x, y)
+                                .0
+                                .unwrap_or("grass")
+                                .to_string()
+                        } else {
+                            floor.clone()
+                        };
+                        ground.push((px, py, under));
+                        let (w, h) = (size.x / 16.0 * T, size.y / 16.0 * T);
+                        tall.push(Drawable {
+                            bottom: py + T,
+                            sprite: sp.clone(),
+                            x: px + (T - w) / 2.0,
+                            w,
+                            h,
+                            kind: DrawKind::Plain,
+                        });
+                    }
+                    _ => ground.push((px, py, sprite)),
+                }
             }
         }
+        let t = self.time;
         // 實例
-        // (x, y, 圖片, 是不是會呼吸的角色)
-        let mut actors: Vec<(f32, f32, String, bool)> = Vec::new();
-        for inst in &m.instances {
+        for (i, inst) in m.instances.iter().enumerate() {
             let used = e.state.instances.get(&inst.id).is_some_and(|s| s.used);
             let name = match &inst.kind {
                 InstanceKind::Npc(n) => {
@@ -1140,39 +1237,88 @@ impl App {
                 inst.kind,
                 InstanceKind::Npc(_) | InstanceKind::Shop(_) | InstanceKind::Inn(_)
             );
-            if let Some(n) = name {
-                actors.push((
-                    inst.x as f32 * T - cam.x,
-                    inst.y as f32 * T - cam.y,
-                    n,
-                    alive,
-                ));
-            }
+            let Some(n) = name else { continue };
+            let (px, py) = (inst.x as f32 * T - cam.x, inst.y as f32 * T - cam.y);
+            let sp = self.assets.get(&n);
+            // 呼吸：腳不動，身體上下伸縮一點點
+            let breath = 1.0 + 0.03 * (t * 2.4 + i as f32 * 1.7).sin();
+            let kind = match &sp {
+                Sprite::Sheet(_) => DrawKind::Walker {
+                    row: 0,
+                    col: 0,
+                    breath,
+                },
+                _ if alive => DrawKind::Breathing { breath },
+                _ => DrawKind::Plain,
+            };
+            tall.push(Drawable {
+                bottom: py + T,
+                sprite: sp,
+                x: px,
+                w: T,
+                h: T,
+                kind,
+            });
         }
+        // 主角
         let pp = self.player_pos(e);
-        let facing = match e.state.facing {
-            Facing::Up => "up",
-            Facing::Down => "down",
-            Facing::Left => "left",
-            Facing::Right => "right",
+        let (row, facing) = match e.state.facing {
+            Facing::Down => (0, "down"),
+            Facing::Right => (1, "right"),
+            Facing::Up => (2, "up"),
+            Facing::Left => (3, "left"),
         };
         let base = e.state.player.sprite.clone();
-        // 走路：每一步上下跳一下、身體壓扁再彈回；面向上下時左右腳交替（左右鏡像）
-        let (hop, squash, flip) = match &self.anim {
-            Some(a) => {
+        let mut sp = self.assets.get(&base);
+        if !matches!(sp, Sprite::Sheet(_)) {
+            let directional = format!("{base}_{facing}");
+            if self.assets.exists(&directional) {
+                sp = self.assets.get(&directional);
+            }
+        }
+        let (px, py) = (pp.x * T - cam.x, pp.y * T - cam.y);
+        let kind = match (&sp, &self.anim) {
+            // 走路圖：每一步換兩格，四格一個循環
+            (Sprite::Sheet(_), Some(a)) => DrawKind::Walker {
+                row,
+                col: ((e.state.steps as usize % 2) * 2 + usize::from(a.t > 0.5)) % 4,
+                breath: 1.0,
+            },
+            (Sprite::Sheet(_), None) => DrawKind::Walker {
+                row,
+                col: 0,
+                breath: 1.0 + 0.02 * (t * 2.2).sin(),
+            },
+            // 單張圖：每一步上下跳一下、身體壓扁再彈回；面向上下時左右腳交替（左右鏡像）
+            (_, Some(a)) => {
                 let s = (a.t * std::f32::consts::PI).sin();
                 let vertical = matches!(e.state.facing, Facing::Up | Facing::Down);
-                (-3.0 * s, 1.0 - 0.06 * s, vertical && e.state.steps % 2 == 1)
+                DrawKind::Hopping {
+                    hop: -3.0 * s,
+                    squash: 1.0 - 0.06 * s,
+                    flip: vertical && e.state.steps % 2 == 1,
+                }
             }
-            None => (0.0, 1.0 + 0.025 * (self.time * 2.2).sin(), false),
+            (_, None) => DrawKind::Hopping {
+                hop: 0.0,
+                squash: 1.0 + 0.025 * (t * 2.2).sin(),
+                flip: false,
+            },
         };
-        let player = (pp.x * T - cam.x, pp.y * T - cam.y + hop);
-        for (x, y, s, c) in draws {
+        tall.push(Drawable {
+            bottom: py + T,
+            sprite: sp,
+            x: px,
+            w: T,
+            h: T,
+            kind,
+        });
+
+        for (x, y, s) in ground {
             let sp = self.assets.get(&s);
-            self.ui.sprite(&sp, x, y, T, T, c);
+            self.ui.sprite(&sp, x, y, T, T, WHITE);
         }
         // 水面：慢慢明暗起伏，加上會漂移的反光
-        let t = self.time;
         for &(x, y, seed) in &waters {
             let a = 0.06 + 0.05 * (t * 1.3 + seed).sin();
             self.ui
@@ -1192,27 +1338,39 @@ impl App {
         for (x, y, w, h, c) in edges {
             self.ui.rect(x, y, w, h, c);
         }
-        for (i, (x, y, s, alive)) in actors.into_iter().enumerate() {
-            let sp = self.assets.get(&s);
-            if alive {
-                self.ui.shadow(x + T / 2.0, y + T - 3.0, T * 0.34);
-                // 呼吸：腳不動，身體上下伸縮一點點
-                let breath = 1.0 + 0.035 * (t * 2.4 + i as f32 * 1.7).sin();
-                self.ui.sprite_ex(&sp, x, y, T, T, WHITE, false, breath);
-            } else {
-                self.ui.sprite(&sp, x, y, T, T, WHITE);
+        tall.sort_by(|a, b| a.bottom.total_cmp(&b.bottom));
+        for d in &tall {
+            let y = d.bottom - d.h;
+            match d.kind {
+                DrawKind::Plain => self.ui.sprite(&d.sprite, d.x, y, d.w, d.h, WHITE),
+                DrawKind::Breathing { breath } => {
+                    self.ui.shadow(d.x + T / 2.0, d.bottom - 3.0, T * 0.34);
+                    self.ui
+                        .sprite_ex(&d.sprite, d.x, y, d.w, d.h, WHITE, false, breath);
+                }
+                DrawKind::Walker { row, col, breath } => {
+                    if let Sprite::Sheet(tex) = &d.sprite {
+                        // 走路圖本身畫了影子，腳底在格子下緣往上一點
+                        self.ui.sheet_frame(
+                            tex,
+                            row,
+                            col,
+                            d.x,
+                            d.bottom + 2.0,
+                            T,
+                            2.0 * T,
+                            WHITE,
+                            breath,
+                        );
+                    }
+                }
+                DrawKind::Hopping { hop, squash, flip } => {
+                    self.ui.shadow(d.x + T / 2.0, d.bottom - 3.0, T * 0.34);
+                    self.ui
+                        .sprite_ex(&d.sprite, d.x, y + hop, d.w, d.h, WHITE, flip, squash);
+                }
             }
         }
-        let directional = format!("{base}_{facing}");
-        let sp = if self.assets.exists(&directional) {
-            self.assets.get(&directional)
-        } else {
-            self.assets.get(&base)
-        };
-        self.ui
-            .shadow(player.0 + T / 2.0, pp.y * T - cam.y + T - 3.0, T * 0.34);
-        self.ui
-            .sprite_ex(&sp, player.0, player.1, T, T, WHITE, flip, squash);
     }
 
     fn draw_hud(&mut self) {

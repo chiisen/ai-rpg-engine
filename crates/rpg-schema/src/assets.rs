@@ -22,6 +22,15 @@ pub const BUILTIN_IMAGES: &[(&str, &str)] = &[
     ("tiles", "water"),
     ("tiles", "tree"),
     ("tiles", "rock"),
+    ("tiles", "grass_v1"),
+    ("tiles", "grass_v2"),
+    ("tiles", "grass_v3"),
+    ("tiles", "decor_flower_a"),
+    ("tiles", "decor_flower_b"),
+    ("tiles", "decor_flower_c"),
+    ("tiles", "decor_flower_d"),
+    ("tiles", "decor_rock_a"),
+    ("tiles", "decor_rock_b"),
     ("sprites", "hero"),
     ("sprites", "hero_down"),
     ("sprites", "hero_up"),
@@ -215,6 +224,32 @@ pub fn list_assets(p: &Project, root: Option<&Path>, kind: &str) -> AssetList {
         assets,
         missing_images,
     }
+}
+
+/// 草地的花紋變化與裝飾（播放器與地圖預覽共用，結果固定，不會每次畫都變）。
+pub const GRASS_VARIANTS: &[&str] = &["grass_v1", "grass_v2", "grass_v3"];
+pub const GRASS_DECOR: &[&str] = &[
+    "decor_flower_a",
+    "decor_flower_b",
+    "decor_flower_c",
+    "decor_flower_d",
+    "decor_rock_a",
+    "decor_rock_b",
+];
+
+/// 這格草地要換成哪種花紋、上面放什麼裝飾。只用在內建的 grass 圖塊。
+pub fn grass_decor(map: &str, x: i32, y: i32) -> (Option<&'static str>, Option<&'static str>) {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in map.bytes().chain(x.to_le_bytes()).chain(y.to_le_bytes()) {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h ^= h >> 29;
+    let variant =
+        (h % 100 < 28).then(|| GRASS_VARIANTS[((h >> 8) % GRASS_VARIANTS.len() as u64) as usize]);
+    let decor =
+        ((h >> 16) % 100 < 9).then(|| GRASS_DECOR[((h >> 24) % GRASS_DECOR.len() as u64) as usize]);
+    (variant, decor)
 }
 
 #[cfg(test)]
