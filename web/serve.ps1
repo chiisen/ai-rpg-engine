@@ -1,8 +1,12 @@
 ﻿# 網頁版的本機伺服器：只用 Windows 內建的 PowerShell，不需要安裝 Node 或 Python。
 # 用法：雙擊 serve.bat，或在 PowerShell 執行 .\serve.ps1
-# 只聽 localhost，關掉這個視窗就停止。
+# 只聽 localhost；按 Ctrl+C 或關掉這個視窗就停止。
 
-$root = (Resolve-Path $PSScriptRoot).Path
+param([string]$Root = $PSScriptRoot)
+
+$root = (Resolve-Path -LiteralPath $Root).Path.TrimEnd('\')
+# 工作目錄移到暫存資料夾，伺服器與瀏覽器都不會鎖住網頁版資料夾
+Set-Location -LiteralPath $env:TEMP
 $mime = @{
     '.html' = 'text/html; charset=utf-8'
     '.js'   = 'text/javascript; charset=utf-8'
@@ -33,12 +37,16 @@ if ($null -eq $listener) {
 
 $url = "http://localhost:$port/"
 Write-Host "網頁版已啟動：$url"
-Write-Host '瀏覽器會自動打開；關閉這個視窗即停止。'
-Start-Process $url
+Write-Host '瀏覽器會自動打開；按 Ctrl+C 或關閉這個視窗即停止。'
+Start-Process -FilePath $url -WorkingDirectory $env:TEMP
 
+try {
 while ($listener.IsListening) {
+    # 用非同步等待，讓 Ctrl+C 能隨時中斷
+    $task = $listener.GetContextAsync()
+    while (-not $task.AsyncWaitHandle.WaitOne(300)) { }
     try {
-        $ctx = $listener.GetContext()
+        $ctx = $task.GetAwaiter().GetResult()
     } catch {
         break
     }
@@ -62,4 +70,9 @@ while ($listener.IsListening) {
     } finally {
         $res.Close()
     }
+}
+} finally {
+    $listener.Stop()
+    $listener.Close()
+    Write-Host '伺服器已停止。'
 }
