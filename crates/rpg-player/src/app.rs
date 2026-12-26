@@ -21,8 +21,9 @@ const MOVE_SECONDS: f32 = 0.13;
 pub enum Source {
     #[cfg(not(target_arch = "wasm32"))]
     Dir(PathBuf),
+    /// 打包檔：專案與附帶的圖片。
     #[cfg(not(target_arch = "wasm32"))]
-    Bundle(Box<Project>),
+    Bundle(Box<Project>, std::collections::BTreeMap<String, Vec<u8>>),
     #[cfg(not(target_arch = "wasm32"))]
     Builtin,
     #[cfg(target_arch = "wasm32")]
@@ -1443,6 +1444,8 @@ pub async fn run(source: Source) {
         oy: 0.0,
     };
 
+    #[allow(unused_mut)]
+    let mut images = std::collections::BTreeMap::new();
     #[cfg(not(target_arch = "wasm32"))]
     let (project, dir, banner): (Option<Project>, Option<PathBuf>, Vec<String>) = match source {
         Source::Dir(d) => match Project::load_dir(&d) {
@@ -1456,7 +1459,10 @@ pub async fn run(source: Source) {
             }
             Err(e) => (None, Some(d), issues_to_lines(&e)),
         },
-        Source::Bundle(p) => (Some(*p), None, Vec::new()),
+        Source::Bundle(p, imgs) => {
+            images = imgs;
+            (Some(*p), None, Vec::new())
+        }
         Source::Builtin => (Some(template_project(None)), None, Vec::new()),
     };
 
@@ -1464,10 +1470,12 @@ pub async fn run(source: Source) {
     let (project, banner): (Option<Project>, Vec<String>) = {
         let _ = source;
         match macroquad::file::load_string("game.json").await {
-            Ok(t) => match rpg_schema::unbundle(&t) {
-                Ok(p) => (Some(p), Vec::new()),
-                Err(e) => (Some(template_project(None)), issues_to_lines(&e)),
-            },
+            Ok(t) => {
+                match rpg_schema::unbundle(&t).inspect(|_| images = rpg_schema::bundle_images(&t)) {
+                    Ok(p) => (Some(p), Vec::new()),
+                    Err(e) => (Some(template_project(None)), issues_to_lines(&e)),
+                }
+            }
             Err(_) => (Some(template_project(None)), Vec::new()),
         }
     };
@@ -1485,9 +1493,13 @@ pub async fn run(source: Source) {
         .as_ref()
         .and_then(|d| d.parent().map(|p| p.to_path_buf()));
     #[cfg(not(target_arch = "wasm32"))]
-    let assets = Assets::new(root.clone());
+    let mut assets = Assets::new(root.clone());
     #[cfg(target_arch = "wasm32")]
-    let assets = Assets::new();
+    let mut assets = Assets::new();
+    if !images.is_empty() {
+        crate::log::line(&format!("打包檔附帶 {} 張圖片", images.len()));
+        assets.set_embedded(images);
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     let watch = dir.as_ref().and_then(|d| {

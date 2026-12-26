@@ -1,4 +1,4 @@
-//! MCP 工具：init_project、get_summary、read_entry、find_references、apply_changes、validate、get_schema、launch_preview。
+//! MCP 工具：init_project、get_summary、read_entry、find_references、apply_changes、validate、simulate、export_game、get_schema、launch_preview。
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -40,6 +40,33 @@ struct RefArgs {
     project_dir: String,
     /// 要查的 ID：道具、NPC、對話、任務、地圖、怪物、遇敵、出生點、旗標都可以。
     id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SimArgs {
+    project_dir: String,
+    /// 目標：all_quests（預設，完成所有任務）、quest:任務ID、item:道具ID、map:地圖ID。
+    #[serde(default)]
+    goal: Option<String>,
+    /// 最多按幾次鍵，預設 6000。
+    #[serde(default)]
+    max_steps: Option<u32>,
+    /// 亂數種子，預設 1；換種子可以測不同的遇敵運氣。
+    #[serde(default)]
+    seed: Option<u64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ExportArgs {
+    project_dir: String,
+    /// windows（預設，執行檔 + game.json）或 web（瀏覽器版，含 serve.bat）。
+    #[serde(default)]
+    target: Option<String>,
+    /// 輸出資料夾，預設是專案根目錄下的 export/windows 或 export/web。
+    #[serde(default)]
+    out_dir: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -115,6 +142,16 @@ pub fn list() -> Vec<Value> {
             "inputSchema": schema::<ProjectArg>(),
         }),
         json!({
+            "name": "simulate",
+            "description": "AI 自動試玩：從新遊戲開始無頭玩到目標（預設完成所有任務），會接任務、開寶箱、裝備、刷怪、補血、買需要的道具、走過門與相鄰地圖。回傳是否破關、按鍵數、等級、戰績、重要事件時間軸；沒破關時 stuck 會列出還關著的關卡、鎖住的門、走不到的寶箱、沒完成的任務與沒去過的地圖。改完關卡後用它確認玩家能破關。",
+            "inputSchema": schema::<SimArgs>(),
+        }),
+        json!({
+            "name": "export_game",
+            "description": "一鍵匯出可以直接發給別人玩的資料夾：windows（rpg-player.exe + game.json）或 web（瀏覽器版）。只打包遊戲用到的圖片，專案自己的圖片會放進 game.json。回傳寫了哪些檔，以及 images_missing（找不到圖、會顯示成佔位方塊的名稱）。",
+            "inputSchema": schema::<ExportArgs>(),
+        }),
+        json!({
             "name": "get_schema",
             "description": "取得某種條目（project、map、dialogue、quest、item、enemy、encounter）的 JSON Schema，寫錯欄位時用來查。",
             "inputSchema": schema::<SchemaArgs>(),
@@ -172,6 +209,27 @@ pub fn call(state: &mut State, name: &str, args: Value) -> Result<Value, Value> 
             let (_, p) = load(&a.project_dir)?;
             let r = validate(&p);
             Ok(json!({"ok": r.ok(), "errors": r.errors, "warnings": r.warnings}))
+        }
+        "simulate" => {
+            let a: SimArgs = parse(args)?;
+            let (_, p) = load(&a.project_dir)?;
+            let r = validate(&p);
+            if !r.ok() {
+                return Err(json!({"error": "專案有錯誤，先修好再試玩", "errors": r.errors}));
+            }
+            let goal = rpg_core::sim::Goal::parse(a.goal.as_deref().unwrap_or(""))
+                .map_err(|e| json!({"error": e}))?;
+            let opts = rpg_core::sim::SimOptions {
+                goal,
+                max_steps: a.max_steps.unwrap_or(6000).clamp(1, 100_000),
+                seed: a.seed.unwrap_or(1),
+            };
+            let report = rpg_core::sim::simulate(rpg_schema::compile(&p), &opts);
+            Ok(serde_json::to_value(report).unwrap_or_default())
+        }
+        "export_game" => {
+            let a: ExportArgs = parse(args)?;
+            export_game(&a)
         }
         "get_schema" => {
             let a: SchemaArgs = parse(args)?;
@@ -397,6 +455,41 @@ fn player_path() -> PathBuf {
         }
     }
     PathBuf::from(exe_name)
+}
+
+fn export_game(a: &ExportArgs) -> Result<Value, Value> {
+    let (dir, _) = load(&a.project_dir)?;
+    let target = a.target.as_deref().unwrap_or("windows");
+    if target != "windows" && target != "web" {
+        return Err(json!({"error": format!("target 只能是 windows 或 web，收到 {target}")}));
+    }
+    let out = match &a.out_dir {
+        Some(o) => PathBuf::from(o),
+        None => dir
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("export")
+            .join(target),
+    };
+    let mut cmd = Command::new(player_path());
+    cmd.arg("export").arg(&dir).arg(&out);
+    if target == "web" {
+        cmd.arg("--web");
+    }
+    let output = cmd
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| json!({"error": format!("無法執行 rpg-player：{e}；rpg-player 要和 rpg-mcp 放在同一個資料夾")}))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let v: Value = serde_json::from_str(&stdout).unwrap_or_else(
+        |_| json!({"error": String::from_utf8_lossy(&output.stderr).trim().to_string()}),
+    );
+    if output.status.success() {
+        Ok(v)
+    } else {
+        Err(v)
+    }
 }
 
 fn launch(state: &mut State, project_dir: &str) -> Result<Value, Value> {

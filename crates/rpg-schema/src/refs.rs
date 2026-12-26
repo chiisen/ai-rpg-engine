@@ -101,6 +101,73 @@ pub fn defined_as(p: &Project, id: &str) -> Vec<&'static str> {
     v
 }
 
+/// 遊戲會用到的所有圖片名稱（圖塊、角色、積木預設圖、怪物、道具、頭像）。
+pub fn used_images(p: &Project) -> std::collections::BTreeSet<String> {
+    use crate::model::{Block, LegendEntry};
+    let mut out = std::collections::BTreeSet::new();
+    let tile_sprite = |name: &str| -> String {
+        p.config
+            .tiles
+            .get(name)
+            .and_then(|t| t.sprite.clone())
+            .unwrap_or_else(|| name.to_string())
+    };
+    for m in p.maps.values() {
+        out.insert(tile_sprite(m.floor()));
+        for e in m.legend.values() {
+            match e {
+                LegendEntry::Tile(t) => {
+                    out.insert(tile_sprite(t));
+                }
+                LegendEntry::Block(b) => {
+                    if let Some(t) = b.tile() {
+                        out.insert(tile_sprite(t));
+                    }
+                    let (sprite, default): (Option<&String>, Vec<String>) = match b {
+                        Block::Npc(n) => (n.sprite.as_ref(), vec![format!("npc_{}", n.npc)]),
+                        Block::Chest(_) => (None, vec!["chest_closed".into(), "chest_open".into()]),
+                        Block::Door(d) => (d.sprite.as_ref(), vec!["door".into()]),
+                        Block::Gate(g) => (g.sprite.as_ref(), vec!["gate_closed".into()]),
+                        Block::Script(s) => (s.sprite.as_ref(), vec![]),
+                        Block::Shop(s) => (s.sprite.as_ref(), vec!["npc_merchant".into()]),
+                        Block::Inn(s) => (s.sprite.as_ref(), vec!["npc_innkeeper".into()]),
+                        Block::Sign(s) => (s.sprite.as_ref(), vec!["sign".into()]),
+                        Block::SavePoint(s) => (s.sprite.as_ref(), vec!["save_crystal".into()]),
+                        _ => (None, vec![]),
+                    };
+                    match sprite {
+                        Some(s) => {
+                            out.insert(s.clone());
+                        }
+                        None => out.extend(default),
+                    }
+                }
+            }
+        }
+    }
+    let hero = &p.config.player.sprite;
+    out.insert(hero.clone());
+    for d in ["up", "down", "left", "right"] {
+        out.insert(format!("{hero}_{d}"));
+    }
+    for e in p.enemies.values() {
+        if let Some(s) = &e.sprite {
+            out.insert(s.clone());
+        }
+    }
+    for i in p.items.values() {
+        if let Some(s) = &i.sprite {
+            out.insert(s.clone());
+        }
+    }
+    for d in p.dialogues.values() {
+        if let Some(s) = &d.portrait {
+            out.insert(s.clone());
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,5 +195,17 @@ mod tests {
             "{r:?}"
         );
         assert_eq!(defined_as(&p, "elder"), vec!["npc_or_gate"]);
+        let imgs = used_images(&p);
+        for n in [
+            "grass",
+            "water",
+            "npc_elder",
+            "npc_merchant",
+            "save_crystal",
+            "hero_up",
+            "enemy_slime",
+        ] {
+            assert!(imgs.contains(n), "{n} 不在 {imgs:?}");
+        }
     }
 }

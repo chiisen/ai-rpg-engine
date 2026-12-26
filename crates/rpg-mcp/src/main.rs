@@ -22,6 +22,8 @@ pub const INSTRUCTIONS: &str = "\
 - 無縫相鄰：地圖加 \"neighbors\": {\"east\": 地圖ID}，走出東緣就進到那張地圖西緣同一列；對方也要寫 west 接回來。
 - water 和 wall 會自動畫出與鄰格交界的邊緣（autotile），自訂圖塊在 project.json 的 tiles 裡寫 \"autotile\": true 也有同樣效果。
 - 改名或刪除前用 find_references 查有哪些地方用到。
+- 改完關卡用 simulate 讓 AI 自動試玩，確認玩家能破關；沒破關時看 stuck 欄位修正。
+- 做完用 export_game 匯出 windows 或 web 資料夾給別人玩。
 - 任務（kind=quest）：giver、offer、in_progress、turn_in、objectives [{defeat|collect|talk, count}]、rewards。offer 對話不要有 choices，引擎會自動加接受／拒絕。
 - item、enemy、encounter 可用表格式 {cols, rows} 一次寫多筆。
 - 同一批 changes 裡的順序不重要，引擎驗證的是合併後的結果。
@@ -158,7 +160,7 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         )
         .unwrap();
-        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 8);
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 10);
         let r = handle(&mut s, json!({"jsonrpc": "2.0", "id": 3, "method": "nope"})).unwrap();
         assert_eq!(r["error"]["code"], -32601);
     }
@@ -227,6 +229,16 @@ mod tests {
             refs.iter().any(|r| r == "maps.meadow_01.legend.M.shop[0]"),
             "{v}"
         );
+        // 自動試玩
+        let (err, v) = call(&mut s, "simulate", json!({"project_dir": pd}));
+        assert!(!err, "{v}");
+        assert_eq!(v["goal_reached"], true, "{v}");
+        let (err, _) = call(
+            &mut s,
+            "simulate",
+            json!({"project_dir": pd, "goal": "boss:x"}),
+        );
+        assert!(err);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

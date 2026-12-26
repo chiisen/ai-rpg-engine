@@ -45,6 +45,11 @@ const BUILTIN: &[(&str, &[u8])] = builtin![
     "sprites" / "save_crystal",
 ];
 
+/// 引擎有沒有內建這張圖。
+pub fn is_builtin(name: &str) -> bool {
+    BUILTIN.iter().any(|(n, _)| *n == name)
+}
+
 #[derive(Clone)]
 pub enum Sprite {
     Texture(Texture2D),
@@ -55,6 +60,8 @@ pub enum Sprite {
 pub struct Assets {
     #[cfg(not(target_arch = "wasm32"))]
     root: Option<PathBuf>,
+    /// 打包在 game.json 裡的圖片。
+    embedded: HashMap<String, Vec<u8>>,
     cache: HashMap<String, Sprite>,
 }
 
@@ -63,6 +70,7 @@ impl Assets {
     pub fn new(root: Option<PathBuf>) -> Self {
         Assets {
             root,
+            embedded: HashMap::new(),
             cache: HashMap::new(),
         }
     }
@@ -70,8 +78,15 @@ impl Assets {
     #[cfg(target_arch = "wasm32")]
     pub fn new() -> Self {
         Assets {
+            embedded: HashMap::new(),
             cache: HashMap::new(),
         }
+    }
+
+    /// 換上 game.json 裡附帶的圖片。
+    pub fn set_embedded(&mut self, images: impl IntoIterator<Item = (String, Vec<u8>)>) {
+        self.embedded = images.into_iter().collect();
+        self.cache.clear();
     }
 
     /// 熱重載時清掉快取，重新讀圖。
@@ -93,6 +108,11 @@ impl Assets {
     }
 
     fn load(&self, name: &str) -> Sprite {
+        if let Some(bytes) = self.embedded.get(name) {
+            if let Some(t) = texture(bytes) {
+                return Sprite::Texture(t);
+            }
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(root) = &self.root {
             for dir in ["sprites", "tiles"] {

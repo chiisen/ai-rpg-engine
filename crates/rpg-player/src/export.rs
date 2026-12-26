@@ -1,0 +1,129 @@
+//! 一鍵匯出：把專案做成可以直接發給別人玩的資料夾（Windows 或網頁版）。
+//! 只帶遊戲用到的圖片，圖片和資料一起打包進 game.json。
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use rpg_schema::{bundle_with_images, used_images, Project};
+use serde::Serialize;
+
+const OFL: &str = include_str!("../../../assets/fonts/OFL.txt");
+
+#[derive(Serialize)]
+pub struct ExportReport {
+    pub target: String,
+    pub out_dir: String,
+    pub files: Vec<String>,
+    /// 專案自己的圖片，已打包進 game.json。
+    pub images_included: Vec<String>,
+    /// 用引擎內建圖的名稱。
+    pub images_builtin: Vec<String>,
+    /// 找不到圖片、遊戲裡會顯示成佔位方塊的名稱。
+    pub images_missing: Vec<String>,
+}
+
+/// 專案 assets/sprites、assets/tiles 裡、遊戲有用到的圖片。
+pub fn project_images(game_data: &Path, p: &Project) -> BTreeMap<String, Vec<u8>> {
+    let Some(root) = game_data.parent() else {
+        return BTreeMap::new();
+    };
+    let mut out = BTreeMap::new();
+    for name in used_images(p) {
+        for dir in ["sprites", "tiles"] {
+            let path = root.join("assets").join(dir).join(format!("{name}.png"));
+            if let Ok(bytes) = std::fs::read(&path) {
+                out.insert(name.clone(), bytes);
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// 找網頁版需要的檔案（rpg-player 旁邊的 web 資料夾）。
+fn web_source() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    [dir.join("web"), dir.join("..").join("web")]
+        .into_iter()
+        .find(|d| d.join("rpg-player.wasm").is_file())
+}
+
+pub fn export(
+    game_data: &Path,
+    p: &Project,
+    out: &Path,
+    web: bool,
+) -> Result<ExportReport, String> {
+    std::fs::create_dir_all(out).map_err(|e| format!("建立 {} 失敗：{e}", out.display()))?;
+    let images = project_images(game_data, p);
+    let mut files = Vec::new();
+    let mut write = |name: &str, bytes: &[u8]| -> Result<(), String> {
+        std::fs::write(out.join(name), bytes).map_err(|e| format!("寫入 {name} 失敗：{e}"))?;
+        files.push(name.to_string());
+        Ok(())
+    };
+    write("game.json", bundle_with_images(p, &images).as_bytes())?;
+    write("字型授權-OFL.txt", OFL.as_bytes())?;
+    if web {
+        let src = web_source().ok_or(
+            "找不到網頁版檔案：rpg-player 旁邊要有 web 資料夾（裡面有 rpg-player.wasm），Windows 版 zip 裡有附",
+        )?;
+        for name in [
+            "index.html",
+            "gl.js",
+            "rpg-player.wasm",
+            "serve.bat",
+            "serve.ps1",
+            "網頁版說明.txt",
+        ] {
+            let bytes =
+                std::fs::read(src.join(name)).map_err(|e| format!("讀取 web/{name} 失敗：{e}"))?;
+            write(name, &bytes)?;
+        }
+    } else {
+        let exe = std::env::current_exe().map_err(|e| format!("找不到 rpg-player 執行檔：{e}"))?;
+        let name = exe
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "rpg-player.exe".into());
+        let bytes = std::fs::read(&exe).map_err(|e| format!("讀取 {name} 失敗：{e}"))?;
+        write(&name, &bytes)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ =
+                std::fs::set_permissions(out.join(&name), std::fs::Permissions::from_mode(0o755));
+        }
+        let readme = format!(
+            "{}\r\n\r\n雙擊 {name} 開始玩。\r\n操作：方向鍵／WASD 移動，Space／Enter 調查與確認，Esc 選單，F5 存檔，F9 讀檔。\r\n\r\n用 AI RPG Engine 製作。\r\n",
+            p.config.title
+        );
+        write("遊戲說明.txt", readme.as_bytes())?;
+    }
+    let mut builtin = Vec::new();
+    let mut missing = Vec::new();
+    for name in used_images(p) {
+        if images.contains_key(&name) {
+            continue;
+        }
+        if crate::assets::is_builtin(&name) {
+            builtin.push(name);
+        } else if !(name.ends_with("_up")
+            || name.ends_with("_down")
+            || name.ends_with("_left")
+            || name.ends_with("_right"))
+        {
+            // 方向圖是選用的，沒有就用不分方向的圖
+            missing.push(name);
+        }
+    }
+    Ok(ExportReport {
+        target: if web { "web" } else { "windows" }.into(),
+        out_dir: out.display().to_string(),
+        files,
+        images_included: images.into_keys().collect(),
+        images_builtin: builtin,
+        images_missing: missing,
+    })
+}

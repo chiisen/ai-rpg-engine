@@ -7,6 +7,7 @@ edition.workspace = true
 [dependencies]
 rpg-schema.workspace = true
 rpg-core.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 macroquad = { version = "0.4", default-features = false }
 

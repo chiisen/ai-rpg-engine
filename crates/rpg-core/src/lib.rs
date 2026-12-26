@@ -4,6 +4,7 @@
 
 pub mod battle;
 pub mod rng;
+pub mod sim;
 pub mod state;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -504,9 +505,11 @@ impl Engine {
 
     /// 不看動態狀態（關卡、寶箱）的可通行判斷，只看圖塊。
     fn cell_walkable_static(&self, x: i32, y: i32) -> bool {
-        self.map()
-            .tile(x, y)
-            .is_some_and(|t| self.game.walkable_tile(t))
+        Self::tile_walkable(&self.game, self.map(), x, y)
+    }
+
+    fn tile_walkable(game: &CompiledGame, m: &rpg_schema::CompiledMap, x: i32, y: i32) -> bool {
+        m.tile(x, y).is_some_and(|t| game.walkable_tile(t))
     }
 
     fn used(&self, id: &str) -> bool {
@@ -519,7 +522,11 @@ impl Engine {
 
     /// 這格有沒有擋路的實例；回傳擋路時要顯示的文字。
     fn blocked_by_instance(&self, x: i32, y: i32) -> Option<Option<String>> {
-        for inst in self.map().instance_at(x, y) {
+        self.blocked_on(self.map(), x, y)
+    }
+
+    fn blocked_on(&self, m: &rpg_schema::CompiledMap, x: i32, y: i32) -> Option<Option<String>> {
+        for inst in m.instance_at(x, y) {
             match &inst.kind {
                 InstanceKind::Npc(n) if n.solid => return Some(None),
                 InstanceKind::Chest(_)
@@ -560,6 +567,44 @@ impl Engine {
         self.cell_walkable_static(x, y) && self.blocked_by_instance(x, y).is_none()
     }
 
+    /// 任一張地圖的某格現在能不能走（含實例）。
+    pub fn passable_on(&self, map: &str, x: i32, y: i32) -> bool {
+        let Some(m) = self.game.maps.get(map) else {
+            return false;
+        };
+        Self::tile_walkable(&self.game, m, x, y) && self.blocked_on(m, x, y).is_none()
+    }
+
+    /// 從某張地圖走出 (x, y)（在地圖外）時會到哪裡；沒有相鄰地圖或對面不能走時回傳 None。
+    pub fn neighbor_target(&self, map: &str, x: i32, y: i32) -> Option<(String, i32, i32)> {
+        let m = self.game.maps.get(map)?;
+        let nb = &m.neighbors;
+        let target = if x < 0 {
+            nb.west.clone()
+        } else if x >= m.width {
+            nb.east.clone()
+        } else if y < 0 {
+            nb.north.clone()
+        } else if y >= m.height {
+            nb.south.clone()
+        } else {
+            None
+        }?;
+        let t = self.game.maps.get(&target)?;
+        let (tw, th) = (t.width, t.height);
+        let (nx, ny) = if x < 0 {
+            (tw - 1, y.min(th - 1))
+        } else if x >= m.width {
+            (0, y.min(th - 1))
+        } else if y < 0 {
+            (x.min(tw - 1), th - 1)
+        } else {
+            (x.min(tw - 1), 0)
+        };
+        self.passable_on(&target, nx, ny)
+            .then_some((target, nx, ny))
+    }
+
     fn try_move(&mut self, x: i32, y: i32) {
         let (w, h) = (self.map().width, self.map().height);
         if x < 0 || y < 0 || x >= w || y >= h {
@@ -590,39 +635,11 @@ impl Engine {
 
     /// 走出地圖邊緣：有相鄰地圖就進去，出現在對面邊緣的同一列（或同一欄）。
     fn try_neighbor(&mut self, x: i32, y: i32) {
-        let m = self.map();
-        let nb = &m.neighbors;
-        let target = if x < 0 {
-            nb.west.clone()
-        } else if x >= m.width {
-            nb.east.clone()
-        } else if y < 0 {
-            nb.north.clone()
-        } else {
-            nb.south.clone()
-        };
-        let Some(target) = target else {
+        let Some((target, nx, ny)) = self.neighbor_target(&self.state.map, x, y) else {
             return;
-        };
-        let Some(t) = self.game.maps.get(&target) else {
-            return;
-        };
-        let (tw, th) = (t.width, t.height);
-        let (nx, ny) = if x < 0 {
-            (tw - 1, y.min(th - 1))
-        } else if x >= m.width {
-            (0, y.min(th - 1))
-        } else if y < 0 {
-            (x.min(tw - 1), th - 1)
-        } else {
-            (x.min(tw - 1), 0)
         };
         let from = (self.state.x, self.state.y);
-        let old_map = std::mem::replace(&mut self.state.map, target);
-        if !self.passable(nx, ny) {
-            self.state.map = old_map;
-            return;
-        }
+        self.state.map = target;
         self.state.x = nx;
         self.state.y = ny;
         self.state.steps += 1;

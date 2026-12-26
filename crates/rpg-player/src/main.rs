@@ -5,10 +5,14 @@
 //! rpg-player verify <game_data 目錄>       不開視窗，驗證；通過 exit 0，失敗 exit 1 並印出錯誤 JSON
 //! rpg-player new <目錄>                    在 <目錄>/game_data 產生範例專案
 //! rpg-player pack <game_data> [-o game.json] 打包成單一檔（WASM 與發行版載入用）
+//! rpg-player simulate <game_data> [目標]     自動試玩（目標：all_quests、quest:ID、item:ID、map:ID）
+//! rpg-player export <game_data> <輸出資料夾> [--web]  匯出成可以直接發給別人玩的資料夾
 //! ```
 
 mod app;
 mod assets;
+#[cfg(not(target_arch = "wasm32"))]
+mod export;
 mod log;
 #[cfg(not(target_arch = "wasm32"))]
 mod watch;
@@ -30,7 +34,7 @@ fn window_conf() -> Conf {
 fn main() {
     use std::path::{Path, PathBuf};
 
-    use rpg_schema::{bundle, unbundle, validate, Project};
+    use rpg_schema::{unbundle, validate, Project};
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str);
@@ -42,9 +46,91 @@ fn main() {
                  rpg-player [game_data 目錄]               開視窗遊玩\n  \
                  rpg-player verify <game_data 目錄>        只驗證，不開視窗\n  \
                  rpg-player new <目錄>                     產生範例專案到 <目錄>/game_data\n  \
-                 rpg-player pack <game_data> [-o game.json] 打包成單一檔\n\n\
+                 rpg-player pack <game_data> [-o game.json] 打包成單一檔\n  \
+                 rpg-player simulate <game_data> [目標]    自動試玩，目標預設完成所有任務\n  \
+                 rpg-player export <game_data> <資料夾> [--web] 匯出成可發佈的遊戲資料夾\n\n\
                  遊戲中：方向鍵／WASD 移動，Space／Enter／Z 確認，Esc／X 取消與選單，F5 存檔，F9 讀檔"
             );
+        }
+        Some("export") => {
+            let dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("game_data"));
+            let dir = find_game_data(&dir).unwrap_or(dir);
+            let web = args.iter().any(|a| a == "--web");
+            let Some(out) = args.iter().skip(2).find(|a| !a.starts_with("--")) else {
+                eprintln!("用法：rpg-player export <game_data> <輸出資料夾> [--web]");
+                std::process::exit(2);
+            };
+            let p = match Project::load_dir(&dir) {
+                Ok(p) => p,
+                Err(errors) => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&errors).unwrap_or_default()
+                    );
+                    std::process::exit(1);
+                }
+            };
+            let r = validate(&p);
+            if !r.ok() {
+                println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default());
+                eprintln!("驗證失敗，不匯出。");
+                std::process::exit(1);
+            }
+            match export::export(&dir, &p, Path::new(out), web) {
+                Ok(rep) => {
+                    println!("{}", serde_json::to_string_pretty(&rep).unwrap_or_default());
+                    eprintln!("已匯出到 {out}");
+                }
+                Err(e) => {
+                    println!("{}", serde_json::json!({ "error": e }));
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some("simulate") => {
+            use rpg_core::sim::{simulate, Goal, SimOptions};
+            let dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("game_data"));
+            let dir = find_game_data(&dir).unwrap_or(dir);
+            let p = match Project::load_dir(&dir) {
+                Ok(p) => p,
+                Err(errors) => {
+                    eprintln!(
+                        "讀取失敗：{}",
+                        serde_json::to_string_pretty(&errors).unwrap_or_default()
+                    );
+                    std::process::exit(1);
+                }
+            };
+            let report = validate(&p);
+            if !report.ok() {
+                eprintln!(
+                    "專案有錯誤，先修好再試玩：{}",
+                    serde_json::to_string_pretty(&report.errors).unwrap_or_default()
+                );
+                std::process::exit(1);
+            }
+            let goal = match Goal::parse(args.get(2).map(String::as_str).unwrap_or("")) {
+                Ok(g) => g,
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(2);
+                }
+            };
+            let r = simulate(
+                rpg_schema::compile(&p),
+                &SimOptions {
+                    goal,
+                    ..Default::default()
+                },
+            );
+            println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default());
+            if r.goal_reached {
+                eprintln!("試玩成功：{}（按了 {} 次鍵）", r.goal, r.presses);
+            } else {
+                eprintln!("試玩沒有達成：{}", r.goal);
+                std::process::exit(1);
+            }
         }
         Some("verify") => {
             let dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("game_data"));
@@ -104,11 +190,14 @@ fn main() {
                         eprintln!("驗證失敗，不打包。");
                         std::process::exit(1);
                     }
-                    if let Err(e) = std::fs::write(&out, bundle(&p)) {
+                    let images = export::project_images(&dir, &p);
+                    if let Err(e) =
+                        std::fs::write(&out, rpg_schema::bundle_with_images(&p, &images))
+                    {
                         eprintln!("寫入失敗：{e}");
                         std::process::exit(1);
                     }
-                    println!("已打包：{out}");
+                    println!("已打包：{out}（附帶 {} 張圖片）", images.len());
                 }
                 Err(e) => {
                     println!("{}", serde_json::to_string_pretty(&e).unwrap_or_default());
@@ -124,9 +213,12 @@ fn main() {
                 if p.is_file() {
                     match std::fs::read_to_string(&p)
                         .map_err(|e| e.to_string())
-                        .and_then(|t| unbundle(&t).map_err(|e| format!("{e:?}")))
-                    {
-                        Ok(proj) => app::Source::Bundle(Box::new(proj)),
+                        .and_then(|t| {
+                            unbundle(&t)
+                                .map(|proj| (proj, rpg_schema::bundle_images(&t)))
+                                .map_err(|e| format!("{e:?}"))
+                        }) {
+                        Ok((proj, imgs)) => app::Source::Bundle(Box::new(proj), imgs),
                         Err(e) => {
                             eprintln!("讀取 {arg} 失敗：{e}");
                             std::process::exit(1);
@@ -143,8 +235,8 @@ fn main() {
                 }
             } else if let Some(d) = find_game_data(Path::new("game_data")) {
                 app::Source::Dir(d)
-            } else if let Some(proj) = exe_bundle() {
-                app::Source::Bundle(Box::new(proj))
+            } else if let Some((proj, imgs)) = exe_bundle() {
+                app::Source::Bundle(Box::new(proj), imgs)
             } else {
                 app::Source::Builtin
             };
@@ -168,7 +260,10 @@ fn find_game_data(dir: &std::path::Path) -> Option<std::path::PathBuf> {
 
 /// 執行檔旁邊或目前目錄的 game.json。
 #[cfg(not(target_arch = "wasm32"))]
-fn exe_bundle() -> Option<rpg_schema::Project> {
+fn exe_bundle() -> Option<(
+    rpg_schema::Project,
+    std::collections::BTreeMap<String, Vec<u8>>,
+)> {
     let mut candidates = vec![std::path::PathBuf::from("game.json")];
     if let Ok(exe) = std::env::current_exe() {
         if let Some(d) = exe.parent() {
@@ -178,7 +273,11 @@ fn exe_bundle() -> Option<rpg_schema::Project> {
     candidates
         .into_iter()
         .filter_map(|p| std::fs::read_to_string(p).ok())
-        .find_map(|t| rpg_schema::unbundle(&t).ok())
+        .find_map(|t| {
+            rpg_schema::unbundle(&t)
+                .ok()
+                .map(|p| (p, rpg_schema::bundle_images(&t)))
+        })
 }
 
 #[cfg(target_arch = "wasm32")]
