@@ -33,6 +33,7 @@ pub const INSTRUCTIONS: &str = "\
 - item、enemy、encounter、skill 可用表格式 {cols, rows} 一次寫多筆。
 - 技能：data/skills.json（kind attack／heal／status、mp、power、heal、all，effect 可選 fire／ice／thunder／poison／heal／slash 指定戰鬥特效，inflict 可附加 poison／paralysis／sleep 狀態、inflict_rate 是機率）；道具的 cures 解除狀態（例如 [\"poison\"]）；主角在 project.player.skills、夥伴在 project.companions 寫 [{skill, level}] 學會技能。
 - 對話：dialogues.json {speaker, lines, choices}；對話框旁自動顯示說話者頭像（從同名角色的圖裁出），portrait 指定圖片或 \"none\"，bust 顯示大張立繪；lines 的物件 {speaker, text, portrait, bust} 每句可換圖（換表情）。
+- 介面外觀：apply_changes 的 kind=ui（project.json 的 ui），可設 colors {text, dim, accent, hp, mp, enemy_hp, exp, panel}（\"#RRGGBB\"）、font_scale（0.8～1.3）、dialogue {position: top／bottom, font_size}、hud {show, position, quest, hints}；不用改程式。
 - 過場劇情：地圖檔的 cutscenes 陣列 [{id, when, once, steps}]，進入地圖時自動播放；指令 move {who, path: \"UUR\"}、face {who, dir}、camera {to: [x, y] 或 who}、fade {to: out／in}、wait {seconds}，加上 say 等一般指令。
 - 隊伍：project.json 的 companions 定義夥伴，指令 join_party／leave_party 加入或離開（最多 4 人）。
 - 同一批 changes 裡的順序不重要，引擎驗證的是合併後的結果。

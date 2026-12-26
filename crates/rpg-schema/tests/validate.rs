@@ -348,3 +348,37 @@ fn skills_and_party_references() {
         });
     assert!(has(&p, "unknown_reference"));
 }
+
+#[test]
+fn ui_config_kind_and_validation() {
+    let mut p = base();
+    apply(
+        &mut p,
+        json!([{"op": "upsert", "kind": "ui", "data": {
+            "colors": {"accent": "#7ad7ff", "panel": "#3a2416cc"},
+            "dialogue": {"position": "top", "font_size": 19},
+            "hud": {"position": "bottom", "hints": false}
+        }}]),
+    );
+    assert_eq!(p.config.ui.colors.accent.as_deref(), Some("#7ad7ff"));
+    assert!(validate(&p).ok(), "{:#?}", validate(&p).errors);
+    // 存檔再讀回來一樣
+    let again = Project::parse_files(&p.to_files()).unwrap();
+    assert_eq!(again.config.ui, p.config.ui);
+    // 錯的顏色與超出範圍的數值
+    p.config.ui.colors.text = Some("red".into());
+    p.config.ui.font_scale = Some(3.0);
+    assert_eq!(
+        codes(&p).iter().filter(|c| *c == "invalid_value").count(),
+        2,
+        "{:?}",
+        codes(&p)
+    );
+    // 刪除 ui 回到預設
+    apply(&mut p, json!([{"op": "delete", "kind": "ui"}]));
+    assert!(p.config.ui.is_default());
+    assert_eq!(
+        parse_color("#ff000080"),
+        Some([1.0, 0.0, 0.0, 128.0 / 255.0])
+    );
+}

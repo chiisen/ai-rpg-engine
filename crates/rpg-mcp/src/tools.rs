@@ -958,6 +958,7 @@ fn read_entry(p: &Project, kind: Kind, id: Option<&str>) -> Result<Value, Value>
     let not_found = |id: &str| json!({"error": format!("{} {id} 不存在", kind.as_str())});
     let v = match kind {
         Kind::Project => serde_json::to_value(&p.config),
+        Kind::Ui => serde_json::to_value(&p.config.ui),
         Kind::Map => {
             let id = need_id()?;
             serde_json::to_value(p.maps.get(id).ok_or_else(|| not_found(id))?)

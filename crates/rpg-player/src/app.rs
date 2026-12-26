@@ -50,6 +50,76 @@ struct Ui {
     skin: crate::assets::Skin,
     /// 秒數，給游標晃動等小動畫用。
     time: f32,
+    /// project.json 的 ui 設定（顏色、字級、位置）。
+    theme: Theme,
+}
+
+/// 介面外觀（issue #41）：把預設的顏色換成專案指定的顏色、放大文字、對話框與狀態框的位置。
+#[derive(Clone)]
+struct Theme {
+    /// （預設色，專案指定的顏色）。
+    colors: Vec<(Color, Color)>,
+    panel: Option<Color>,
+    font_scale: f32,
+    dialogue_top: bool,
+    dialogue_font: f32,
+    hud_show: bool,
+    hud_bottom: bool,
+    quest: bool,
+    hints: bool,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Theme::from_config(&Default::default())
+    }
+}
+
+impl Theme {
+    fn from_config(c: &rpg_schema::model::UiConfig) -> Theme {
+        use rpg_schema::model::{parse_color, VPos};
+        let col = |v: &Option<String>| {
+            v.as_deref()
+                .and_then(parse_color)
+                .map(|[r, g, b, a]| Color::new(r, g, b, a))
+        };
+        let pairs = [
+            (INK, &c.colors.text),
+            (DIM, &c.colors.dim),
+            (GOLD, &c.colors.accent),
+            (GREEN, &c.colors.hp),
+            (BLUE_MP, &c.colors.mp),
+            (RED, &c.colors.enemy_hp),
+            (EXP_COLOR, &c.colors.exp),
+        ];
+        Theme {
+            colors: pairs
+                .iter()
+                .filter_map(|(d, v)| col(v).map(|c| (*d, c)))
+                .collect(),
+            panel: col(&c.colors.panel),
+            font_scale: c.font_scale.unwrap_or(1.0).clamp(0.8, 1.3),
+            dialogue_top: c.dialogue.position == Some(VPos::Top),
+            dialogue_font: c.dialogue.font_size.unwrap_or(17.0).clamp(12.0, 24.0),
+            hud_show: c.hud.show.unwrap_or(true),
+            hud_bottom: c.hud.position == Some(VPos::Bottom),
+            quest: c.hud.quest.unwrap_or(true),
+            hints: c.hud.hints.unwrap_or(true),
+        }
+    }
+
+    /// 預設色換成專案指定的顏色（透明度相乘）；其他顏色不變。
+    fn color(&self, c: Color) -> Color {
+        let opaque = Color::new(c.r, c.g, c.b, 1.0);
+        match self.colors.iter().find(|(d, _)| *d == opaque) {
+            Some((_, n)) => Color::new(n.r, n.g, n.b, n.a * c.a),
+            None => c,
+        }
+    }
+
+    fn custom(&self, c: Color) -> Option<Color> {
+        self.colors.iter().find(|(d, _)| *d == c).map(|(_, n)| *n)
+    }
 }
 
 const INK: Color = Color::new(0.96, 0.96, 0.96, 1.0);
@@ -92,15 +162,23 @@ impl Ui {
         let (tw, th) = (t.width(), t.height());
         let m = 14.0; // 來源圖的角落大小（像素）
         let d = (7.0f32).min(w / 2.0).min(h / 2.0); // 畫面上的角落大小（邏輯座標）
-        let tint = Color::new(0.38, 0.41, 0.55, 1.0);
+        let (fill, tint) = match self.theme.panel {
+            Some(p) => (
+                p,
+                Color::new(
+                    (p.r * 2.2 + 0.08).min(1.0),
+                    (p.g * 2.2 + 0.08).min(1.0),
+                    (p.b * 2.2 + 0.08).min(1.0),
+                    p.a,
+                ),
+            ),
+            None => (
+                Color::new(0.12, 0.13, 0.2, 1.0),
+                Color::new(0.38, 0.41, 0.55, 1.0),
+            ),
+        };
         // 先鋪一層不透明的底，避免面板圖半透明時看到後面的地圖
-        self.rect(
-            x + 2.0,
-            y + 2.0,
-            w - 4.0,
-            h - 4.0,
-            Color::new(0.12, 0.13, 0.2, 1.0),
-        );
+        self.rect(x + 2.0, y + 2.0, w - 4.0, h - 4.0, fill);
         let xs = [x, x + d, x + w - d, x + w];
         let ys = [y, y + d, y + h - d, y + h];
         let us = [0.0, m, tw - m, tw];
@@ -212,6 +290,8 @@ impl Ui {
     fn text(&self, s: &str, x: f32, y: f32, size: f32, c: Color) {
         crate::perf::count_draw();
         let s = &self.tr.t(s);
+        let size = size * self.theme.font_scale;
+        let c = self.theme.color(c);
         let b = Self::font_bucket(size);
         let px = self.px(b);
         let scale = size / b;
@@ -239,6 +319,7 @@ impl Ui {
     }
     /// 量已經翻譯好的文字。
     fn measure_raw(&self, s: &str, size: f32) -> f32 {
+        let size = size * self.theme.font_scale;
         let b = Self::font_bucket(size);
         self.glyphs.measure(s, self.px(b), size / b) / self.scale
     }
@@ -429,6 +510,17 @@ impl Ui {
             h / 2.0,
             Color::new(0.0, 0.0, 0.0, 0.55),
         );
+        if let Some(cc) = self.theme.custom(c) {
+            // 專案指定了顏色：畫純色圓角條
+            let fill = w * frac.clamp(0.0, 1.0);
+            if fill > 0.5 {
+                let r = (h / 2.0).min(fill / 2.0);
+                self.rect(x + r, y, (fill - r * 2.0).max(0.0), h, cc);
+                self.circle(x + r, y + h / 2.0, r, cc);
+                self.circle(x + fill - r, y + h / 2.0, r, cc);
+            }
+            return;
+        }
         let name = if c == GREEN {
             "green"
         } else if c == RED {
@@ -902,6 +994,11 @@ impl App {
     fn set_language(&mut self, lang: &str, remember: bool) {
         self.lang = lang.to_string();
         self.ui.tr = rpg_schema::i18n::Translator::new(self.project.as_ref(), lang);
+        self.ui.theme = self
+            .project
+            .as_ref()
+            .map(|p| Theme::from_config(&p.config.ui))
+            .unwrap_or_default();
         crate::log::line(&format!("語言：{lang}"));
         if remember {
             self.save_settings();
@@ -2368,45 +2465,66 @@ impl App {
                     .map(|m| format!("{} HP {}/{}", m.stats.name, m.stats.hp, m.stats.max_hp)),
             )
             .collect();
-        u.frame(6.0, 6.0, 176.0, 50.0 + extra.len() as f32 * 14.0);
-        for (i, line) in extra.iter().enumerate() {
-            u.text(line, 14.0, 48.0 + i as f32 * 14.0, 11.0, DIM);
+        // 狀態框：project.json 的 ui.hud 可以關掉或移到下方
+        let fh = 50.0 + extra.len() as f32 * 14.0;
+        let dy = if u.theme.hud_bottom {
+            VH - fh - 12.0
+        } else {
+            0.0
+        };
+        if u.theme.hud_show {
+            u.frame(6.0, 6.0 + dy, 176.0, fh);
+            for (i, line) in extra.iter().enumerate() {
+                u.text(line, 14.0, 48.0 + dy + i as f32 * 14.0, 11.0, DIM);
+            }
+            u.text(
+                &format!("{}  Lv {}", p.name, p.level),
+                14.0,
+                10.0 + dy,
+                13.0,
+                INK,
+            );
+            u.text(&format!("金 {}", p.gold), 120.0, 10.0 + dy, 13.0, GOLD);
+            u.bar(
+                14.0,
+                30.0 + dy,
+                110.0,
+                10.0,
+                p.hp as f32 / p.max_hp.max(1) as f32,
+                GREEN,
+            );
+            u.text(
+                &format!("{}/{}", p.hp, p.max_hp),
+                130.0,
+                27.0 + dy,
+                12.0,
+                INK,
+            );
+            // 經驗條：離下一級還差多少
+            let next = e.exp_to_next().max(1);
+            u.bar(
+                14.0,
+                42.0 + dy,
+                110.0,
+                5.0,
+                p.exp as f32 / next as f32,
+                EXP_COLOR,
+            );
+            u.text(
+                &format!("EXP {}/{}", p.exp, next),
+                130.0,
+                38.0 + dy,
+                10.0,
+                DIM,
+            );
         }
-        u.text(
-            &format!("{}  Lv {}", p.name, p.level),
-            14.0,
-            10.0,
-            13.0,
-            INK,
-        );
-        u.text(&format!("金 {}", p.gold), 120.0, 10.0, 13.0, GOLD);
-        u.bar(
-            14.0,
-            30.0,
-            110.0,
-            10.0,
-            p.hp as f32 / p.max_hp.max(1) as f32,
-            GREEN,
-        );
-        u.text(&format!("{}/{}", p.hp, p.max_hp), 130.0, 27.0, 12.0, INK);
-        // 經驗條：離下一級還差多少
-        let next = e.exp_to_next().max(1);
-        u.bar(
-            14.0,
-            42.0,
-            110.0,
-            5.0,
-            p.exp as f32 / next as f32,
-            EXP_COLOR,
-        );
-        u.text(&format!("EXP {}/{}", p.exp, next), 130.0, 38.0, 10.0, DIM);
         // 任務追蹤
         let quests = e.quest_list();
         let active: Vec<_> = quests
             .iter()
             .filter(|(_, s, _)| matches!(s, QuestState::Active | QuestState::Ready))
             .collect();
-        if let Some((name, st, prog)) = active.first() {
+        if let Some((name, st, prog)) = active.first().filter(|_| u.theme.quest) {
             let line2 = if *st == QuestState::Ready {
                 "目標完成，回去回報！".to_string()
             } else {
@@ -2418,7 +2536,7 @@ impl App {
             let c = if *st == QuestState::Ready { GREEN } else { INK };
             u.text(&line2, VW - w + 4.0, 28.0, 12.0, c);
         }
-        if matches!(e.mode, Mode::Explore) {
+        if matches!(e.mode, Mode::Explore) && u.theme.hints {
             let hint = if self.pad.seen_touch {
                 "A 調查／對話　B 選單"
             } else {
@@ -2493,9 +2611,11 @@ impl App {
             return;
         };
         let u = &self.ui;
-        let (x, y, w, h) = (16.0, 254.0, VW - 32.0, 96.0);
+        // project.json 的 ui.dialogue 可以把對話框放到上方、改字級
+        let top = u.theme.dialogue_top;
+        let (x, y, w, h) = (16.0, if top { 34.0 } else { 254.0 }, VW - 32.0, 96.0);
         if let Some(b) = &bust {
-            draw_bust(u, b, x + 8.0, y);
+            draw_bust(u, b, x + 8.0, if top { VH - 4.0 } else { y });
         }
         u.frame(x, y, w, h);
         let portrait = portrait.filter(|(sp, _)| !matches!(sp, Sprite::Placeholder(..)));
@@ -2515,12 +2635,15 @@ impl App {
         let w = w - (text_x - x - 16.0);
         if let Some(s) = speaker {
             let sw = u.measure(&s, 15.0) + 20.0;
-            u.frame(x + 10.0, y - 22.0, sw, 24.0);
-            u.text(&s, x + 20.0, y - 19.0, 15.0, GOLD);
+            let ly = if top { y + h - 2.0 } else { y - 22.0 };
+            u.frame(x + 10.0, ly, sw, 24.0);
+            u.text(&s, x + 20.0, ly + 3.0, 15.0, GOLD);
         }
-        let (mut lines, mut size, mut gap) = (u.wrap(&text, 17.0, w - 32.0), 17.0, 25.0);
+        let f = u.theme.dialogue_font;
+        let (mut lines, mut size, mut gap) = (u.wrap(&text, f, w - 32.0), f, f * 1.47);
         if lines.len() > 3 {
-            (lines, size, gap) = (u.wrap(&text, 14.0, w - 32.0), 14.0, 19.0);
+            let small = (f * 0.82).max(12.0);
+            (lines, size, gap) = (u.wrap(&text, small, w - 32.0), small, small * 1.36);
         }
         for (i, line) in lines.iter().take(4).enumerate() {
             u.text(line, text_x, y + 12.0 + i as f32 * gap, size, INK);
@@ -2534,7 +2657,8 @@ impl App {
                 .fold(0.0, f32::max)
                 + 48.0;
             let ch = v.choices.len() as f32 * 26.0 + 14.0;
-            let (cx, cy) = (VW - cw - 20.0, y - ch - 8.0);
+            let cy = if top { y + h + 8.0 } else { y - ch - 8.0 };
+            let cx = VW - cw - 20.0;
             u.frame(cx, cy, cw, ch);
             for (i, c) in v.choices.iter().enumerate() {
                 let col = if i == v.cursor { GOLD } else { INK };
@@ -4040,6 +4164,7 @@ pub async fn run(source: Source) {
         oy: 0.0,
         skin: crate::assets::load_skin(),
         time: 0.0,
+        theme: Theme::default(),
     };
 
     match (&project, banner.is_empty()) {

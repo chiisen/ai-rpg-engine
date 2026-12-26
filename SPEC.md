@@ -143,6 +143,7 @@ game_data/
 | `tiles` | `{}` | 自訂圖塊：`{"lava": {"walkable": false, "sprite": "lava", "autotile": true}}`；`autotile` 見 4.4 |
 | `language` | 原文 | 一開始用的語言，見 7.4 |
 | `tile_size` | 16 | 一格幾像素：16、32 或 48，見 9.3.1（v0.8） |
+| `ui` | `{}` | 介面外觀（v0.8.8），見 4.3.2 |
 
 ### 4.3.1 用參數產生的角色、音效與音樂（v0.3）
 
@@ -182,6 +183,26 @@ AI 沒有美術與音檔也能做出完整的遊戲：在 project.json 寫參數
 - 地圖的 `music` 寫曲名就會播放；戰鬥時播 `battle`；`music` 裡有 `title` 時標題畫面也會播。
 - 沒寫參數的曲名也會播：名稱含 battle／boss 是快節奏和聲小調，含 forest／cave／dungeon／night／dark 是小調，其他是大調。
 - 同樣的參數與種子一定產生同樣的曲子；相鄰地圖用同一首曲名時，走過邊緣音樂不會中斷。
+
+### 4.3.2 介面外觀 `ui`（v0.8.8，issue #41）
+
+AI 不用改程式就能調整介面。全部欄位都可省略：
+
+```json
+"ui": {
+  "colors": { "text": "#fff4e0", "dim": "#c8c0b0", "accent": "#7ad7ff", "hp": "#ff8a5c", "mp": "#8cc0ff", "enemy_hp": "#d84455", "exp": "#f2c75a", "panel": "#3a2416" },
+  "font_scale": 1.1,
+  "dialogue": { "position": "top", "font_size": 19 },
+  "hud": { "show": true, "position": "bottom", "quest": true, "hints": false }
+}
+```
+
+- `colors`：`"#RRGGBB"` 或 `"#RRGGBBAA"`。`text` 一般文字、`dim` 次要文字、`accent` 強調（說話者名字、金錢、游標選到的項目）、`hp`／`mp`／`enemy_hp`／`exp` 各種條、`panel` 面板底色（邊框跟著變亮）。沒寫的用預設色。
+- `font_scale`：所有文字的放大倍率，0.8～1.3。
+- `dialogue.position`：`bottom`（預設）或 `top`；`dialogue.font_size`：12～24，預設 17。
+- `hud.show` 狀態框、`hud.quest` 右上角任務追蹤、`hud.hints` 下方操作提示，預設都是 true；`hud.position`：狀態框在左上（`top`，預設）或左下（`bottom`）。
+- MCP：`apply_changes` 的 `kind` 用 `ui`，`data` 是整段 `ui`，不用重送整份 project；`delete` 回到預設外觀。`read_entry` 與 `get_schema` 也支援 `ui`。改完熱重載馬上看得到。
+- 驗證：顏色格式錯、`font_scale` 或 `font_size` 超出範圍是 `invalid_value`。
 
 ### 4.4 地圖：`maps/{id}.json`
 
@@ -833,7 +854,7 @@ stdio 傳輸（自行實作最小 JSON-RPC 2.0：`initialize`、`tools/list`、`
 { "op": "delete", "kind": "dialogue", "id": "dlg_old" }
 ```
 
-`kind`：`project`、`map`、`dialogue`、`quest`、`item`、`enemy`、`encounter`。
+`kind`：`project`、`map`、`dialogue`、`quest`、`item`、`enemy`、`encounter`、`skill`、`locale`、`ui`（v0.8.8）。
 
 回傳：
 

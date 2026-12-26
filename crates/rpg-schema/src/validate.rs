@@ -139,7 +139,45 @@ impl<'a> Validator<'a> {
         }
     }
 
+    /// 介面設定（v0.8.8）：顏色格式與數值範圍。
+    fn check_ui(&mut self) {
+        let ui = self.p.config.ui.clone();
+        for (k, v) in ui.colors.entries() {
+            if let Some(v) = v {
+                if parse_color(v).is_none() {
+                    self.report.error(
+                        Issue::new(
+                            "invalid_value",
+                            format!("project.json.ui.colors.{k}"),
+                            format!("顏色「{v}」看不懂"),
+                        )
+                        .hint("寫成 \"#RRGGBB\" 或 \"#RRGGBBAA\"，例如 \"#ffd27a\""),
+                    );
+                }
+            }
+        }
+        if let Some(f) = ui.font_scale {
+            if !(0.8..=1.3).contains(&f) {
+                self.err(
+                    "invalid_value",
+                    "project.json.ui.font_scale",
+                    "font_scale 要在 0.8 到 1.3 之間",
+                );
+            }
+        }
+        if let Some(f) = ui.dialogue.font_size {
+            if !(12.0..=24.0).contains(&f) {
+                self.err(
+                    "invalid_value",
+                    "project.json.ui.dialogue.font_size",
+                    "font_size 要在 12 到 24 之間",
+                );
+            }
+        }
+    }
+
     fn check_config(&mut self) {
+        self.check_ui();
         let c = &self.p.config;
         if let Some(t) = c.tile_size {
             if !crate::model::TILE_SIZES.contains(&t) {

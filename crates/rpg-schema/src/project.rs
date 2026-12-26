@@ -287,6 +287,11 @@ impl Project {
     fn apply_one(&mut self, c: &Change, at: &str) -> Result<Vec<String>, Issue> {
         let kind = c.kind.as_str();
         match c.op {
+            Op::Delete if c.kind == Kind::Ui => {
+                // 刪除 ui：回到預設外觀（不用給 id）
+                self.config.ui = Default::default();
+                Ok(vec!["ui".into()])
+            }
             Op::Delete => {
                 let id =
                     c.id.clone()
@@ -294,6 +299,10 @@ impl Project {
                 let removed = match c.kind {
                     Kind::Project => {
                         return Err(Issue::new("change_shape", at, "project 不能刪除"))
+                    }
+                    Kind::Ui => {
+                        self.config.ui = Default::default();
+                        true
                     }
                     Kind::Map => self.maps.remove(&id).is_some(),
                     Kind::Dialogue => self.dialogues.remove(&id).is_some(),
@@ -331,6 +340,10 @@ impl Project {
                     Kind::Project => {
                         self.config = serde_json::from_value(data).map_err(parse_err)?;
                         Ok(vec!["project".into()])
+                    }
+                    Kind::Ui => {
+                        self.config.ui = serde_json::from_value(data).map_err(parse_err)?;
+                        Ok(vec!["ui".into()])
                     }
                     Kind::Locale => {
                         let lang = c.id.clone().ok_or_else(|| {
@@ -566,6 +579,8 @@ pub enum Kind {
     Skill,
     /// 翻譯表：id 是語言代碼（例如 en），data 是 {原文: 譯文}；upsert 會合併進現有的表。
     Locale,
+    /// 介面外觀（project.json 的 ui）：只換這一段，不用重送整份 project（v0.8.8）。
+    Ui,
 }
 
 impl Kind {
@@ -580,6 +595,7 @@ impl Kind {
             Kind::Encounter => "encounter",
             Kind::Skill => "skill",
             Kind::Locale => "locale",
+            Kind::Ui => "ui",
         }
     }
 }
@@ -610,6 +626,7 @@ pub fn schema_for_kind(kind: Kind) -> Value {
         Kind::Encounter => schemars::schema_for!(Encounter),
         Kind::Skill => schemars::schema_for!(Skill),
         Kind::Locale => schemars::schema_for!(BTreeMap<String, String>),
+        Kind::Ui => schemars::schema_for!(crate::model::UiConfig),
     };
     serde_json::to_value(s).unwrap_or(Value::Null)
 }

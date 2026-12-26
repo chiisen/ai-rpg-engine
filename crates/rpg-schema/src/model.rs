@@ -72,6 +72,142 @@ pub struct ProjectConfig {
     /// 可以加入隊伍的夥伴。鍵是夥伴 ID（join_party 指令用）。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub companions: BTreeMap<String, Companion>,
+    /// 介面外觀（v0.8.8，issue #41）：顏色、字級、對話框與狀態框的位置。
+    #[serde(default, skip_serializing_if = "UiConfig::is_default")]
+    pub ui: UiConfig,
+}
+
+/// 介面外觀設定。都可省略，沒寫就用預設。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct UiConfig {
+    /// 顏色，格式 "#RRGGBB" 或 "#RRGGBBAA"。
+    #[serde(default, skip_serializing_if = "UiColors::is_default")]
+    pub colors: UiColors,
+    /// 全部文字的放大倍率，0.8～1.3，預設 1。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_scale: Option<f32>,
+    #[serde(default, skip_serializing_if = "DialogueUi::is_default")]
+    pub dialogue: DialogueUi,
+    #[serde(default, skip_serializing_if = "HudUi::is_default")]
+    pub hud: HudUi,
+}
+
+impl UiConfig {
+    pub fn is_default(&self) -> bool {
+        *self == UiConfig::default()
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct UiColors {
+    /// 一般文字。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// 次要文字（說明、提示）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dim: Option<String>,
+    /// 強調色（說話者名字、金錢、游標選到的項目）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
+    /// HP 條。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hp: Option<String>,
+    /// MP 文字。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mp: Option<String>,
+    /// 怪物 HP 條。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enemy_hp: Option<String>,
+    /// 經驗條。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exp: Option<String>,
+    /// 面板（對話框、選單、狀態框）的底色。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<String>,
+}
+
+impl UiColors {
+    pub fn is_default(&self) -> bool {
+        *self == UiColors::default()
+    }
+
+    /// 每個顏色欄位的名稱與值。
+    pub fn entries(&self) -> [(&'static str, Option<&str>); 8] {
+        [
+            ("text", self.text.as_deref()),
+            ("dim", self.dim.as_deref()),
+            ("accent", self.accent.as_deref()),
+            ("hp", self.hp.as_deref()),
+            ("mp", self.mp.as_deref()),
+            ("enemy_hp", self.enemy_hp.as_deref()),
+            ("exp", self.exp.as_deref()),
+            ("panel", self.panel.as_deref()),
+        ]
+    }
+}
+
+/// 解析 "#RRGGBB" 或 "#RRGGBBAA"，回傳 0～1 的 RGBA。
+pub fn parse_color(s: &str) -> Option<[f32; 4]> {
+    let h = s.strip_prefix('#')?;
+    if !(h.len() == 6 || h.len() == 8) || !h.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let byte = |i: usize| {
+        u8::from_str_radix(&h[i..i + 2], 16)
+            .ok()
+            .map(|v| v as f32 / 255.0)
+    };
+    let a = if h.len() == 8 { byte(6)? } else { 1.0 };
+    Some([byte(0)?, byte(2)?, byte(4)?, a])
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DialogueUi {
+    /// 對話框在畫面下方（bottom，預設）或上方（top）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<VPos>,
+    /// 對話文字字級，12～24，預設 17。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f32>,
+}
+
+impl DialogueUi {
+    pub fn is_default(&self) -> bool {
+        *self == DialogueUi::default()
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HudUi {
+    /// 顯示左上角的狀態框，預設 true。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show: Option<bool>,
+    /// 狀態框在上方（top，預設）或下方（bottom）的左側。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<VPos>,
+    /// 顯示右上角的任務追蹤，預設 true。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quest: Option<bool>,
+    /// 顯示畫面下方的操作提示，預設 true。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hints: Option<bool>,
+}
+
+impl HudUi {
+    pub fn is_default(&self) -> bool {
+        *self == HudUi::default()
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VPos {
+    Top,
+    Bottom,
 }
 
 /// 允許的格子大小。
