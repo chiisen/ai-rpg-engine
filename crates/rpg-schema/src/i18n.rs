@@ -137,6 +137,11 @@ pub const ENGINE_EN: &[(&str, &str)] = &[
     ("{}使用了{}，{}解除了。", "{} used {}. Cured {}."),
     ("{}使用了{}，回復 {}，{}解除了。", "{} used {}. Restored {}, cured {}."),
     ("{}使用了{}。", "{} used {}."),
+    // 一次對多隻怪（v0.8.8，issue #38）
+    ("{}要怎麼做？", "What will {} do?"),
+    ("要打哪一隻？　{}", "Which target?  {}"),
+    ("←→ 選擇　Enter 確定　Esc 返回", "←→ choose   Enter: confirm   Esc: back"),
+
     ("{}受到 {} 點傷害。", "{} takes {} damage."),
     ("隊伍全滅了……", "The whole party has fallen..."),
     ("{}學會了【{}】！", "{} learned [{}]!"),
@@ -488,6 +493,15 @@ impl Translator {
                     })
                     .collect();
                 return Some(t.fill(&caps));
+            }
+        }
+        // 同名怪物的編號（史萊姆A、史萊姆B）：翻譯名字後加上字母
+        if let Some(last) = s.chars().last().filter(|c| c.is_ascii_uppercase()) {
+            let base = &s[..s.len() - 1];
+            if !base.is_ascii() {
+                if let Some(t) = self.lookup(base, depth + 1) {
+                    return Some(format!("{t} {last}"));
+                }
             }
         }
         // 用「、」串起來的清單（例如任務的多個目標）：逐項翻譯

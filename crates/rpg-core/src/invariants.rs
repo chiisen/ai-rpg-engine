@@ -198,10 +198,24 @@ pub fn check(e: &Engine) -> Vec<Violation> {
             }
         },
         Mode::Battle(b) => {
-            if b.enemy.hp < 0 || b.enemy.hp > b.enemy.max_hp {
+            for f in &b.enemies {
+                if f.hp < 0 || f.hp > f.max_hp {
+                    out.push(v(
+                        "enemy_hp_out_of_range",
+                        format!("{} HP {}／{}", f.name, f.hp, f.max_hp),
+                    ));
+                }
+            }
+            if b.enemies.is_empty() || b.enemies.len() > crate::battle::MAX_FOES {
                 out.push(v(
-                    "enemy_hp_out_of_range",
-                    format!("敵人 HP {}／{}", b.enemy.hp, b.enemy.max_hp),
+                    "enemy_count_out_of_range",
+                    format!("戰鬥中有 {} 隻怪", b.enemies.len()),
+                ));
+            }
+            if b.phase == crate::BattlePhase::Target && b.target().is_none() {
+                out.push(v(
+                    "cursor_out_of_range",
+                    format!("選目標游標 {} 沒有指到活著的怪", b.cursor),
                 ));
             }
         }

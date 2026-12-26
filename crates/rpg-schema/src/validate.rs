@@ -852,6 +852,19 @@ impl<'a> Validator<'a> {
                     "至少要有一隻怪物",
                 );
             }
+            if en.enemies.len() > 4 {
+                self.report.warn(
+                    Issue::new(
+                        "too_many_enemies",
+                        format!("{base}.enemies"),
+                        format!(
+                            "一場戰鬥最多 4 隻怪，第 5 隻以後不會出現（目前 {} 隻）",
+                            en.enemies.len()
+                        ),
+                    )
+                    .hint("把組合拆成兩個遇敵組合，放進同一個 encounter_zone"),
+                );
+            }
             for e in &en.enemies {
                 if !self.p.enemies.contains_key(e) {
                     self.missing(

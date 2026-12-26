@@ -31,7 +31,9 @@ impl Seen {
                 self.dialogues.insert(d.dialogue.clone());
             }
             Mode::Battle(b) => {
-                self.enemies.insert(b.enemy.id.clone());
+                for f in &b.enemies {
+                    self.enemies.insert(f.id.clone());
+                }
             }
             Mode::Shop(s) => {
                 self.shops.insert(s.name.clone());

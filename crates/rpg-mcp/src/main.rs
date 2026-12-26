@@ -20,7 +20,7 @@ pub const INSTRUCTIONS: &str = "\
 建議流程：init_project 建立範例 → get_summary 看全貌 → read_entry 讀要改的條目 → apply_changes 批次修改 → diagnose 總檢查（會自動修資料問題）→ launch_preview 開視窗試玩。
 重點：
 - 地圖用 ASCII grid，每個字母在 legend 定義：字串是圖塊（grass、grass_tall、dirt、sand、floor_wood、floor_stone、bridge、wall、water、tree、rock），物件是積木。
-- 地圖積木（物件剛好一個積木鍵）：{\"npc\": id, \"name\", \"talk\": 對話ID}、{\"chest\": 道具ID}、{\"door\": 目標地圖, \"spawn\": 出生點}、{\"spawn\": 名稱}、{\"encounter_zone\": 遇敵ID, \"rate\": 0.1}、{\"gate\": id, \"open_when\": 條件, \"blocked_text\"}、{\"script\": [指令]}、{\"shop\": [道具ID], \"name\"}、{\"inn\": 價格}、{\"sign\": 文字}、{\"save_point\": true}。
+- 地圖積木（物件剛好一個積木鍵）：{\"npc\": id, \"name\", \"talk\": 對話ID}、{\"chest\": 道具ID}、{\"door\": 目標地圖, \"spawn\": 出生點}、{\"spawn\": 名稱}、{\"encounter_zone\": 遇敵ID 或陣列, \"rate\": 0.1}（遇敵組合 enemies 最多 4 隻同時出場）、{\"gate\": id, \"open_when\": 條件, \"blocked_text\"}、{\"script\": [指令]}、{\"shop\": [道具ID], \"name\"}、{\"inn\": 價格}、{\"sign\": 文字}、{\"save_point\": true}。
 - 多語系：原文照常寫中文；翻譯用 apply_changes 的 {\"op\":\"upsert\",\"kind\":\"locale\",\"id\":\"en\",\"data\":{\"原文\":\"譯文\"}}（存成 locales/en.json，會合併），原文可含 {player} 之類空位；validate 會列出漏翻（translation_missing）。
 - 無縫相鄰：地圖加 \"neighbors\": {\"east\": 地圖ID}，走出東緣就進到那張地圖西緣同一列；對方也要寫 west 接回來。
 - water 和 wall 會自動畫出與鄰格交界的邊緣（autotile），自訂圖塊在 project.json 的 tiles 裡寫 \"autotile\": true 也有同樣效果。

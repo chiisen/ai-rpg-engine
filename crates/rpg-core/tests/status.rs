@@ -22,7 +22,7 @@ fn fight(e: &mut Engine, skills: bool) {
     if !skills {
         foe.skills.clear();
     }
-    e.mode = Mode::Battle(Box::new(Battle::new("enc_forest_deep", &enc, &foe)));
+    e.mode = Mode::Battle(Box::new(Battle::new("enc_forest_deep", &enc, &[foe])));
 }
 
 fn battle(e: &Engine) -> &Battle {
@@ -85,7 +85,7 @@ fn poison_ticks_each_round_and_wears_off() {
 fn sleeping_foe_skips_turn_and_wakes_when_hit() {
     let mut e = engine();
     fight(&mut e, false);
-    battle_mut(&mut e).enemy.status.push(Affliction {
+    battle_mut(&mut e).enemies[0].status.push(Affliction {
         kind: StatusKind::Sleep,
         turns: 5,
     });
@@ -94,7 +94,7 @@ fn sleeping_foe_skips_turn_and_wakes_when_hit() {
     assert_eq!(e.state.player.hp, 100, "敵人睡著，沒有出手");
     command(&mut e, 0); // 攻擊
     assert!(
-        !has_status(&battle(&e).enemy.status, StatusKind::Sleep),
+        !has_status(&battle(&e).enemies[0].status, StatusKind::Sleep),
         "被打就醒"
     );
 }
@@ -128,7 +128,7 @@ fn antidote_cures_poison_in_battle() {
 fn statuses_clear_after_battle() {
     let mut e = engine();
     fight(&mut e, false);
-    battle_mut(&mut e).enemy.hp = 1;
+    battle_mut(&mut e).enemies[0].hp = 1;
     e.member_mut(0).status.push(poison(5));
     command(&mut e, 0);
     until_command(&mut e);
@@ -140,7 +140,7 @@ fn statuses_clear_after_battle() {
 fn enemy_uses_the_move_it_announced() {
     let mut e = engine();
     fight(&mut e, true);
-    battle_mut(&mut e).intent = Some(Intent {
+    battle_mut(&mut e).enemies[0].intent = Some(Intent {
         skill: Some("poison_powder".into()),
         label: "毒粉".into(),
         all: true,
@@ -155,7 +155,7 @@ fn enemy_uses_the_move_it_announced() {
         "照預告出招：{said:?}"
     );
     until_command(&mut e);
-    assert!(battle(&e).intent.is_some(), "下一招已經預告");
+    assert!(battle(&e).enemies[0].intent.is_some(), "下一招已經預告");
 }
 
 #[test]
@@ -176,5 +176,5 @@ fn sleep_skill_puts_foe_to_sleep() {
         e.press(Input::Down);
     }
     e.press(Input::Confirm);
-    assert!(has_status(&battle(&e).enemy.status, StatusKind::Sleep));
+    assert!(has_status(&battle(&e).enemies[0].status, StatusKind::Sleep));
 }

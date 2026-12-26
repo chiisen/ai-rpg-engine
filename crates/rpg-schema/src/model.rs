@@ -1224,7 +1224,7 @@ impl Skill {
 #[serde(deny_unknown_fields)]
 pub struct Encounter {
     pub id: String,
-    /// 怪物 ID 陣列（第一版只取第一隻）。
+    /// 怪物 ID 陣列；一場最多 4 隻，同時出現（v0.8.8）。
     pub enemies: Vec<String>,
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub can_escape: bool,

@@ -47,6 +47,16 @@ pub struct EnemyReport {
     pub fights: Vec<Fight>,
 }
 
+/// 一次出現多隻怪的遇敵組合（v0.8.8，issue #38）。
+#[derive(Debug, Clone, Serialize)]
+pub struct GroupReport {
+    pub encounter: String,
+    pub enemies: Vec<String>,
+    /// 穿最佳裝備時，主角單打這一組勝率 ≥ 90% 且平均損血 ≤ 50% 的最低等級。
+    pub recommended_level: Option<u32>,
+    pub fights: Vec<Fight>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct MapReport {
     pub map: String,
@@ -72,6 +82,8 @@ pub struct BalanceReport {
     /// 各等級升到下一級需要的經驗。
     pub exp_to_next: Vec<(u32, i64)>,
     pub enemies: Vec<EnemyReport>,
+    /// 多隻怪的遇敵組合。
+    pub groups: Vec<GroupReport>,
     pub maps: Vec<MapReport>,
     pub warnings: Vec<Warning>,
 }
@@ -146,16 +158,16 @@ fn range(atk: i64, def: i64) -> [i64; 2] {
     ]
 }
 
-/// 模擬多場戰鬥：隊員依序攻擊（MP 夠就用最強的攻擊技能），怪物打隨機一位活著的隊員，
+/// 模擬多場戰鬥：隊員依序攻擊 HP 最少的怪（MP 夠就用最強的攻擊技能），每隻怪打隨機一位活著的隊員，
 /// 三成機率改用招式。回傳（勝率、平均回合、贏的時候平均損失的 HP）。
-fn simulate(team: &[Stats], foe: &FoeStats, seed: u64) -> (f64, f64, f64) {
+fn simulate(team: &[Stats], foes: &[FoeStats], seed: u64) -> (f64, f64, f64) {
     let mut rng = Rng::new(seed);
     let total_hp: i64 = team.iter().map(|m| m.hp).sum();
     let (mut wins, mut rounds, mut lost) = (0u32, 0u64, 0i64);
     for _ in 0..FIGHTS {
         let mut hp: Vec<i64> = team.iter().map(|m| m.hp).collect();
         let mut mp: Vec<i64> = team.iter().map(|m| m.mp).collect();
-        let mut ehp = foe.hp;
+        let mut ehp: Vec<i64> = foes.iter().map(|f| f.hp).collect();
         let mut r = 0;
         'fight: while r < MAX_ROUNDS {
             r += 1;
@@ -163,6 +175,12 @@ fn simulate(team: &[Stats], foe: &FoeStats, seed: u64) -> (f64, f64, f64) {
                 if hp[i] <= 0 {
                     continue;
                 }
+                let Some(t) = (0..foes.len())
+                    .filter(|&k| ehp[k] > 0)
+                    .min_by_key(|&k| ehp[k])
+                else {
+                    break 'fight;
+                };
                 let skill = m
                     .skills
                     .iter()
@@ -176,35 +194,43 @@ fn simulate(team: &[Stats], foe: &FoeStats, seed: u64) -> (f64, f64, f64) {
                     }
                     _ => 1.0,
                 };
-                ehp -= damage(&mut rng, m.atk, power, foe.def);
-                if ehp <= 0 {
+                ehp[t] -= damage(&mut rng, m.atk, power, foes[t].def);
+                if ehp.iter().all(|h| *h <= 0) {
                     break 'fight;
                 }
             }
-            let alive: Vec<usize> = (0..team.len()).filter(|&i| hp[i] > 0).collect();
-            let (power, all) =
-                if !foe.skills.is_empty() && rng.chance(crate::battle::ENEMY_SKILL_CHANCE) {
-                    let k = ((rng.next_f64() * foe.skills.len() as f64) as usize)
-                        .min(foe.skills.len() - 1);
-                    foe.skills[k]
+            for (k, foe) in foes.iter().enumerate() {
+                if ehp[k] <= 0 {
+                    continue;
+                }
+                let alive: Vec<usize> = (0..team.len()).filter(|&i| hp[i] > 0).collect();
+                if alive.is_empty() {
+                    break;
+                }
+                let (power, all) =
+                    if !foe.skills.is_empty() && rng.chance(crate::battle::ENEMY_SKILL_CHANCE) {
+                        let j = ((rng.next_f64() * foe.skills.len() as f64) as usize)
+                            .min(foe.skills.len() - 1);
+                        foe.skills[j]
+                    } else {
+                        (1.0, false)
+                    };
+                let targets = if all {
+                    alive
                 } else {
-                    (1.0, false)
+                    let j = ((rng.next_f64() * alive.len() as f64) as usize).min(alive.len() - 1);
+                    vec![alive[j]]
                 };
-            let targets = if all {
-                alive
-            } else {
-                let k = ((rng.next_f64() * alive.len() as f64) as usize).min(alive.len() - 1);
-                vec![alive[k]]
-            };
-            for t in targets {
-                hp[t] -= damage(&mut rng, foe.atk, power, team[t].def);
+                for t in targets {
+                    hp[t] -= damage(&mut rng, foe.atk, power, team[t].def);
+                }
             }
             if hp.iter().all(|h| *h <= 0) {
                 break;
             }
         }
         rounds += r as u64;
-        if ehp <= 0 {
+        if ehp.iter().all(|h| *h <= 0) {
             wins += 1;
             lost += total_hp - hp.iter().map(|h| (*h).max(0)).sum::<i64>();
         }
@@ -249,11 +275,21 @@ pub fn report(game: &CompiledGame, levels: &[u32]) -> BalanceReport {
     // 每隻怪出現在哪些地圖
     let mut enemy_maps: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     let mut map_enemies: Vec<(String, Vec<String>)> = Vec::new();
+    let mut map_groups: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     for (mid, m) in &game.maps {
         let mut list: Vec<String> = Vec::new();
         for z in &m.zones {
             for enc in &z.encounters {
-                if let Some(e) = p.encounters.get(enc).and_then(|e| e.enemies.first()) {
+                let Some(en) = p.encounters.get(enc) else {
+                    continue;
+                };
+                if en.enemies.len() > 1 {
+                    let g = map_groups.entry(mid.clone()).or_default();
+                    if !g.contains(enc) {
+                        g.push(enc.clone());
+                    }
+                }
+                for e in en.enemies.iter().take(crate::battle::MAX_FOES) {
                     if !list.contains(e) {
                         list.push(e.clone());
                     }
@@ -268,21 +304,22 @@ pub fn report(game: &CompiledGame, levels: &[u32]) -> BalanceReport {
         }
     }
 
+    let foe_stats = |e: &rpg_schema::model::Enemy| FoeStats {
+        hp: e.hp,
+        atk: e.attack,
+        def: e.defense,
+        skills: e
+            .skills
+            .iter()
+            .filter_map(|id| p.skills.get(id))
+            .filter(|s| s.kind == SkillKind::Attack)
+            .map(|s| (s.power(), s.all))
+            .collect(),
+    };
     let mut enemies = Vec::new();
     let mut warnings = Vec::new();
     for (i, e) in p.enemies.values().enumerate() {
-        let foe = FoeStats {
-            hp: e.hp,
-            atk: e.attack,
-            def: e.defense,
-            skills: e
-                .skills
-                .iter()
-                .filter_map(|id| p.skills.get(id))
-                .filter(|s| s.kind == SkillKind::Attack)
-                .map(|s| (s.power(), s.all))
-                .collect(),
-        };
+        let foe = foe_stats(e);
         let seed = 1000 + i as u64;
         let fight = |level: u32, gear: &'static str, party: bool| {
             let bonus = if gear == "best" { best_bonus } else { (0, 0) };
@@ -292,7 +329,7 @@ pub fn report(game: &CompiledGame, levels: &[u32]) -> BalanceReport {
                 team.extend(companions_at(p, level));
             }
             let total: i64 = team.iter().map(|m| m.hp).sum();
-            let (w, r, l) = simulate(&team, &foe, seed + level as u64);
+            let (w, r, l) = simulate(&team, std::slice::from_ref(&foe), seed + level as u64);
             Fight {
                 enemy: e.id.clone(),
                 level,
@@ -378,6 +415,73 @@ pub fn report(game: &CompiledGame, levels: &[u32]) -> BalanceReport {
         });
     }
 
+    // 多隻怪的組合
+    let mut groups = Vec::new();
+    for (gi, (id, enc)) in p.encounters.iter().enumerate() {
+        if enc.enemies.len() < 2 {
+            continue;
+        }
+        let list: Vec<&rpg_schema::model::Enemy> = enc
+            .enemies
+            .iter()
+            .take(crate::battle::MAX_FOES)
+            .filter_map(|e| p.enemies.get(e))
+            .collect();
+        if list.len() < 2 {
+            continue;
+        }
+        let foes: Vec<FoeStats> = list.iter().map(|e| foe_stats(e)).collect();
+        let seed = 5000 + gi as u64;
+        let fight = |level: u32, gear: &'static str, party: bool| {
+            let bonus = if gear == "best" { best_bonus } else { (0, 0) };
+            let me = player_at(p, level, bonus);
+            let mut team = vec![me.clone()];
+            if party {
+                team.extend(companions_at(p, level));
+            }
+            let total: i64 = team.iter().map(|m| m.hp).sum();
+            let (w, r, l) = simulate(&team, &foes, seed + level as u64);
+            Fight {
+                enemy: id.clone(),
+                level,
+                gear,
+                party: team.len(),
+                win_rate: round2(w),
+                avg_rounds: round2(r),
+                avg_hp_lost: round2(l),
+                hp_lost_ratio: round2(l / total.max(1) as f64),
+                player_damage: range(me.atk, foes.iter().map(|f| f.def).max().unwrap_or(0)),
+                enemy_damage: range(foes.iter().map(|f| f.atk).max().unwrap_or(0), me.def),
+            }
+        };
+        let has_party = !p.config.companions.is_empty();
+        let gear = if best_bonus != (0, 0) { "best" } else { "none" };
+        let mut fights = Vec::new();
+        for &l in &levels {
+            fights.push(fight(l, gear, false));
+            if has_party {
+                fights.push(fight(l, gear, true));
+            }
+        }
+        let recommended = (1..=20).find(|&l| {
+            let f = fight(l, gear, false);
+            f.win_rate >= 0.9 && f.hp_lost_ratio <= 0.5
+        });
+        if recommended.is_none() {
+            warnings.push(Warning {
+                code: "group_unwinnable",
+                enemy: id.clone(),
+                message: format!("遇敵組合 {id} 練到 20 級穿最佳裝備還是很難一個人打贏"),
+            });
+        }
+        groups.push(GroupReport {
+            encounter: id.clone(),
+            enemies: list.iter().map(|e| e.id.clone()).collect(),
+            recommended_level: recommended,
+            fights,
+        });
+    }
+
     let maps = map_enemies
         .into_iter()
         .map(|(map, list)| {
@@ -390,6 +494,15 @@ pub fn report(game: &CompiledGame, levels: &[u32]) -> BalanceReport {
                         .and_then(|e| e.recommended_level)
                 })
                 .collect();
+            let mut recs = recs;
+            for enc in map_groups.get(&map).into_iter().flatten() {
+                recs.push(
+                    groups
+                        .iter()
+                        .find(|g| &g.encounter == enc)
+                        .and_then(|g| g.recommended_level),
+                );
+            }
             let recommended = if recs.iter().any(Option::is_none) {
                 None
             } else {
@@ -423,11 +536,12 @@ pub fn report(game: &CompiledGame, levels: &[u32]) -> BalanceReport {
 
     BalanceReport {
         formula:
-            "傷害 = max(1, round(max(1, 攻擊 × 倍率 − 防禦) × 0.9～1.1))；玩家先攻；MP 夠就用最強的攻擊技能；怪物三成機率用招式；不使用道具、不逃跑；建議等級以主角單打計算，party 大於 1 的是全隊一起打",
+            "傷害 = max(1, round(max(1, 攻擊 × 倍率 − 防禦) × 0.9～1.1))；玩家先攻；MP 夠就用最強的攻擊技能；怪物三成機率用招式；不使用道具、不逃跑；建議等級以主角單打計算，party 大於 1 的是全隊一起打；多隻怪的組合列在 groups，玩家先打 HP 最少的那隻",
         best_weapon: weapon.map(|w| w.0),
         best_armor: armor.map(|a| a.0),
         exp_to_next: (1..=10).map(|l| (l, exp_per * l as i64)).collect(),
         enemies,
+        groups,
         maps,
         warnings,
     }

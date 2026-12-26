@@ -18,7 +18,7 @@
     "T": "tree",
     ".": "grass",
     ",": {
-      "encounter_zone": "enc_forest_deep",
+      "encounter_zone": ["enc_forest_deep", "enc_forest_mix"],
       "rate": 0.15,
       "tile": "grass_tall"
     },

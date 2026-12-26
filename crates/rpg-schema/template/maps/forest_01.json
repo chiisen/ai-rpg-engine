@@ -17,11 +17,11 @@
     "#": "wall",
     "T": "tree",
     ".": "grass",
-    ",": { "encounter_zone": "enc_forest_slime", "rate": 0.15, "tile": "grass_tall" },
+    ",": { "encounter_zone": ["enc_forest_slime", "enc_forest_slimes"], "rate": 0.15, "tile": "grass_tall" },
     "v": { "spawn": "from_village" },
     "D": { "door": "village_01", "spawn": "from_forest" },
     "d": { "spawn": "from_deep" },
     "K": { "door": "forest_02", "spawn": "from_forest" },
-    "g": { "sign": "【引擎導覽】高草叢是遇敵區，走進去會遇到史萊姆。\n往東的門通往森林深處。" }
+    "g": { "sign": "【引擎導覽】高草叢是遇敵區，走進去會遇到史萊姆，有時一次兩隻：攻擊前用左右鍵選目標。\n往東的門通往森林深處。" }
   }
 }

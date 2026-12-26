@@ -2,6 +2,8 @@
   "cols": ["id", "enemies", "can_escape"],
   "rows": [
     ["enc_forest_slime", ["slime_green"], true],
-    ["enc_forest_deep", ["stump"], true]
+    ["enc_forest_slimes", ["slime_green", "slime_green"], true],
+    ["enc_forest_deep", ["stump"], true],
+    ["enc_forest_mix", ["stump", "slime_green"], true]
   ]
 }

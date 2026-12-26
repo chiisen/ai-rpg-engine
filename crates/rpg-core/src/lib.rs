@@ -762,7 +762,7 @@ impl Engine {
                 2,
                 b.cursor + 10 * (b.phase != BattlePhase::Command) as usize,
                 b.messages.len(),
-                b.enemy.hp,
+                b.enemies.iter().map(|f| f.hp).sum(),
             ),
             Mode::Menu(m) => (
                 3,
@@ -2078,15 +2078,16 @@ impl Engine {
         let Some(enc) = self.game.project.encounters.get(encounter).cloned() else {
             return;
         };
-        let Some(enemy) = enc
+        let foes: Vec<_> = enc
             .enemies
-            .first()
-            .and_then(|e| self.game.project.enemies.get(e))
+            .iter()
+            .filter_map(|e| self.game.project.enemies.get(e))
             .cloned()
-        else {
+            .collect();
+        if foes.is_empty() {
             return;
-        };
-        let mut b = Battle::new(encounter, &enc, &enemy);
+        }
+        let mut b = Battle::new(encounter, &enc, &foes);
         battle::plan_intent(self, &mut b);
         self.mode = Mode::Battle(Box::new(b));
     }
@@ -2115,13 +2116,18 @@ impl Engine {
             let Some(q) = self.game.project.quests.get(&qid) else {
                 continue;
             };
-            let counts = q
-                .objectives
-                .iter()
-                .any(|o| o.defeat.as_deref() == Some(&b.enemy.id));
             let p = self.state.quests.get_mut(&qid).expect("剛取出的鍵必存在");
-            if counts && p.state == QuestState::Active {
-                *p.counters.entry(b.enemy.id.clone()).or_insert(0) += 1;
+            if p.state != QuestState::Active {
+                continue;
+            }
+            // 一場打倒幾隻就算幾隻
+            for f in &b.enemies {
+                if q.objectives
+                    .iter()
+                    .any(|o| o.defeat.as_deref() == Some(&f.id))
+                {
+                    *p.counters.entry(f.id.clone()).or_insert(0) += 1;
+                }
             }
         }
         self.revive_downed();

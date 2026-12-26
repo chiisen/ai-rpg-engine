@@ -1,5 +1,6 @@
 //! 回合制戰鬥：隊伍依序選指令（攻擊、技能、道具、防禦、逃跑），全員行動完換敵人。
-//! 敵人下一招會先預告（`Battle::intent`）；狀態異常（中毒、麻痺、睡眠）只在戰鬥中有效。
+//! 敵人下一招會先預告（`Foe::intent`）；狀態異常（中毒、麻痺、睡眠）只在戰鬥中有效。
+//! 一場最多 4 隻怪（v0.8.8，issue #38）：攻擊與單體技能要選目標，全體技能打全部。
 
 use std::collections::VecDeque;
 
@@ -24,6 +25,18 @@ pub struct Foe {
     pub skills: Vec<String>,
     /// 身上的狀態異常。
     pub status: Vec<Affliction>,
+    /// 預告的下一招。
+    pub intent: Option<Intent>,
+}
+
+/// 一場戰鬥最多幾隻怪。
+pub const MAX_FOES: usize = 4;
+
+/// 選目標後要做的事。
+#[derive(Debug, Clone, PartialEq)]
+enum Pending {
+    Attack,
+    Skill(String),
 }
 
 /// 一個狀態異常與剩下的回合數。
@@ -61,6 +74,8 @@ pub enum BattlePhase {
     Skills,
     /// 選道具。
     Items,
+    /// 選要打哪一隻怪（怪物兩隻以上時）。
+    Target,
     /// 顯示訊息，按確認繼續。
     Message,
 }
@@ -82,7 +97,8 @@ enum After {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Battle {
     pub encounter: String,
-    pub enemy: Foe,
+    /// 這場的怪物（打倒的 HP 是 0，仍留在清單裡）。
+    pub enemies: Vec<Foe>,
     pub can_escape: bool,
     pub on_win: Vec<Step>,
     pub phase: BattlePhase,
@@ -93,6 +109,10 @@ pub struct Battle {
     pub actor: usize,
     /// 敵人剛被打（播放器閃爍用），0 表示沒有。
     pub enemy_flash: u8,
+    /// 剛被打的是哪一隻怪。
+    pub enemy_hurt: usize,
+    /// 選目標時要做的事（攻擊或技能 ID）。
+    pending: Option<Pending>,
     /// 隊員剛被打（播放器震動用）。
     pub player_flash: u8,
     /// 剛被打的是哪位隊員。
@@ -100,8 +120,6 @@ pub struct Battle {
     /// 最近一次技能特效（播放器看 fx_seq 變了就播一次）。
     pub fx: Option<SkillFx>,
     pub fx_seq: u32,
-    /// 敵人預告的下一招。
-    pub intent: Option<Intent>,
     /// 這回合選了防禦的隊員（位元）。
     guard: u32,
     rewarded: bool,
@@ -111,7 +129,7 @@ pub struct Battle {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkillFx {
     pub style: String,
-    /// true：打在敵人身上；false：打在 members 這幾位隊員身上。
+    /// true：打在敵人身上（members 是怪物編號）；false：打在 members 這幾位隊員身上。
     pub on_enemy: bool,
     pub members: Vec<usize>,
 }
@@ -150,30 +168,45 @@ pub(crate) enum Outcome {
 }
 
 impl Battle {
-    pub fn new(encounter: &str, enc: &Encounter, e: &Enemy) -> Battle {
-        let foe = Foe {
-            id: e.id.clone(),
-            name: e.name.clone(),
-            sprite: e
-                .sprite
-                .clone()
-                .unwrap_or_else(|| format!("enemy_{}", e.id)),
-            hp: e.hp,
-            max_hp: e.hp,
-            attack: e.attack,
-            defense: e.defense,
-            exp: e.exp,
-            gold: e.gold,
-            drop: e.drop.clone(),
-            drop_rate: e.drop_rate.unwrap_or(0.0),
-            skills: e.skills.clone(),
-            status: Vec::new(),
-        };
-        let mut messages = VecDeque::new();
-        messages.push_back(format!("{}出現了！", foe.name));
+    /// 開戰；`foes` 是遇敵組合裡的怪物（最多取 4 隻）。同名的怪加上 A、B、C 區分。
+    pub fn new(encounter: &str, enc: &Encounter, foes: &[Enemy]) -> Battle {
+        let foes = &foes[..foes.len().min(MAX_FOES)];
+        let mut enemies: Vec<Foe> = foes
+            .iter()
+            .map(|e| Foe {
+                id: e.id.clone(),
+                name: e.name.clone(),
+                sprite: e
+                    .sprite
+                    .clone()
+                    .unwrap_or_else(|| format!("enemy_{}", e.id)),
+                hp: e.hp,
+                max_hp: e.hp,
+                attack: e.attack,
+                defense: e.defense,
+                exp: e.exp,
+                gold: e.gold,
+                drop: e.drop.clone(),
+                drop_rate: e.drop_rate.unwrap_or(0.0),
+                skills: e.skills.clone(),
+                status: Vec::new(),
+                intent: None,
+            })
+            .collect();
+        let names: Vec<String> = enemies.iter().map(|f| f.name.clone()).collect();
+        for (i, f) in enemies.iter_mut().enumerate() {
+            if names.iter().filter(|n| **n == names[i]).count() > 1 {
+                let k = names[..i].iter().filter(|n| **n == names[i]).count();
+                f.name = format!("{}{}", names[i], (b'A' + k as u8) as char);
+            }
+        }
+        let messages: VecDeque<String> = enemies
+            .iter()
+            .map(|f| format!("{}出現了！", f.name))
+            .collect();
         Battle {
             encounter: encounter.to_string(),
-            enemy: foe,
+            enemies,
             can_escape: enc.can_escape,
             on_win: enc.on_win.clone(),
             phase: BattlePhase::Message,
@@ -182,14 +215,27 @@ impl Battle {
             after: After::Begin,
             actor: 0,
             enemy_flash: 0,
+            enemy_hurt: 0,
+            pending: None,
             player_flash: 0,
             hurt: 0,
             fx: None,
             fx_seq: 0,
-            intent: None,
             guard: 0,
             rewarded: false,
         }
+    }
+
+    /// 還活著的怪物編號。
+    pub fn alive_foes(&self) -> Vec<usize> {
+        (0..self.enemies.len())
+            .filter(|&i| self.enemies[i].hp > 0)
+            .collect()
+    }
+
+    /// 選目標時游標指的怪物編號。
+    pub fn target(&self) -> Option<usize> {
+        self.alive_foes().get(self.cursor).copied()
     }
 
     fn say(&mut self, m: impl Into<String>) {
@@ -248,7 +294,7 @@ pub(crate) fn handle_input(e: &mut Engine, b: &mut Battle, input: Input) -> Outc
                 }
                 Input::Down | Input::Right => b.cursor = (b.cursor + 1) % COMMANDS.len(),
                 Input::Confirm => match b.cursor {
-                    0 => attack(e, b),
+                    0 => choose_target(e, b, Pending::Attack),
                     1 => {
                         if e.skills_of(b.actor).is_empty() {
                             b.say(format!("{}還不會任何技能。", e.member(b.actor).name));
@@ -290,9 +336,51 @@ pub(crate) fn handle_input(e: &mut Engine, b: &mut Battle, input: Input) -> Outc
                 }
                 Input::Down if !skills.is_empty() => b.cursor = (b.cursor + 1) % skills.len(),
                 Input::Confirm => {
-                    if let Some((_, sk)) = skills.get(b.cursor).cloned() {
-                        use_skill(e, b, &sk);
+                    if let Some((id, sk)) = skills.get(b.cursor).cloned() {
+                        let targeted = sk.kind != SkillKind::Heal && !sk.all;
+                        if e.member(b.actor).mp < sk.mp {
+                            use_skill(e, b, &sk, None);
+                        } else if targeted {
+                            choose_target(e, b, Pending::Skill(id));
+                        } else {
+                            use_skill(e, b, &sk, None);
+                            b.cursor = 0;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            Outcome::Continue
+        }
+        BattlePhase::Target => {
+            let alive = b.alive_foes();
+            match input {
+                Input::Cancel => {
+                    b.cursor = match b.pending.take() {
+                        Some(Pending::Skill(id)) => {
+                            b.phase = BattlePhase::Skills;
+                            e.skills_of(b.actor)
+                                .iter()
+                                .position(|(sid, _)| *sid == id)
+                                .unwrap_or(0)
+                        }
+                        _ => {
+                            b.phase = BattlePhase::Command;
+                            0
+                        }
+                    };
+                }
+                Input::Left | Input::Up if !alive.is_empty() => {
+                    b.cursor = (b.cursor + alive.len() - 1) % alive.len()
+                }
+                Input::Right | Input::Down if !alive.is_empty() => {
+                    b.cursor = (b.cursor + 1) % alive.len()
+                }
+                Input::Confirm => {
+                    if let Some(t) = b.target() {
+                        let pending = b.pending.take();
                         b.cursor = 0;
+                        run_pending(e, b, pending, t);
                     }
                 }
                 _ => {}
@@ -331,28 +419,81 @@ pub(crate) fn handle_input(e: &mut Engine, b: &mut Battle, input: Input) -> Outc
     }
 }
 
-fn attack(e: &mut Engine, b: &mut Battle) {
-    let atk = e.attack_of(b.actor);
-    let dmg = damage(e.rng(), atk, 1.0, b.enemy.defense);
-    hit_enemy(b, dmg, format!("{}攻擊！", e.member(b.actor).name));
+/// 攻擊或單體技能：只剩一隻怪就直接打，不然進入選目標。
+fn choose_target(e: &mut Engine, b: &mut Battle, what: Pending) {
+    let alive = b.alive_foes();
+    if alive.len() <= 1 {
+        if let Some(&t) = alive.first() {
+            b.cursor = 0;
+            run_pending(e, b, Some(what), t);
+        }
+        return;
+    }
+    // 預設指向 HP 比例最低的那隻
+    b.cursor = (0..alive.len())
+        .min_by_key(|&k| {
+            let f = &b.enemies[alive[k]];
+            (f.hp * 1000) / f.max_hp.max(1)
+        })
+        .unwrap_or(0);
+    b.pending = Some(what);
+    b.phase = BattlePhase::Target;
 }
 
-fn hit_enemy(b: &mut Battle, dmg: i64, lead: String) {
-    b.enemy.hp = (b.enemy.hp - dmg).max(0);
-    b.enemy_flash = 1;
-    b.say(format!("{lead}對{}造成 {dmg} 點傷害。", b.enemy.name));
-    if b.enemy.hp > 0 && has_status(&b.enemy.status, StatusKind::Sleep) {
-        b.enemy.status.retain(|a| a.kind != StatusKind::Sleep);
-        b.say(format!("{}醒過來了。", b.enemy.name));
+fn run_pending(e: &mut Engine, b: &mut Battle, what: Option<Pending>, t: usize) {
+    match what {
+        Some(Pending::Attack) | None => attack(e, b, t),
+        Some(Pending::Skill(id)) => {
+            match e.skills_of(b.actor).into_iter().find(|(sid, _)| *sid == id) {
+                Some((_, sk)) => use_skill(e, b, &sk, Some(t)),
+                None => attack(e, b, t),
+            }
+        }
     }
-    b.then(if b.enemy.hp == 0 {
+}
+
+fn attack(e: &mut Engine, b: &mut Battle, t: usize) {
+    let atk = e.attack_of(b.actor);
+    let dmg = damage(e.rng(), atk, 1.0, b.enemies[t].defense);
+    let lead = format!("{}攻擊！", e.member(b.actor).name);
+    hit_enemy(b, t, dmg, Some(lead));
+    b.then(after_hit(b));
+}
+
+/// 打完之後：怪全倒就贏，不然換下一位。
+fn after_hit(b: &Battle) -> After {
+    if b.alive_foes().is_empty() {
         After::Win
     } else {
         After::NextActor
-    });
+    }
 }
 
-fn use_skill(e: &mut Engine, b: &mut Battle, sk: &rpg_schema::model::Skill) {
+/// 打第 t 隻怪；lead 是「某某攻擊！」這類開頭，沒有就寫成「怪物受到 N 點傷害」。
+fn hit_enemy(b: &mut Battle, t: usize, dmg: i64, lead: Option<String>) {
+    let f = &mut b.enemies[t];
+    f.hp = (f.hp - dmg).max(0);
+    let (name, dead) = (f.name.clone(), f.hp == 0);
+    let woke = !dead && has_status(&f.status, StatusKind::Sleep);
+    if dead {
+        f.status.clear();
+    } else if woke {
+        f.status.retain(|a| a.kind != StatusKind::Sleep);
+    }
+    b.enemy_flash = 1;
+    b.enemy_hurt = t;
+    match lead {
+        Some(lead) => b.say(format!("{lead}對{name}造成 {dmg} 點傷害。")),
+        None => b.say(format!("{name}受到 {dmg} 點傷害。")),
+    }
+    if dead {
+        b.say(format!("打倒了{name}！"));
+    } else if woke {
+        b.say(format!("{name}醒過來了。"));
+    }
+}
+
+fn use_skill(e: &mut Engine, b: &mut Battle, sk: &Skill, target: Option<usize>) {
     let who = b.actor;
     let name = e.member(who).name.clone();
     if e.member(who).mp < sk.mp {
@@ -360,23 +501,38 @@ fn use_skill(e: &mut Engine, b: &mut Battle, sk: &rpg_schema::model::Skill) {
         b.then(After::Command);
         return;
     }
+    // 單體招式沒指定目標時打第一隻活著的
+    let targets: Vec<usize> = if sk.all {
+        b.alive_foes()
+    } else {
+        target
+            .or_else(|| b.alive_foes().first().copied())
+            .into_iter()
+            .collect()
+    };
     match sk.kind {
         SkillKind::Attack => {
             e.member_mut(who).mp -= sk.mp;
-            let atk = e.attack_of(who);
-            let dmg = damage(e.rng(), atk, sk.power(), b.enemy.defense);
-            b.effect(sk, true, Vec::new());
-            hit_enemy(b, dmg, format!("{name}使出了{}！", sk.name));
-            if b.enemy.hp > 0 {
-                inflict_foe(e, b, sk);
+            b.effect(sk, true, targets.clone());
+            b.say(format!("{name}使出了{}！", sk.name));
+            for t in targets {
+                let atk = e.attack_of(who);
+                let dmg = damage(e.rng(), atk, sk.power(), b.enemies[t].defense);
+                hit_enemy(b, t, dmg, None);
+                if b.enemies[t].hp > 0 {
+                    inflict_foe(e, b, t, sk);
+                }
             }
+            b.then(after_hit(b));
         }
         SkillKind::Status => {
             e.member_mut(who).mp -= sk.mp;
-            b.effect(sk, true, Vec::new());
+            b.effect(sk, true, targets.clone());
             b.say(format!("{name}使出了{}！", sk.name));
-            if !inflict_foe(e, b, sk) {
-                b.say(format!("{}沒有中招。", b.enemy.name));
+            for t in targets {
+                if !inflict_foe(e, b, t, sk) {
+                    b.say(format!("{}沒有中招。", b.enemies[t].name));
+                }
             }
             b.then(After::NextActor);
         }
@@ -429,31 +585,37 @@ fn pick(e: &mut Engine, n: usize) -> usize {
     ((e.rng().next_f64() * n as f64) as usize).min(n.saturating_sub(1))
 }
 
-/// 決定敵人下一招並預告（戰鬥開始與每回合結束時）。
+/// 每隻活著的怪決定下一招並預告（戰鬥開始與每回合結束時）。
 pub(crate) fn plan_intent(e: &mut Engine, b: &mut Battle) {
-    let skill = if !b.enemy.skills.is_empty() && e.rng().chance(ENEMY_SKILL_CHANCE) {
-        let i = pick(e, b.enemy.skills.len());
-        let id = b.enemy.skills[i].clone();
-        e.game.project.skills.get(&id).cloned()
-    } else {
-        None
-    };
-    b.intent = Some(match skill {
-        Some(sk) => Intent {
-            skill: Some(sk.id.clone()),
-            label: sk.name.clone(),
-            all: sk.all && sk.kind != SkillKind::Heal,
-            heal: sk.kind == SkillKind::Heal,
-            inflict: sk.inflict,
-        },
-        None => Intent {
-            skill: None,
-            label: "攻擊".into(),
-            all: false,
-            heal: false,
-            inflict: None,
-        },
-    });
+    for k in 0..b.enemies.len() {
+        if b.enemies[k].hp == 0 {
+            b.enemies[k].intent = None;
+            continue;
+        }
+        let skills = b.enemies[k].skills.clone();
+        let skill = if !skills.is_empty() && e.rng().chance(ENEMY_SKILL_CHANCE) {
+            let i = pick(e, skills.len());
+            e.game.project.skills.get(&skills[i]).cloned()
+        } else {
+            None
+        };
+        b.enemies[k].intent = Some(match skill {
+            Some(sk) => Intent {
+                skill: Some(sk.id.clone()),
+                label: sk.name.clone(),
+                all: sk.all && sk.kind != SkillKind::Heal,
+                heal: sk.kind == SkillKind::Heal,
+                inflict: sk.inflict,
+            },
+            None => Intent {
+                skill: None,
+                label: "攻擊".into(),
+                all: false,
+                heal: false,
+                inflict: None,
+            },
+        });
+    }
 }
 
 /// 狀態持續的回合數。
@@ -482,17 +644,17 @@ fn status_msg(name: &str, k: StatusKind) -> String {
     }
 }
 
-/// 技能對敵人附加狀態；有中就回傳 true。
-fn inflict_foe(e: &mut Engine, b: &mut Battle, sk: &Skill) -> bool {
+/// 技能對第 t 隻怪附加狀態；有中就回傳 true。
+fn inflict_foe(e: &mut Engine, b: &mut Battle, t: usize, sk: &Skill) -> bool {
     let Some(k) = sk.inflict else {
         return false;
     };
-    if !e.rng().chance(sk.inflict_rate()) {
+    if b.enemies[t].hp == 0 || !e.rng().chance(sk.inflict_rate()) {
         return false;
     }
     let turns = status_turns(e, k);
-    add_status(&mut b.enemy.status, k, turns);
-    b.say(status_msg(&b.enemy.name, k));
+    add_status(&mut b.enemies[t].status, k, turns);
+    b.say(status_msg(&b.enemies[t].name, k));
     true
 }
 
@@ -538,23 +700,25 @@ fn start_command(e: &mut Engine, b: &mut Battle, i: usize) {
     }
 }
 
+/// 怪物依序照預告出手，然後結束這回合。
 fn enemy_turn(e: &mut Engine, b: &mut Battle) {
-    let alive = e.alive_members();
-    if alive.is_empty() {
+    if e.alive_members().is_empty() {
         b.then(After::Lose);
         return;
     }
-    let st = b.enemy.status.clone();
-    let foe = b.enemy.name.clone();
-    match blocked(e, &st, &foe) {
-        Some(m) => b.say(m),
-        None => enemy_act(e, b, alive),
+    for k in b.alive_foes() {
+        let alive = e.alive_members();
+        if alive.is_empty() {
+            break;
+        }
+        let st = b.enemies[k].status.clone();
+        let foe = b.enemies[k].name.clone();
+        match blocked(e, &st, &foe) {
+            Some(m) => b.say(m),
+            None => enemy_act(e, b, k, alive),
+        }
     }
     end_round(e, b);
-    if b.enemy.hp == 0 {
-        b.then(After::Win);
-        return;
-    }
     if e.alive_members().is_empty() {
         if e.member_count() > 1 {
             b.say("隊伍全滅了……");
@@ -562,31 +726,33 @@ fn enemy_turn(e: &mut Engine, b: &mut Battle) {
         b.then(After::Lose);
         return;
     }
+    if b.alive_foes().is_empty() {
+        b.then(After::Win);
+        return;
+    }
     plan_intent(e, b);
     b.then(After::Begin);
 }
 
-/// 敵人照預告出招。
-fn enemy_act(e: &mut Engine, b: &mut Battle, alive: Vec<usize>) {
-    let skill = b
+/// 第 k 隻怪照預告出招。
+fn enemy_act(e: &mut Engine, b: &mut Battle, k: usize, alive: Vec<usize>) {
+    let skill = b.enemies[k]
         .intent
         .as_ref()
         .and_then(|i| i.skill.clone())
         .and_then(|id| e.game.project.skills.get(&id).cloned());
+    let (foe, atk) = (b.enemies[k].name.clone(), b.enemies[k].attack);
     match skill {
         Some(sk) if sk.kind == SkillKind::Heal => {
-            b.effect(&sk, true, Vec::new());
-            let before = b.enemy.hp;
-            b.enemy.hp = (b.enemy.hp + sk.heal).min(b.enemy.max_hp);
-            b.say(format!(
-                "{}使出了{}！回復了 {} HP。",
-                b.enemy.name,
-                sk.name,
-                b.enemy.hp - before
-            ));
+            b.effect(&sk, true, vec![k]);
+            let f = &mut b.enemies[k];
+            let before = f.hp;
+            f.hp = (f.hp + sk.heal).min(f.max_hp);
+            let healed = f.hp - before;
+            b.say(format!("{foe}使出了{}！回復了 {healed} HP。", sk.name));
         }
         Some(sk) => {
-            b.say(format!("{}使出了{}！", b.enemy.name, sk.name));
+            b.say(format!("{foe}使出了{}！", sk.name));
             let targets = if sk.all {
                 alive
             } else {
@@ -597,7 +763,7 @@ fn enemy_act(e: &mut Engine, b: &mut Battle, alive: Vec<usize>) {
             for t in targets {
                 if sk.kind != SkillKind::Status {
                     let def = e.defense_of(t);
-                    let dmg = damage(e.rng(), b.enemy.attack, sk.power(), def);
+                    let dmg = damage(e.rng(), atk, sk.power(), def);
                     hurt_member(e, b, t, dmg);
                 }
                 any |= inflict_member(e, b, t, &sk);
@@ -609,8 +775,8 @@ fn enemy_act(e: &mut Engine, b: &mut Battle, alive: Vec<usize>) {
         None => {
             let t = alive[pick(e, alive.len())];
             let def = e.defense_of(t);
-            let dmg = damage(e.rng(), b.enemy.attack, 1.0, def);
-            b.say(format!("{}的攻擊！", b.enemy.name));
+            let dmg = damage(e.rng(), atk, 1.0, def);
+            b.say(format!("{foe}的攻擊！"));
             hurt_member(e, b, t, dmg);
         }
     }
@@ -632,11 +798,23 @@ fn end_round(e: &mut Engine, b: &mut Battle) {
             b.say(format!("{name}倒下了……"));
         }
     }
-    if b.enemy.hp > 0 && has_status(&b.enemy.status, StatusKind::Poison) {
-        let dmg = (b.enemy.max_hp / 10).max(1);
-        b.enemy.hp = (b.enemy.hp - dmg).max(0);
+    for k in b.alive_foes() {
+        if !has_status(&b.enemies[k].status, StatusKind::Poison) {
+            continue;
+        }
+        let f = &mut b.enemies[k];
+        let dmg = (f.max_hp / 10).max(1);
+        f.hp = (f.hp - dmg).max(0);
+        let (name, dead) = (f.name.clone(), f.hp == 0);
+        if dead {
+            f.status.clear();
+        }
         b.enemy_flash = 1;
-        b.say(format!("{}受到毒的傷害 {dmg} 點。", b.enemy.name));
+        b.enemy_hurt = k;
+        b.say(format!("{name}受到毒的傷害 {dmg} 點。"));
+        if dead {
+            b.say(format!("打倒了{name}！"));
+        }
     }
     for i in 0..e.member_count() {
         let name = e.member(i).name.clone();
@@ -644,10 +822,10 @@ fn end_round(e: &mut Engine, b: &mut Battle) {
             b.say(recover_msg(&name, k));
         }
     }
-    let foe = b.enemy.name.clone();
-    if b.enemy.hp > 0 {
-        for k in tick(&mut b.enemy.status) {
-            b.say(recover_msg(&foe, k));
+    for k in b.alive_foes() {
+        let name = b.enemies[k].name.clone();
+        for s in tick(&mut b.enemies[k].status) {
+            b.say(recover_msg(&name, s));
         }
     }
     b.guard = 0;
@@ -728,25 +906,23 @@ fn advance(e: &mut Engine, b: &mut Battle) -> Outcome {
             // 第一次進入 Win：發獎勵並顯示訊息；訊息看完後才真的結束。
             if !b.rewarded {
                 b.rewarded = true;
-                b.say(format!("打倒了{}！", b.enemy.name));
-                b.say(format!(
-                    "獲得 {} 經驗值、{} 金幣。",
-                    b.enemy.exp, b.enemy.gold
-                ));
-                e.state.player.gold += b.enemy.gold;
-                if let Some(d) = b.enemy.drop.clone() {
-                    if e.rng().chance(b.enemy.drop_rate) {
+                let exp: i64 = b.enemies.iter().map(|f| f.exp).sum();
+                let gold: i64 = b.enemies.iter().map(|f| f.gold).sum();
+                b.say(format!("獲得 {exp} 經驗值、{gold} 金幣。"));
+                e.state.player.gold += gold;
+                for k in 0..b.enemies.len() {
+                    let Some(d) = b.enemies[k].drop.clone() else {
+                        continue;
+                    };
+                    if e.rng().chance(b.enemies[k].drop_rate) {
                         e.add_item(&d, 1);
-                        b.say(format!(
-                            "{}掉下了【{}】。",
-                            b.enemy.name,
-                            e.game.item_name(&d)
-                        ));
+                        let name = b.enemies[k].name.clone();
+                        b.say(format!("{name}掉下了【{}】。", e.game.item_name(&d)));
                     }
                 }
                 // 經驗值只給還站著的隊員
                 for i in e.alive_members() {
-                    for m in e.gain_exp_of(i, b.enemy.exp) {
+                    for m in e.gain_exp_of(i, exp) {
                         b.say(m);
                     }
                 }

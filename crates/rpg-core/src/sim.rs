@@ -179,7 +179,12 @@ fn run(
         };
         let was_battle = matches!(e.mode, Mode::Battle(_));
         let enemy = match &e.mode {
-            Mode::Battle(b) => b.enemy.name.clone(),
+            Mode::Battle(b) => b
+                .enemies
+                .iter()
+                .map(|f| f.name.as_str())
+                .collect::<Vec<_>>()
+                .join("、"),
             _ => String::new(),
         };
         let battles_won_before = e.state.battles_won;
@@ -312,6 +317,8 @@ impl Bot {
             Mode::Menu(_) => Some(Input::Cancel),
             Mode::Battle(b) => Some(match b.phase {
                 BattlePhase::Message => Input::Confirm,
+                // 選目標時游標預設指向 HP 比例最低的怪，直接確定
+                BattlePhase::Target => Input::Confirm,
                 BattlePhase::Command => {
                     let want = match battle_plan(e, b.actor) {
                         Plan::Skill(_) => 1,

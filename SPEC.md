@@ -448,9 +448,16 @@ not_started ──(接受)──▶ active ──(目標全部達成)──▶ r
 | 欄位 | 預設 | 說明 |
 |---|---|---|
 | `id` | 必填 | |
-| `enemies` | 必填 | 怪物 ID 陣列（第一版只取第一隻） |
+| `enemies` | 必填 | 怪物 ID 陣列，同時出場，最多 4 隻（v0.8.8，issue #38）；超過 4 隻有 `too_many_enemies` 警告，多的不出場 |
 | `can_escape` | true | |
 | `on_win` | `[]` | 勝利後的指令 |
+
+一次多隻怪（v0.8.8）：
+- 同名的怪自動加上 A、B、C、D（例如「綠史萊姆A」「綠史萊姆B」），英文介面翻譯名字後加字母。
+- 戰鬥畫面並排顯示，每隻怪各有名字、HP 條、狀態標記與下一招預告。
+- 攻擊與單體的攻擊、狀態技能要選目標：左右鍵切換（預設指向 HP 比例最低的那隻），Enter 確定，Esc 返回。只剩一隻時不用選。全體技能打所有活著的怪。
+- 怪物依序照各自的預告出手；全部打倒才算贏。經驗值、金幣是所有怪加起來，掉落物各自擲骰；任務的打倒目標每隻都算。
+- `balance_report` 多了 `groups`：多隻怪的組合各自模擬（玩家先打 HP 最少的那隻），有建議等級；地圖建議等級也會算進組合。警告代碼多一個 `group_unwinnable`。
 
 ### 5.2 v0.2 新增的 4 個積木（已實作）
 
@@ -734,7 +741,7 @@ stdio 傳輸（自行實作最小 JSON-RPC 2.0：`initialize`、`tools/list`、`
 | `list_assets` | `project_dir`、`kind`（sprites／tiles／sounds／music／all） | 列出可用素材：名稱、類別、來源（`built_in`、`project`、`character`、`generated`）、是否已使用、角色圖是否有四方向；另列專案用到卻找不到的圖片（`missing_images`） |
 | `render_preview` | `project_dir`、`map`、`grid`（預設 true）、`markers`（預設 true） | 不開視窗，把地圖畫成 PNG 回傳（MCP image 內容），含 x／y 座標、格線、出生點（青色虛線框）、遇敵區（淡紅）與看不見的劇情觸發點（黃點）；同時存到專案根目錄 `export/preview/<地圖>.png`。圖片載入順序與播放器相同 |
 | `generate_map` | `project_dir`、`id`、`kind`（village／forest／cave）、`width`（8～64，預設 20）、`height`（6～48，預設 12）、`seed`、`exits`（north／south／east／west）、`name`、`dry_run`（預設 true） | 產生保證可通行的草稿地圖：出口在邊的正中央，旁邊有 `from_<方向>` 出生點，地圖中央有 `default` 出生點，全部用 BFS 檢查互相連通，不通就換種子重試。預設只回傳 grid、legend 和預覽圖；`dry_run=false` 才寫入 |
-| `balance_report` | `project_dir`、`levels`（預設 1、3、5、10） | 數值平衡：用戰鬥的傷害公式（玩家先攻、不用道具、不逃跑），每個組合模擬 300 場，列出勝率、平均回合、平均損血；每隻怪的建議等級＝穿最佳裝備時勝率 ≥ 90% 且平均損血 ≤ 50% 的最低等級；每張地圖的建議等級與從起始等級練上去大約要打幾場；警告代碼 `one_hit`、`no_damage`、`too_long`、`unwinnable`、`no_exp` |
+| `balance_report` | `project_dir`、`levels`（預設 1、3、5、10） | 數值平衡：用戰鬥的傷害公式（玩家先攻、不用道具、不逃跑），每個組合模擬 300 場，列出勝率、平均回合、平均損血；每隻怪的建議等級＝穿最佳裝備時勝率 ≥ 90% 且平均損血 ≤ 50% 的最低等級；每張地圖的建議等級與從起始等級練上去大約要打幾場；警告代碼 `one_hit`、`no_damage`、`too_long`、`unwinnable`、`no_exp`、`group_unwinnable`；多隻怪的遇敵組合列在 `groups`（v0.8.8） |
 | `replay_report` | `report_path`、`stop_at`、`last_steps`（預設 30） | 讀取 F12 除錯快照（見 9.5.2）：回傳當下狀態、目前畫面在記憶體裡的內容、記錄檔最後幾行，並重播確認能重現 |
 | `fuzz` | `project_dir`、`seeds`（預設 20）、`steps`（預設 5000）、`seconds`（預設 30） | 亂按測試：隨機輸入，抓當機與不變量違反，找到後以 delta debugging 縮小重現步驟，快照存到 `export/fuzz/`（CLI：`rpg-player fuzz`，只給 `--seconds` 時跑到時間到） |
 | `coverage` | `project_dir`、`seeds`、`steps`、`seconds` | 覆蓋率：主線試玩 3 個種子（完成後繼續亂走）加亂按，統計地圖、可走格子、對話、寶箱與一次性事件、怪物、商店的觸及比例，列出沒碰到的（CLI：`rpg-player coverage`） |

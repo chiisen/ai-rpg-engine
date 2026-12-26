@@ -133,7 +133,8 @@ fn slime_quest_full_flow() {
             e.state.player.hp = e.state.player.max_hp; // 測試只驗證流程，不驗證平衡
         }
     }
-    assert!(e.state.battles_won >= 3);
+    // 一場可能同時出現兩隻史萊姆，所以至少打兩場
+    assert!(e.state.battles_won >= 2);
 
     // 6. 回村回報
     walk(&mut e, 5, 7);

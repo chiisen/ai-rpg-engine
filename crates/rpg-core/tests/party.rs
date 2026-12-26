@@ -12,7 +12,7 @@ fn fight(e: &mut Engine) {
     let p = &e.game.project;
     let enc = p.encounters["enc_forest_deep"].clone();
     let foe = p.enemies["stump"].clone();
-    e.mode = Mode::Battle(Box::new(Battle::new("enc_forest_deep", &enc, &foe)));
+    e.mode = Mode::Battle(Box::new(Battle::new("enc_forest_deep", &enc, &[foe])));
 }
 
 fn battle(e: &Engine) -> &Battle {

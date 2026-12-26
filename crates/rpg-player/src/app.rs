@@ -146,6 +146,21 @@ impl Ui {
             },
         );
     }
+    /// 向下的金色箭頭（選目標時指著怪物），x 是中心。
+    fn cursor_down(&self, x: f32, y: f32, size: f32) {
+        let s = size * 0.85;
+        draw_texture_ex(
+            &self.skin.cursor,
+            self.sx(x - s / 2.0),
+            self.sy(y),
+            GOLD,
+            DrawTextureParams {
+                dest_size: Some(vec2(s * self.scale, s * self.scale)),
+                rotation: std::f32::consts::FRAC_PI_2,
+                ..Default::default()
+            },
+        );
+    }
     /// 「還有下一句」的提示：向下的小三角，上下跳動。
     fn more(&self, x: f32, y: f32, size: f32) {
         let s = size * 0.8;
@@ -1488,8 +1503,11 @@ impl App {
         for inp in inputs {
             let party_hp: Vec<i64> = (0..e.member_count()).map(|i| e.member(i).hp).collect();
             let before_flash = match &e.mode {
-                Mode::Battle(b) => (b.enemy.hp, party_hp),
-                _ => (0, party_hp),
+                Mode::Battle(b) => (
+                    b.enemies.iter().map(|f| f.hp).collect::<Vec<i64>>(),
+                    party_hp,
+                ),
+                _ => (Vec::new(), party_hp),
             };
             let pos_before = (e.state.x, e.state.y);
             let was_battle = matches!(e.mode, Mode::Battle(_));
@@ -1531,15 +1549,20 @@ impl App {
                 self.fx_seen = 0;
             }
             if let Mode::Battle(b) = &e.mode {
-                if b.enemy.hp < before_flash.0 {
-                    self.enemy_flash = 0.35;
-                    self.pops.push((
-                        format!("{}", before_flash.0 - b.enemy.hp),
-                        VW / 2.0 + 30.0,
-                        110.0,
-                        0.0,
-                        Color::new(1.0, 0.95, 0.6, 1.0),
-                    ));
+                let nf = b.enemies.len();
+                for (k, f) in b.enemies.iter().enumerate() {
+                    let hp0 = before_flash.0.get(k).copied().unwrap_or(f.hp);
+                    if f.hp < hp0 {
+                        self.enemy_flash = 0.35;
+                        let (cx, size) = foe_slot(nf, k);
+                        self.pops.push((
+                            format!("{}", hp0 - f.hp),
+                            cx + 30.0,
+                            212.0 - size * 0.8,
+                            0.0,
+                            Color::new(1.0, 0.95, 0.6, 1.0),
+                        ));
+                    }
                 }
                 // 每位隊員一列：受傷往上飄紅字並震動那一列，回復飄綠字
                 for (i, &hp0) in before_flash.1.iter().enumerate() {
@@ -2803,8 +2826,22 @@ impl App {
         }
         let k = t / DUR;
         let u = &self.ui;
+        let nf = match self.engine.as_ref().map(|e| &e.mode) {
+            Some(Mode::Battle(b)) => b.enemies.len(),
+            _ => 1,
+        };
         let targets: Vec<(f32, f32, f32)> = if fx.on_enemy {
-            vec![(VW / 2.0, 148.0, 1.0)]
+            let list: Vec<usize> = if fx.members.is_empty() {
+                (0..nf).collect()
+            } else {
+                fx.members.clone()
+            };
+            list.iter()
+                .map(|&k| {
+                    let (cx, size) = foe_slot(nf, k);
+                    (cx, 212.0 - size * 0.5, size / 128.0)
+                })
+                .collect()
         } else {
             fx.members
                 .iter()
@@ -3192,86 +3229,111 @@ impl App {
             );
         }
         u.rect(0.0, 200.0, VW, 160.0, Color::new(0.20, 0.42, 0.20, 1.0));
-        draw_ellipse(
-            u.sx(VW / 2.0),
-            u.sy(208.0),
-            90.0 * u.scale,
-            18.0 * u.scale,
-            0.0,
-            Color::new(0.0, 0.0, 0.0, 0.35),
-        );
-        // 敵人
-        let sp = self.assets.get(&b.enemy.sprite);
+        // 敵人：一到四隻並排
+        let nf = b.enemies.len().max(1);
+        let sprites: Vec<_> = b
+            .enemies
+            .iter()
+            .map(|f| self.assets.get(&f.sprite))
+            .collect();
         let u = &self.ui;
-        let bob = (self.time * 3.0).sin() * 4.0;
-        let shake = if self.enemy_flash > 0.0 {
-            (self.time * 60.0).sin() * 5.0
-        } else {
-            0.0
-        };
-        let tint = if self.enemy_flash > 0.0 && (self.time * 30.0).sin() > 0.0 {
-            Color::new(1.0, 1.0, 1.0, 0.35)
-        } else {
-            WHITE
-        };
-        if b.enemy.hp > 0 || !b.messages.is_empty() {
-            let alpha = if b.enemy.hp == 0 { 0.4 } else { 1.0 };
-            u.sprite(
-                &sp,
-                VW / 2.0 - 64.0 + shake,
-                84.0 + bob,
-                128.0,
-                128.0,
-                Color::new(tint.r, tint.g, tint.b, tint.a * alpha),
+        let targeting = b.phase == BattlePhase::Target;
+        let picked = if targeting { b.target() } else { None };
+        for (k, f) in b.enemies.iter().enumerate() {
+            let (cx, size) = foe_slot(nf, k);
+            let slot_w = foe_slot_width(nf);
+            let alive = f.hp > 0;
+            if alive || !b.messages.is_empty() {
+                draw_ellipse(
+                    u.sx(cx),
+                    u.sy(208.0),
+                    size * 0.7 * u.scale,
+                    16.0 * u.scale,
+                    0.0,
+                    Color::new(0.0, 0.0, 0.0, 0.35),
+                );
+            }
+            let hit = self.enemy_flash > 0.0 && b.enemy_hurt == k;
+            let bob = (self.time * 3.0 + k as f32 * 1.3).sin() * 4.0;
+            let shake = if hit {
+                (self.time * 60.0).sin() * 5.0
+            } else {
+                0.0
+            };
+            let tint = if hit && (self.time * 30.0).sin() > 0.0 {
+                Color::new(1.0, 1.0, 1.0, 0.35)
+            } else {
+                WHITE
+            };
+            if alive || (!b.messages.is_empty() && b.enemy_hurt == k) {
+                let alpha = if alive { 1.0 } else { 0.4 };
+                u.sprite(
+                    &sprites[k],
+                    cx - size / 2.0 + shake,
+                    212.0 - size + bob,
+                    size,
+                    size,
+                    Color::new(tint.r, tint.g, tint.b, tint.a * alpha),
+                );
+            }
+            if !alive {
+                continue;
+            }
+            // 框不要蓋到右上角的「設定」按鈕
+            let fw = (slot_w - 8.0).min(220.0);
+            u.frame(cx - fw / 2.0, 20.0, fw, 44.0);
+            let name_col = if picked == Some(k) { GOLD } else { INK };
+            let name_size = if nf > 2 { 13.0 } else { 15.0 };
+            u.text_center(&f.name, cx, 24.0, name_size, name_col);
+            let tag_x = cx + u.measure(&f.name, name_size) / 2.0 + 4.0;
+            draw_status_tags(u, &f.status, tag_x, 25.0);
+            u.bar(
+                cx - fw / 2.0 + 20.0,
+                46.0,
+                fw - 40.0,
+                10.0,
+                f.hp as f32 / f.max_hp.max(1) as f32,
+                RED,
             );
+            if picked == Some(k) {
+                let y = 212.0 - size * 0.8 - 14.0 + (self.time * 6.0).sin() * 3.0;
+                u.cursor_down(cx, y, 16.0);
+            }
+            // 下一招預告
+            if let Some(it) = &f.intent {
+                let mut notes: Vec<&str> = Vec::new();
+                if it.all {
+                    notes.push("全體");
+                }
+                if it.heal {
+                    notes.push("回復");
+                }
+                if let Some(s) = it.inflict {
+                    notes.push(s.name());
+                }
+                let (ts, ns) = if nf > 2 { (11.0, 10.0) } else { (12.0, 11.0) };
+                let main = if nf > 2 {
+                    it.label.clone()
+                } else {
+                    format!("下一招：{}", it.label)
+                };
+                let mut w = u.measure(&main, ts);
+                for n in &notes {
+                    w += 6.0 + u.measure(n, ns) + 6.0;
+                }
+                let x0 = cx - w / 2.0 - 6.0;
+                u.rect(x0, 67.0, w + 12.0, 18.0, Color::new(0.0, 0.0, 0.0, 0.55));
+                let danger = it.all || it.inflict.is_some() || it.skill.is_some();
+                u.text(&main, x0 + 6.0, 69.0, ts, if danger { GOLD } else { WHITE });
+                let mut x = x0 + 6.0 + u.measure(&main, ts) + 6.0;
+                for n in notes {
+                    let nw = u.measure(n, ns);
+                    u.rect(x, 69.0, nw + 6.0, 14.0, Color::new(0.55, 0.12, 0.10, 0.9));
+                    u.text(n, x + 3.0, 70.0, ns, WHITE);
+                    x += nw + 12.0;
+                }
+            }
         }
-        u.frame(VW / 2.0 - 110.0, 20.0, 220.0, 44.0);
-        u.text_center(&b.enemy.name, VW / 2.0, 24.0, 15.0, INK);
-        let tag_x = VW / 2.0 + u.measure(&b.enemy.name, 15.0) / 2.0 + 6.0;
-        draw_status_tags(u, &b.enemy.status, tag_x, 25.0);
-        // 敵人下一招預告
-        if let Some(it) = b.intent.as_ref().filter(|_| b.enemy.hp > 0) {
-            let mut notes: Vec<&str> = Vec::new();
-            if it.all {
-                notes.push("全體");
-            }
-            if it.heal {
-                notes.push("回復");
-            }
-            if let Some(k) = it.inflict {
-                notes.push(k.name());
-            }
-            let main = format!("下一招：{}", it.label);
-            let mut w = u.measure(&main, 12.0);
-            for n in &notes {
-                w += 8.0 + u.measure(n, 11.0) + 8.0;
-            }
-            let x0 = VW / 2.0 - w / 2.0 - 8.0;
-            u.rect(x0, 67.0, w + 16.0, 18.0, Color::new(0.0, 0.0, 0.0, 0.55));
-            let danger = it.all || it.inflict.is_some() || it.skill.is_some();
-            u.text(
-                &main,
-                x0 + 8.0,
-                69.0,
-                12.0,
-                if danger { GOLD } else { WHITE },
-            );
-            let mut x = x0 + 8.0 + u.measure(&main, 12.0) + 8.0;
-            for n in notes {
-                let nw = u.measure(n, 11.0);
-                u.rect(x, 69.0, nw + 8.0, 14.0, Color::new(0.55, 0.12, 0.10, 0.9));
-                u.text(n, x + 4.0, 70.0, 11.0, WHITE);
-                x += nw + 16.0;
-            }
-        }
-        u.bar(
-            VW / 2.0 - 90.0,
-            46.0,
-            180.0,
-            10.0,
-            b.enemy.hp as f32 / b.enemy.max_hp.max(1) as f32,
-            RED,
-        );
         // 隊伍狀態：每位隊員一列（名字、等級、HP 條、MP）
         let n = e.member_count();
         u.frame(16.0, PARTY_Y - 8.0, 396.0, 16.0 + n as f32 * PARTY_ROW);
@@ -3349,13 +3411,20 @@ impl App {
                     u.text(c, 462.0, y, 17.0, col);
                 }
                 u.frame(16.0, 306.0, 396.0, 46.0);
-                u.text(
-                    &format!("{}要怎麼做？（{}）", actor.name, b.enemy.name),
-                    32.0,
-                    318.0,
-                    15.0,
-                    DIM,
-                );
+                let prompt = match b.alive_foes().as_slice() {
+                    [k] => format!("{}要怎麼做？（{}）", actor.name, b.enemies[*k].name),
+                    _ => format!("{}要怎麼做？", actor.name),
+                };
+                u.text(&prompt, 32.0, 318.0, 15.0, DIM);
+            }
+            BattlePhase::Target => {
+                u.frame(16.0, 306.0, VW - 32.0, 46.0);
+                let name = b
+                    .target()
+                    .map(|k| b.enemies[k].name.clone())
+                    .unwrap_or_default();
+                u.text(&format!("要打哪一隻？　{name}"), 32.0, 312.0, 15.0, GOLD);
+                u.text("←→ 選擇　Enter 確定　Esc 返回", 32.0, 332.0, 12.0, DIM);
             }
             BattlePhase::Skills => {
                 u.frame(300.0, 150.0, 324.0, 202.0);
@@ -3526,6 +3595,29 @@ fn issues_to_lines(issues: &[rpg_schema::Issue]) -> Vec<String> {
         .iter()
         .map(|i| format!("[{}] {}：{}", i.code, i.path, i.message))
         .collect()
+}
+
+/// 第 k 隻怪（共 n 隻）在戰鬥畫面的中心 x 與圖的大小。
+fn foe_slot(n: usize, k: usize) -> (f32, f32) {
+    let size = match n {
+        0 | 1 => 128.0,
+        2 => 112.0,
+        3 => 96.0,
+        _ => 88.0,
+    };
+    let w = foe_slot_width(n);
+    let cx = VW / 2.0 + (k as f32 - (n.max(1) - 1) as f32 / 2.0) * w;
+    (cx, size)
+}
+
+/// 每隻怪佔的寬度。
+fn foe_slot_width(n: usize) -> f32 {
+    match n {
+        0 | 1 => 240.0,
+        2 => 230.0,
+        3 => 170.0,
+        _ => 134.0,
+    }
 }
 
 /// 戰鬥中的狀態異常標記（毒、麻、眠），從 x 往右排。
