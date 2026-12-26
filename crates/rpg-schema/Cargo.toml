@@ -2,6 +2,9 @@
 name = "rpg-schema"
 description = "AI 優先 RPG 引擎的資料結構、JSON Schema、驗證與積木展開"
 version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
 edition.workspace = true
 
 [dependencies]

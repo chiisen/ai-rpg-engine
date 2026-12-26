@@ -10,6 +10,9 @@ members = [
 [workspace.package]
 version = "0.6.0"
 edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["Sam (chiisen)"]
+repository = "https://github.com/chiisen/ai-rpg-engine"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

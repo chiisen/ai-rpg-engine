@@ -182,7 +182,8 @@ web/            WASM 載入頁
 
 ## 授權與素材來源
 
-- 程式碼：尚未選定授權（私人專案）。
+- 程式碼：MIT 或 Apache-2.0 雙授權，使用者任選其一，見 `LICENSE-MIT`、`LICENSE-APACHE`。著作權 © 2026 Sam（chiisen）。
+- 除非另外說明，任何人有意送進本專案的貢獻，都依上述雙授權提供，不附加其他條款。
 - 像素圖：草地、樹、牆、地板、角色、寶箱、門、柵欄、告示牌來自 Kenney 的 [Tiny Town](https://opengameart.org/content/tiny-town) 與 [Tiny Dungeon](https://opengameart.org/content/tiny-dungeon)（CC0，作者 Kenney，www.kenney.nl），用 `tools/import_kenney.py` 換上；水、橋、岩石、存檔水晶與旅人等由 `tools/gen_sprites.py` 和參數產生器繪製。
 - 字型：Noto Sans TC 子集，SIL Open Font License 1.1，見 `assets/fonts/OFL.txt`。
 - `web/mq_js_bundle.js`：來自 [macroquad](https://github.com/not-fl3/macroquad)（含 miniquad 與音效外掛），MIT / Apache-2.0。
