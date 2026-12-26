@@ -194,7 +194,7 @@ web/            WASM 載入頁
 
 ## 網頁版自動部署
 
-推 main 時 CI 會把內建範例部署到 Cloudflare Pages，設定方式見 [docs/deploy-cloudflare.md](docs/deploy-cloudflare.md)。
+推 main 時 CI 會把內建範例部署到 GitHub Pages：https://chiisen.github.io/ai-rpg-engine/ （repo 的 Settings → Pages 來源要選 GitHub Actions）。
 
 ## 授權與素材來源
 

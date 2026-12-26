@@ -61,12 +61,9 @@ jobs:
           if-no-files-found: ignore
 
   wasm:
-    name: 網頁版編譯與部署
+    name: 網頁版編譯
     needs: changes
     runs-on: ubuntu-latest
-    env:
-      # 沒設定密鑰時只編譯不部署，CI 不會因此失敗
-      HAS_CF: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -78,19 +75,30 @@ jobs:
         run: |
           mkdir -p site
           cp target/wasm32-unknown-unknown/release/rpg-player.wasm web/index.html web/mq_js_bundle.js site/
-          # 有 404.html，Cloudflare Pages 才不會把找不到的 game.json 回成 index.html（播放器會改玩內建範例）
-          printf '<!DOCTYPE html><meta charset="utf-8"><title>404</title><p>找不到這個頁面。<a href="/">回到遊戲</a></p>\n' > site/404.html
+          # 找不到 game.json 時回 404，播放器就改玩內建範例
+          printf '<!DOCTYPE html><meta charset="utf-8"><title>404</title><p>找不到這個頁面。<a href="./">回到遊戲</a></p>\n' > site/404.html
           ls -la site
-      - name: 部署到 Cloudflare Pages（推 main、遊戲檔有改、密鑰已設定）
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.changes.outputs.web == 'true' && env.HAS_CF == 'true'
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CF_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'ai-rpg-engine' }}
-        run: |
-          # 第一次部署時建立 Pages 專案（已存在就略過）
-          npx --yes wrangler@3 pages project create "$CF_PROJECT" --production-branch=main 2>&1 | tail -3 || true
-          npx --yes wrangler@3 pages deploy site --project-name="$CF_PROJECT" --branch=main --commit-hash="${{ github.sha }}" --commit-dirty=true
+      - name: 打包成 GitHub Pages 檔案
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.changes.outputs.web == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  pages:
+    name: 部署網頁版到 GitHub Pages
+    needs: [changes, wasm]
+    # 推 main 且遊戲相關檔案有改（手動觸發一律部署）
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
 
   changes:
     name: 判斷改了哪些程式
@@ -175,7 +183,7 @@ jobs:
 
   report:
     name: 回報結果（失敗開 issue、恢復時關閉）
-    needs: [check, wasm, changes, perf]
+    needs: [check, wasm, changes, perf, pages]
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:

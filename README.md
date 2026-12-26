@@ -190,7 +190,7 @@ web/            WASM loader page
 
 ## Web auto-deploy
 
-Pushing to main deploys the built-in sample to Cloudflare Pages. Setup (in Traditional Chinese): [docs/deploy-cloudflare.md](docs/deploy-cloudflare.md).
+Pushing to main deploys the built-in sample to GitHub Pages: https://chiisen.github.io/ai-rpg-engine/ (repo Settings → Pages → Source: GitHub Actions).
 
 ## License and asset credits
 
