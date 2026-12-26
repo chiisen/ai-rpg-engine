@@ -109,6 +109,8 @@ tools/build_web.sh path/to/game_data   # 打包自己的專案
 python3 -m http.server -d dist/web
 ```
 
+瀏覽器不能直接雙擊 `index.html`（`file://`）載入 wasm，會出現 CORS 錯誤，一定要用本機伺服器開。網頁版 zip 裡附了 `serve.bat`：在 Windows 上雙擊它，就會用內建的 PowerShell 開本機伺服器並打開瀏覽器，不用另外安裝東西。
+
 ## 專案結構
 
 ```text

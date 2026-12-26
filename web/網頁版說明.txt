@@ -1,0 +1,19 @@
+﻿AI RPG Engine 網頁版
+===================
+
+瀏覽器不允許直接雙擊 index.html（file://）載入 wasm，會出現 CORS 錯誤，所以要用本機伺服器開啟。
+
+【Windows】
+雙擊 serve.bat，瀏覽器會自動打開 http://localhost:8080/ 開始遊戲。
+關閉跳出來的黑色視窗就停止。不需要安裝任何東西。
+
+【其他方式】
+有 Python：python -m http.server 8080，再打開 http://localhost:8080/
+有 Node.js：npx serve，再打開它顯示的網址
+
+【自己的遊戲】
+用 rpg-player.exe pack <專案資料夾> -o game.json，把 game.json 放進這個資料夾，
+重新整理網頁就會玩你的遊戲；沒有 game.json 時玩內建範例。
+
+【放上網路】
+整個資料夾上傳到任何靜態網站空間（GitHub Pages、Cloudflare Pages 等）就能用，手機會出現觸控按鍵。
