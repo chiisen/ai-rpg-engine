@@ -70,6 +70,7 @@ macro_rules! ui_png {
 
 fn ui_texture(bytes: &[u8]) -> Texture2D {
     let img = Image::from_file_with_format(bytes, Some(ImageFormat::Png)).expect("內建介面圖");
+    crate::perf::count_texture();
     let t = Texture2D::from_image(&img);
     t.set_filter(FilterMode::Linear);
     t
@@ -154,6 +155,7 @@ pub fn make_texture(img: Image, smooth: bool) -> Texture2D {
     } else {
         img
     };
+    crate::perf::count_texture();
     let t = Texture2D::from_image(&img);
     t.set_filter(FilterMode::Nearest);
     t
@@ -224,6 +226,10 @@ impl Assets {
             self.characters = new;
             self.cache.clear();
         }
+    }
+
+    pub fn cache_len(&self) -> usize {
+        self.cache.len()
     }
 
     /// 熱重載時清掉快取，重新讀圖。

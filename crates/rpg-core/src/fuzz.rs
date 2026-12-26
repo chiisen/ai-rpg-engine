@@ -238,6 +238,7 @@ pub fn finding_report(
             f.code, f.message, f.seed, f.found_at, f.minimized_steps
         )],
         violations: crate::invariants::check(&e),
+        perf: None,
     }
 }
 

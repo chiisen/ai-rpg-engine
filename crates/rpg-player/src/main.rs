@@ -18,10 +18,15 @@ mod audio;
 #[cfg(not(target_arch = "wasm32"))]
 mod export;
 mod log;
+mod perf;
 #[cfg(not(target_arch = "wasm32"))]
 mod watch;
 
 use macroquad::prelude::*;
+
+/// 記錄記憶體用量（F3 面板、除錯快照、長時間測試用）。
+#[global_allocator]
+static GLOBAL: perf::CountingAlloc = perf::CountingAlloc;
 
 fn window_conf() -> Conf {
     Conf {

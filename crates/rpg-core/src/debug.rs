@@ -100,6 +100,9 @@ pub struct DebugReport {
     /// 存快照當下的不變量違反（空的代表狀態正常）。
     #[serde(default)]
     pub violations: Vec<crate::invariants::Violation>,
+    /// 播放器的效能統計（最近 600 幀）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perf: Option<serde_json::Value>,
 }
 
 pub fn make_report(
@@ -131,6 +134,7 @@ pub fn make_report(
         toasts: e.toasts.iter().map(|t| t.text.clone()).collect(),
         log_tail,
         violations: crate::invariants::check(e),
+        perf: None,
     }
 }
 

@@ -68,6 +68,7 @@ impl Ui {
         vec2((p.x - self.ox) / self.scale, (p.y - self.oy) / self.scale)
     }
     fn rect(&self, x: f32, y: f32, w: f32, h: f32, c: Color) {
+        crate::perf::count_draw();
         draw_rectangle(self.sx(x), self.sy(y), w * self.scale, h * self.scale, c);
     }
     /// 九宮格面板：四角不變形，邊與中間拉伸。
@@ -154,6 +155,7 @@ impl Ui {
     }
     /// y 是文字頂端。
     fn text(&self, s: &str, x: f32, y: f32, size: f32, c: Color) {
+        crate::perf::count_draw();
         let px = self.px(size);
         draw_text_ex(
             s,
@@ -202,6 +204,7 @@ impl Ui {
         lines
     }
     fn sprite(&self, s: &Sprite, x: f32, y: f32, w: f32, h: f32, tint: Color) {
+        crate::perf::count_draw();
         match s {
             Sprite::Sheet(t) => self.sheet_frame(t, 0, 0, x, y + h, w, h, tint, 1.0),
             Sprite::Texture(t, _) => draw_texture_ex(
@@ -287,6 +290,7 @@ impl Ui {
         tint: Color,
         sy: f32,
     ) {
+        crate::perf::count_draw();
         let k = t.width() / 64.0;
         let src = Rect::new(
             col as f32 * 16.0 * k,
@@ -470,6 +474,57 @@ enum DrawKind {
     Hopping { hop: f32, squash: f32, flip: bool },
 }
 
+/// 自動遊玩：方向鍵按住一段時間，偶爾按確認或取消。
+struct Autoplay {
+    rng: rpg_core::Rng,
+    frames: u64,
+    held: Option<usize>,
+    hold_left: u32,
+}
+
+impl Autoplay {
+    fn from_env() -> Option<Self> {
+        let frames: u64 = std::env::var("RPG_AUTOPLAY").ok()?.parse().ok()?;
+        let seed = std::env::var("RPG_AUTOPLAY_SEED")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1);
+        Some(Autoplay {
+            rng: rpg_core::Rng::new(seed),
+            frames,
+            held: None,
+            hold_left: 0,
+        })
+    }
+
+    /// 回傳這一幀按下的鍵與按住的方向（0 上、1 下、2 左、3 右）。
+    fn next(&mut self, title: bool) -> (Vec<Input>, Option<usize>) {
+        if title {
+            return (vec![Input::Confirm], None);
+        }
+        if self.hold_left > 0 {
+            self.hold_left -= 1;
+            return (Vec::new(), self.held);
+        }
+        self.held = None;
+        match self.rng.range(10) {
+            0..=6 => {
+                self.held = Some(self.rng.range(4));
+                self.hold_left = 8 + self.rng.range(30) as u32;
+                (Vec::new(), self.held)
+            }
+            7 | 8 => {
+                self.hold_left = 4;
+                (vec![Input::Confirm], None)
+            }
+            _ => {
+                self.hold_left = 4;
+                (vec![Input::Cancel], None)
+            }
+        }
+    }
+}
+
 struct Anim {
     from: Vec2,
     to: Vec2,
@@ -501,6 +556,10 @@ struct App {
     enemy_flash: f32,
     /// 每步檢查遊戲狀態有沒有壞掉。
     watcher: rpg_core::invariants::Watcher,
+    /// 效能統計（F3）。
+    perf: crate::perf::Perf,
+    /// 環境變數 RPG_AUTOPLAY=幀數 時自動遊玩，跑完寫出效能統計後結束。
+    autoplay: Option<Autoplay>,
     /// 這次執行已經回報過的違反代碼（每種只自動存一次快照）。
     violation_codes: std::collections::BTreeSet<String>,
     /// 戰鬥中跳出的數字：(文字, x, y, 經過秒數, 顏色)。
@@ -619,13 +678,14 @@ impl App {
             return;
         };
         let now = macroquad::miniquad::date::now() as u64;
-        let report = rpg_core::debug::make_report(
+        let mut report = rpg_core::debug::make_report(
             e,
             rpg_schema::bundle(p),
             crate::log::tail(),
             env!("CARGO_PKG_VERSION"),
             now,
         );
+        report.perf = serde_json::to_value(self.perf.summary()).ok();
         let name = format!("debug_report_{now}.json");
         let mut dirs: Vec<PathBuf> = Vec::new();
         if let Some(d) = std::env::current_exe()
@@ -738,6 +798,9 @@ impl App {
             }
         }
 
+        if is_key_pressed(KeyCode::F3) {
+            self.perf.show = !self.perf.show;
+        }
         if is_key_pressed(KeyCode::F2) {
             self.assets.smooth = !self.assets.smooth;
             self.assets.clear();
@@ -750,10 +813,17 @@ impl App {
             }
         }
 
-        let pressed: Vec<Input> = (0..6)
+        let mut pressed: Vec<Input> = (0..6)
             .filter(|i| key_pressed(KEYS[*i]) || self.pad.pressed(*i))
             .map(|i| PAD_INPUTS[i])
             .collect();
+        // 自動遊玩（效能與長時間測試用）：用固定種子產生輸入
+        let mut auto_held: Option<usize> = None;
+        if let Some(a) = &mut self.autoplay {
+            let (p, h) = a.next(matches!(self.screen, Screen::Title { .. }));
+            pressed = p;
+            auto_held = h;
+        }
 
         let n = if self.save_exists() { 2 } else { 1 };
         if let Screen::Title { cursor } = &mut self.screen {
@@ -803,7 +873,8 @@ impl App {
             }
             inputs.retain(|i| i.facing().is_none());
             if self.anim.is_none() {
-                let held = (0..4).find(|i| key_down(KEYS[*i]) || self.pad.held[*i]);
+                let held =
+                    auto_held.or_else(|| (0..4).find(|i| key_down(KEYS[*i]) || self.pad.held[*i]));
                 let dir = match (self.queued_dir.take(), held) {
                     (Some(d), _) => Some(d),
                     (None, Some(i)) if self.move_cooldown <= 0.0 => Some(PAD_INPUTS[i]),
@@ -1012,6 +1083,7 @@ impl App {
                         self.draw_pops();
                     } else {
                         self.draw_world();
+                        self.perf.mark(1);
                         self.draw_hud();
                         self.draw_dialogue();
                         self.draw_message();
@@ -1033,6 +1105,16 @@ impl App {
         }
         self.pad.draw(&self.ui);
         self.draw_banner();
+        if self.perf.show {
+            let lines = self.perf.panel_lines();
+            let h = 12.0 + lines.len() as f32 * 15.0;
+            self.ui
+                .rect(VW - 318.0, 6.0, 312.0, h, Color::new(0.0, 0.0, 0.0, 0.72));
+            for (i, l) in lines.iter().enumerate() {
+                self.ui
+                    .text(l, VW - 310.0, 10.0 + i as f32 * 15.0, 12.0, WHITE);
+            }
+        }
         // 黑邊外蓋，避免地圖畫出邏輯畫面
         let (sw, sh) = (screen_width(), screen_height());
         let u = &self.ui;
@@ -1125,17 +1207,21 @@ impl App {
             return;
         };
         let cam = self.camera(e);
-        let m = e.map().clone();
-        let tiles = e.game.tiles.clone();
+        let pp = self.player_pos(e);
+        // 只借用，不複製整張地圖（以前每幀複製，F3 面板看得到大量記憶體配置）
+        let m = e.map();
+        let tiles = &e.game.tiles;
+        let assets = &mut self.assets;
         let floor = e
             .game
             .project
             .maps
             .get(&m.id)
-            .map(|d| d.floor().to_string())
-            .unwrap_or_else(|| "grass".into());
+            .map(|d| d.floor())
+            .unwrap_or("grass");
+        let grass_overridden = assets.overridden("grass");
         // 地面：(x, y, 圖片)
-        let mut ground: Vec<(f32, f32, String)> = Vec::new();
+        let mut ground: Vec<(f32, f32, &str)> = Vec::new();
         let mut edges: Vec<(f32, f32, f32, f32, Color)> = Vec::new();
         let mut waters: Vec<(f32, f32, f32)> = Vec::new();
         // 依「腳底的 y」排序後再畫的東西，前面的會被後面的擋住
@@ -1149,25 +1235,25 @@ impl App {
                 if px < -2.0 * T || py < -T || px > VW + T || py > VH + 2.0 * T {
                     continue;
                 }
-                let name = m.cells[m.index(x, y)].clone();
-                let info = tiles.get(&name);
+                let name = m.cells[m.index(x, y)].as_str();
+                let info = tiles.get(name);
                 if info.is_some_and(|t| t.autotile) {
-                    edges.extend(autotile_edges(&m, x, y, &name, px, py));
+                    edges.extend(autotile_edges(m, x, y, name, px, py));
                 }
                 if name.contains("water") {
                     waters.push((px, py, (x * 7 + y * 13) as f32));
                 }
-                let sprite = info.map(|t| t.sprite.clone()).unwrap_or(name);
+                let sprite = info.map(|t| t.sprite.as_str()).unwrap_or(name);
                 // 內建草地：加上花紋變化與花草石頭
-                if sprite == "grass" && !self.assets.overridden("grass") {
+                if sprite == "grass" && !grass_overridden {
                     let (variant, decor) = rpg_schema::assets::grass_decor(&m.id, x, y);
-                    ground.push((px, py, variant.unwrap_or("grass").to_string()));
+                    ground.push((px, py, variant.unwrap_or("grass")));
                     if let Some(d) = decor.filter(|_| !occupied.contains(&(x, y))) {
-                        ground.push((px, py, d.to_string()));
+                        ground.push((px, py, d));
                     }
                     continue;
                 }
-                let sp = self.assets.get(&sprite);
+                let sp = assets.get(sprite);
                 match &sp {
                     // 比一格大的圖（大樹）：先鋪地面，圖本身底部對齊格子、往上長，跟角色一起排序
                     Sprite::Texture(_, size) if *size != vec2(16.0, 16.0) => {
@@ -1175,9 +1261,8 @@ impl App {
                             rpg_schema::assets::grass_decor(&m.id, x, y)
                                 .0
                                 .unwrap_or("grass")
-                                .to_string()
                         } else {
-                            floor.clone()
+                            floor
                         };
                         ground.push((px, py, under));
                         let (w, h) = (size.x / 16.0 * T, size.y / 16.0 * T);
@@ -1239,7 +1324,7 @@ impl App {
             );
             let Some(n) = name else { continue };
             let (px, py) = (inst.x as f32 * T - cam.x, inst.y as f32 * T - cam.y);
-            let sp = self.assets.get(&n);
+            let sp = assets.get(&n);
             // 呼吸：腳不動，身體上下伸縮一點點
             let breath = 1.0 + 0.03 * (t * 2.4 + i as f32 * 1.7).sin();
             let kind = match &sp {
@@ -1261,19 +1346,18 @@ impl App {
             });
         }
         // 主角
-        let pp = self.player_pos(e);
         let (row, facing) = match e.state.facing {
             Facing::Down => (0, "down"),
             Facing::Right => (1, "right"),
             Facing::Up => (2, "up"),
             Facing::Left => (3, "left"),
         };
-        let base = e.state.player.sprite.clone();
-        let mut sp = self.assets.get(&base);
+        let base = e.state.player.sprite.as_str();
+        let mut sp = assets.get(base);
         if !matches!(sp, Sprite::Sheet(_)) {
             let directional = format!("{base}_{facing}");
-            if self.assets.exists(&directional) {
-                sp = self.assets.get(&directional);
+            if assets.exists(&directional) {
+                sp = assets.get(&directional);
             }
         }
         let (px, py) = (pp.x * T - cam.x, pp.y * T - cam.y);
@@ -1315,7 +1399,7 @@ impl App {
         });
 
         for (x, y, s) in ground {
-            let sp = self.assets.get(&s);
+            let sp = assets.get(s);
             self.ui.sprite(&sp, x, y, T, T, WHITE);
         }
         // 水面：慢慢明暗起伏，加上會漂移的反光
@@ -2081,6 +2165,8 @@ pub async fn run(source: Source) {
         enemy_flash: 0.0,
         pops: Vec::new(),
         watcher: Default::default(),
+        perf: crate::perf::Perf::new(600),
+        autoplay: Autoplay::from_env(),
         violation_codes: Default::default(),
         player_flash: 0.0,
         time: 0.0,
@@ -2135,9 +2221,32 @@ pub async fn run(source: Source) {
             next_frame().await;
             continue;
         }
+        app.perf.begin();
         app.update();
+        app.perf.mark(0);
+        app.perf.mark(1);
         app.draw();
+        app.perf.mark(2);
         app.sync_audio().await;
+        app.perf.mark(3);
+        let cache = app.assets.cache_len();
+        app.perf.end(cache);
+        if app
+            .autoplay
+            .as_ref()
+            .is_some_and(|a| app.perf.frame_count() >= a.frames)
+        {
+            let summary = app.perf.summary();
+            let text = serde_json::to_string_pretty(&summary).unwrap_or_default();
+            crate::log::line(&format!("自動遊玩結束：{text}"));
+            match std::env::var("RPG_PERF_OUT") {
+                Ok(path) => {
+                    let _ = std::fs::write(path, &text);
+                }
+                Err(_) => println!("{text}"),
+            }
+            std::process::exit(0);
+        }
         next_frame().await;
     }
 }
