@@ -39,6 +39,7 @@ struct Ui {
     /// 字型與自己管理的文字貼圖（見 glyphs.rs）。
     glyphs: crate::glyphs::Glyphs,
     /// 目前字型裡有外框的字（字型瘦身用；專案出現新字時重建）。
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     font_chars: std::collections::BTreeSet<char>,
     /// 顯示前翻譯（原文語言時什麼都不做）。
     tr: rpg_schema::i18n::Translator,
@@ -792,6 +793,11 @@ struct App {
     system: Option<usize>,
     /// 按鍵說明開著。
     help: bool,
+    /// 網頁版背景下載的圖片：下載好的放進來，每幀取走交給 assets；第二個數字是總張數。
+    #[cfg(target_arch = "wasm32")]
+    image_inbox: Option<(ImageInbox, usize)>,
+    #[cfg(target_arch = "wasm32")]
+    images_loaded: usize,
     /// 任務完成演出與開始時間。
     celebrate: Option<(rpg_core::Celebration, f32)>,
     /// 剛換地圖，等方向鍵全部放開才能再走。
@@ -934,6 +940,7 @@ impl App {
             .then(|| l.to_string())
     }
 
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     fn set_project(&mut self, p: Project) {
         let report = validate(&p);
         crate::log::line(&format!(
@@ -1187,6 +1194,8 @@ impl App {
     }
 
     fn update(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        self.receive_images();
         let dt = get_frame_time().min(0.1);
         self.time += dt;
         self.ui.time = self.time;
@@ -1750,6 +1759,11 @@ impl App {
         }
         self.pad.draw(&self.ui);
         self.draw_banner();
+        #[cfg(target_arch = "wasm32")]
+        if let Some((_, total)) = &self.image_inbox {
+            let msg = format!("圖片下載中 {}/{}", self.images_loaded, total);
+            self.ui.text(&msg, 8.0, VH - 16.0, 11.0, DIM);
+        }
         if matches!(self.screen, Screen::Playing)
             && self.system.is_none()
             && self.celebrate.is_none()
@@ -2584,6 +2598,57 @@ impl App {
         u.text(hint, x + 16.0, y + h + 8.0, 12.0, DIM);
         if let Some(c) = &v.confirm {
             self.draw_confirm(c);
+        }
+    }
+
+    /// 網頁版：images.json 列出的圖片在背景一張一張下載，遊戲不用等。
+    #[cfg(target_arch = "wasm32")]
+    async fn start_image_download(&mut self) {
+        let Ok(text) = macroquad::file::load_string("images.json").await else {
+            return;
+        };
+        let Ok(names) = serde_json::from_str::<Vec<String>>(&text) else {
+            return;
+        };
+        if names.is_empty() {
+            return;
+        }
+        crate::log::line(&format!("背景下載 {} 張圖片", names.len()));
+        let inbox = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let total = names.len();
+        let sink = inbox.clone();
+        macroquad::experimental::coroutines::start_coroutine(async move {
+            for name in names {
+                match macroquad::file::load_file(&format!("images/{name}.png")).await {
+                    Ok(bytes) => {
+                        if let Ok(mut v) = sink.lock() {
+                            v.push((name, bytes));
+                        }
+                    }
+                    Err(e) => crate::log::line(&format!("圖片下載失敗 {name}：{e}")),
+                }
+            }
+        });
+        self.image_inbox = Some((inbox, total));
+    }
+
+    /// 每幀把背景下載好的圖片交給 assets。
+    #[cfg(target_arch = "wasm32")]
+    fn receive_images(&mut self) {
+        let Some((inbox, total)) = &self.image_inbox else {
+            return;
+        };
+        let got: Vec<_> = inbox
+            .lock()
+            .map(|mut v| v.drain(..).collect())
+            .unwrap_or_default();
+        let total = *total;
+        if !got.is_empty() {
+            self.images_loaded += got.len();
+            self.assets.add_embedded(got);
+        }
+        if self.images_loaded >= total {
+            self.image_inbox = None;
         }
     }
 
@@ -3422,6 +3487,41 @@ fn issues_to_lines(issues: &[rpg_schema::Issue]) -> Vec<String> {
         .collect()
 }
 
+/// 背景下載好、還沒交給 assets 的圖片。
+#[cfg(target_arch = "wasm32")]
+type ImageInbox = std::sync::Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>;
+
+/// 網頁版讀檔：0.2 秒內讀到就直接進遊戲；超過 0.2 秒才畫「載入中」畫面（issue #20）。
+#[cfg(target_arch = "wasm32")]
+async fn load_with_splash(path: &'static str) -> Result<String, macroquad::Error> {
+    use macroquad::experimental::coroutines::start_coroutine;
+    let job = start_coroutine(async move { macroquad::file::load_string(path).await });
+    let start = get_time();
+    loop {
+        if job.is_done() {
+            break;
+        }
+        let t = get_time() - start;
+        if t > 0.2 {
+            clear_background(Color::new(0.06, 0.07, 0.1, 1.0));
+            let (w, h) = (screen_width(), screen_height());
+            let label = "Loading...";
+            let size = 32.0;
+            let dim = measure_text(label, None, size as u16, 1.0);
+            draw_text(label, (w - dim.width) / 2.0, h / 2.0 - 10.0, size, WHITE);
+            // 沒有進度可報，畫一條來回跑的小方塊
+            let bar = 160.0;
+            let x0 = (w - bar) / 2.0;
+            draw_rectangle_lines(x0, h / 2.0 + 10.0, bar, 8.0, 1.0, GRAY);
+            let k = ((t * 1.5).sin() * 0.5 + 0.5) as f32;
+            draw_rectangle(x0 + k * (bar - 30.0), h / 2.0 + 10.0, 30.0, 8.0, WHITE);
+        }
+        next_frame().await;
+    }
+    job.retrieve()
+        .unwrap_or(Err(macroquad::Error::UnknownError("load")))
+}
+
 pub async fn run(source: Source) {
     crate::log::line(&format!("記憶體：啟動 {:.1} MB", crate::perf::heap_mb()));
 
@@ -3450,7 +3550,7 @@ pub async fn run(source: Source) {
     #[cfg(target_arch = "wasm32")]
     let (project, banner): (Option<Project>, Vec<String>) = {
         let _ = source;
-        match macroquad::file::load_string("game.json").await {
+        match load_with_splash("game.json").await {
             Ok(t) => {
                 match rpg_schema::unbundle(&t).inspect(|_| images = rpg_schema::bundle_images(&t)) {
                     Ok(p) => (Some(p), Vec::new()),
@@ -3534,6 +3634,10 @@ pub async fn run(source: Source) {
         system: None,
         help: false,
         celebrate: None,
+        #[cfg(target_arch = "wasm32")]
+        image_inbox: None,
+        #[cfg(target_arch = "wasm32")]
+        images_loaded: 0,
         fade: 0.0,
         banner,
         pad: Pad::default(),
@@ -3562,6 +3666,8 @@ pub async fn run(source: Source) {
         app.audio.set_project(p);
     }
     app.apply_saved_settings();
+    #[cfg(target_arch = "wasm32")]
+    app.start_image_download().await;
     // 語言：玩家選過的 → 專案預設 → 原文
     let lang = app
         .saved_language()

@@ -1,5 +1,6 @@
 //! 一鍵匯出：把專案做成可以直接發給別人玩的資料夾（Windows 或網頁版）。
-//! 只帶遊戲用到的圖片，圖片和資料一起打包進 game.json。
+//! 只帶遊戲用到的圖片。Windows 版把圖片和資料一起打包進 game.json；
+//! 網頁版把圖片分開放在 images/，遊戲先進來、圖片在背景下載（issue #20）。
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -67,7 +68,27 @@ pub fn export(
         files.push(name.to_string());
         Ok(())
     };
-    write("game.json", bundle_with_images(p, &images).as_bytes())?;
+    if web {
+        // 網頁版：game.json 只放資料，圖片各自一個檔，images.json 列出要下載的圖
+        write(
+            "game.json",
+            bundle_with_images(p, &BTreeMap::new()).as_bytes(),
+        )?;
+        if !images.is_empty() {
+            std::fs::create_dir_all(out.join("images"))
+                .map_err(|e| format!("建立 images 資料夾失敗：{e}"))?;
+            for (name, bytes) in &images {
+                write(&format!("images/{name}.png"), bytes)?;
+            }
+            let list: Vec<&String> = images.keys().collect();
+            write(
+                "images.json",
+                serde_json::to_string(&list).unwrap_or_default().as_bytes(),
+            )?;
+        }
+    } else {
+        write("game.json", bundle_with_images(p, &images).as_bytes())?;
+    }
     write("字型授權-OFL.txt", OFL.as_bytes())?;
     if p.config.tile_size() >= 32 {
         write("素材作者-LPC-Revised.txt", LPC_CREDITS.as_bytes())?;
@@ -103,7 +124,7 @@ pub fn export(
                 std::fs::set_permissions(out.join(&name), std::fs::Permissions::from_mode(0o755));
         }
         let readme = format!(
-            "{}\r\n\r\n雙擊 {name} 開始玩。\r\n操作：方向鍵／WASD 移動，Space／Enter 調查與確認，Esc 選單，F5 存檔，F9 讀檔。\r\n\r\n用 AI RPG Engine 製作。\r\n",
+            "{}\r\n\r\n雙擊 {name} 開始玩。\r\n操作：方向鍵／WASD 或滑鼠點擊移動，Space／Enter 調查與確認，Esc 選單，Tab 系統選單（存檔、音效），F5 存檔，F9 讀檔。\r\n\r\n用 AI RPG Engine 製作。\r\n",
             p.config.title
         );
         write("遊戲說明.txt", readme.as_bytes())?;

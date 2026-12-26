@@ -208,6 +208,7 @@ pub fn make_texture(img: Image, smooth: bool) -> Texture2D {
 }
 
 /// 引擎有沒有內建這張圖。
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub fn is_builtin(name: &str) -> bool {
     BUILTIN.iter().chain(BUILTIN32).any(|(n, _)| *n == name)
 }
@@ -275,6 +276,19 @@ impl Assets {
         self.cache.clear();
     }
 
+    /// 背景下載到的圖片陸續加進來（網頁版，issue #20）；之前畫的佔位方塊會換成真圖。
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub fn add_embedded(&mut self, images: impl IntoIterator<Item = (String, Vec<u8>)>) {
+        let mut any = false;
+        for (name, bytes) in images {
+            self.embedded.insert(name, bytes);
+            any = true;
+        }
+        if any {
+            self.cache.clear();
+        }
+    }
+
     /// 換上專案的角色參數；有變才清快取。
     pub fn set_characters(
         &mut self,
@@ -319,6 +333,7 @@ impl Assets {
     }
 
     /// 專案自己放了同名圖（或打包附帶），就不要套用內建的草地裝飾。
+    #[cfg_attr(target_arch = "wasm32", allow(clippy::needless_bool))]
     pub fn overridden(&self, name: &str) -> bool {
         if self.embedded.contains_key(name) {
             return true;

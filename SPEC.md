@@ -683,7 +683,8 @@ rpg-player export <game_data> <資料夾> [--web] # 匯出成可發佈的遊戲�
 
 - `windows`：複製 rpg-player 執行檔、`game.json`、字型授權與遊戲說明；雙擊執行檔就玩 game.json。
 - `web`：複製 rpg-player 旁 `web/` 資料夾的 wasm 與載入頁，加上 `game.json`。
-- 只打包遊戲用到的圖片（`used_images`）；專案自己的 PNG 以 Base64 存在 game.json 的 `images/{名稱}.png` 鍵，舊版播放器會忽略。
+- 只打包遊戲用到的圖片（`used_images`）。Windows 版：專案自己的 PNG 以 Base64 存在 game.json 的 `images/{名稱}.png` 鍵，舊版播放器會忽略。
+- 網頁版（v0.8.8，issue #20）：game.json 只放資料，圖片另存成 `images/{名稱}.png`，`images.json` 列出檔名。播放器讀到 game.json 就進遊戲，圖片在背景一張一張下載，到了就換掉佔位方塊（或內建同名圖），畫面左下角顯示「圖片下載中 n/總數」。game.json 在 0.2 秒內讀到就直接進遊戲，超過 0.2 秒才畫「Loading...」畫面。用 `pack` 打包的單一 game.json（圖片在裡面）照樣能玩。
 - 回報 `images_included`、`images_builtin`、`images_generated`、`images_missing`（會顯示成佔位方塊）。
 
 ### 9.4.3 聲音
