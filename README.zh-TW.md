@@ -4,6 +4,9 @@
 
 [![CI](https://github.com/chiisen/ai-rpg-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/chiisen/ai-rpg-engine/actions/workflows/ci.yml)
 [![授權：MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#授權與素材來源)
+[![線上試玩](https://img.shields.io/badge/%E7%B7%9A%E4%B8%8A-%E8%A9%A6%E7%8E%A9-brightgreen.svg)](https://chiisen.github.io/ai-rpg-engine/)
+
+**▶ 在瀏覽器直接試玩範例遊戲：https://chiisen.github.io/ai-rpg-engine/**（方向鍵移動、Space 對話、Esc 選單；每次推 main 自動更新）
 
 AI 優先（AI-first）的 2D RPG 製作引擎與 MCP Server，以 Rust 撰寫。
 

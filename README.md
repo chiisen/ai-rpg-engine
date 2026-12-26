@@ -4,6 +4,9 @@
 
 [![CI](https://github.com/chiisen/ai-rpg-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/chiisen/ai-rpg-engine/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license-and-asset-credits)
+[![Play in browser](https://img.shields.io/badge/play-in%20browser-brightgreen.svg)](https://chiisen.github.io/ai-rpg-engine/)
+
+**▶ Play the sample game in your browser: https://chiisen.github.io/ai-rpg-engine/** (arrow keys to move, Space to talk, Esc for the menu; rebuilt automatically on every push to main).
 
 An **AI-first** 2D RPG engine and MCP server, written in Rust.
 
