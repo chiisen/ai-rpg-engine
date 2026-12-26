@@ -463,6 +463,19 @@ struct App {
     save_path: PathBuf,
 }
 
+/// 存檔前檢查狀態，正常才用原子寫入＋備份輪替寫入。
+#[cfg(not(target_arch = "wasm32"))]
+fn write_save(path: &std::path::Path, e: &Engine) -> Result<(), String> {
+    let bad = rpg_core::invariants::check(e);
+    if !bad.is_empty() {
+        for b in &bad {
+            crate::log::line(&format!("狀態異常，拒絕存檔：{}：{}", b.code, b.message));
+        }
+        return Err("遊戲狀態異常，為了保護存檔沒有寫入（見記錄檔，可按 F12 回報）".into());
+    }
+    rpg_core::savefile::write(path, &e.state).map_err(|e| e.to_string())
+}
+
 fn seed() -> u64 {
     (macroquad::miniquad::date::now() * 1000.0) as u64
 }
@@ -539,7 +552,7 @@ impl App {
             e.toast("現在不能存檔");
             return;
         }
-        match std::fs::write(&self.save_path, e.state.to_json()) {
+        match write_save(&self.save_path, e) {
             Ok(_) => e.toast("已存檔（F9 讀檔）"),
             Err(err) => e.toast(format!("存檔失敗：{err}")),
         }
@@ -590,21 +603,42 @@ impl App {
         let Some(p) = &self.project else {
             return false;
         };
-        let Ok(text) = std::fs::read_to_string(&self.save_path) else {
-            return false;
-        };
-        match rpg_core::SaveState::from_json(&text) {
-            Ok(s) => {
+        match rpg_core::savefile::read(&self.save_path) {
+            Ok((s, from, errors)) => {
+                for err in &errors {
+                    crate::log::line(&format!("存檔讀取失敗，改用備份：{err}"));
+                }
                 let mut e = Engine::from_save(compile(p), s, seed());
-                e.toast("已讀取存檔");
+                let fixes = rpg_core::savefile::repair(&mut e);
+                for f in &fixes {
+                    crate::log::line(&format!("讀檔修正：{f}"));
+                }
+                if !errors.is_empty() {
+                    e.toast(format!(
+                        "最新存檔壞了，已讀取備份 {}",
+                        from.file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default()
+                    ));
+                } else if !fixes.is_empty() {
+                    e.toast(format!(
+                        "已讀取存檔（自動修正 {} 處，見記錄檔）",
+                        fixes.len()
+                    ));
+                } else {
+                    e.toast("已讀取存檔");
+                }
                 self.engine = Some(e);
                 self.watcher.reset();
                 self.anim = None;
                 self.screen = Screen::Playing;
                 true
             }
-            Err(err) => {
-                self.banner = vec![err];
+            Err(errors) => {
+                for err in &errors {
+                    crate::log::line(&format!("讀檔失敗：{err}"));
+                }
+                self.banner = errors;
                 false
             }
         }
@@ -894,7 +928,7 @@ impl App {
         e.save_requested = false;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            match std::fs::write(&self.save_path, e.state.to_json()) {
+            match write_save(&self.save_path, e) {
                 Ok(_) => {
                     e.toast("冒險已記錄（下次可從標題畫面繼續）");
                     crate::log::line(&format!("存檔點存檔：{}", self.save_path.display()));

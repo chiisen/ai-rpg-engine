@@ -7,6 +7,7 @@ pub mod battle;
 pub mod debug;
 pub mod invariants;
 pub mod rng;
+pub mod savefile;
 pub mod sim;
 pub mod state;
 
