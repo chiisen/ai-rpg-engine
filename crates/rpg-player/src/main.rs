@@ -20,6 +20,7 @@ mod audio;
 #[cfg(not(target_arch = "wasm32"))]
 mod export;
 mod fontprune;
+mod glyphs;
 mod log;
 mod perf;
 #[cfg(not(target_arch = "wasm32"))]

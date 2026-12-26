@@ -44,6 +44,12 @@ unsafe impl GlobalAlloc for CountingAlloc {
 }
 
 static TEXTURES: AtomicU64 = AtomicU64::new(0);
+static FONT_REBUILDS: AtomicU64 = AtomicU64::new(0);
+
+/// 字型快取重建時呼叫。
+pub fn count_font_rebuild() {
+    FONT_REBUILDS.fetch_add(1, Relaxed);
+}
 static DRAWS: AtomicU64 = AtomicU64::new(0);
 
 /// 建立貼圖時呼叫。
@@ -85,6 +91,10 @@ pub struct Summary {
     pub textures_after_warmup: u64,
     pub heap_kb_first: u64,
     pub heap_kb_last: u64,
+    /// 整段執行的最高記憶體（字型快取撐大這類一次跳很多的問題看這個）。
+    pub heap_kb_max: u64,
+    /// 字型快取重建了幾次（快滿或視窗縮放改變）。
+    pub font_rebuilds: u64,
     /// 記憶體每 1000 幀增加多少 KB（線性回歸斜率）。
     pub heap_kb_per_1000_frames: f32,
     pub sprite_cache: usize,
@@ -247,6 +257,14 @@ impl Perf {
             textures_after_warmup: self.textures_after_warmup,
             heap_kb_first: self.heap_first.unwrap_or(0),
             heap_kb_last: f.last().map(|s| s.heap_kb).unwrap_or(0),
+            heap_kb_max: self
+                .heap_samples
+                .iter()
+                .map(|(_, kb)| *kb)
+                .chain(f.iter().map(|s| s.heap_kb))
+                .max()
+                .unwrap_or(0),
+            font_rebuilds: FONT_REBUILDS.load(Relaxed),
             heap_kb_per_1000_frames: (slope * 1000.0) as f32,
             sprite_cache: f.last().map(|s| s.sprite_cache).unwrap_or(0),
             slowest,

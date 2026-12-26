@@ -33,7 +33,8 @@ pub enum Source {
 // ───────────────────────── 畫面座標換算與繪圖工具 ─────────────────────────
 
 struct Ui {
-    font: Font,
+    /// 字型與自己管理的文字貼圖（見 glyphs.rs）。
+    glyphs: crate::glyphs::Glyphs,
     /// 目前字型裡有外框的字（字型瘦身用；專案出現新字時重建）。
     font_chars: std::collections::BTreeSet<char>,
     /// 顯示前翻譯（原文語言時什麼都不做）。
@@ -65,6 +66,7 @@ impl Ui {
         self.scale = (sw / VW).min(sh / VH);
         self.ox = (sw - VW * self.scale) / 2.0;
         self.oy = (sh - VH * self.scale) / 2.0;
+        self.glyphs.begin_frame(self.px(16.0));
     }
     fn sx(&self, x: f32) -> f32 {
         self.ox + x * self.scale
@@ -179,17 +181,13 @@ impl Ui {
         let b = Self::font_bucket(size);
         let px = self.px(b);
         let scale = size / b;
-        draw_text_ex(
+        self.glyphs.draw(
             s,
             self.sx(x).round(),
             (self.sy(y) + px as f32 * scale * 0.82).round(),
-            TextParams {
-                font: Some(&self.font),
-                font_size: px,
-                font_scale: scale,
-                color: c,
-                ..Default::default()
-            },
+            px,
+            scale,
+            c,
         );
     }
     fn text_shadow(&self, s: &str, x: f32, y: f32, size: f32, c: Color) {
@@ -208,7 +206,7 @@ impl Ui {
     /// 量已經翻譯好的文字。
     fn measure_raw(&self, s: &str, size: f32) -> f32 {
         let b = Self::font_bucket(size);
-        measure_text(s, Some(&self.font), self.px(b), size / b).width / self.scale
+        self.glyphs.measure(s, self.px(b), size / b) / self.scale
     }
     fn text_center(&self, s: &str, cx: f32, y: f32, size: f32, c: Color) {
         let w = self.measure(s, size);
@@ -697,17 +695,11 @@ impl App {
         }
     }
 
-    fn warm_font_cache_with(&mut self, p: &Project) {
-        let mut warm = String::from("0123456789/：，。！？▶▼▲◀");
-        for d in p.dialogues.values() {
-            for l in &d.lines {
-                warm.push_str(l.text());
-            }
-        }
-        let chars: Vec<char> = warm.chars().collect();
-        // 對話用的 16 級（其他字級第一次出現時才畫進快取）
-        let px = self.ui.px(16.0);
-        self.ui.font.populate_font_cache(&chars, px);
+    fn warm_font_cache_with(&mut self, _p: &Project) {
+        // 只預先畫數字和標點；對話的字第一次出現時才畫（一次幾十個字，不會卡）。
+        // 以前一開始就畫全部對話，字一多就把字型快取撐大四倍。
+        let warm = "0123456789/：，。！？▶▼▲◀";
+        self.ui.measure_raw(warm, 16.0);
     }
 
     /// 換語言：重建翻譯器；remember 為 true 時記到 settings.json。
@@ -758,8 +750,8 @@ impl App {
             if !need.is_subset(&self.ui.font_chars) {
                 let mut all = need;
                 all.extend(self.ui.font_chars.iter().copied());
-                let (font, chars) = build_font(&all);
-                self.ui.font = font;
+                let (glyphs, chars) = build_font(&all);
+                self.ui.glyphs = glyphs;
                 self.ui.font_chars = chars;
                 crate::log::line(&format!("字型重建：保留 {} 個字", self.ui.font_chars.len()));
                 self.warm_font_cache_with(&p);
@@ -1235,6 +1227,30 @@ impl App {
         e.toast("網頁版不能存檔，請用 Windows 版");
     }
 
+    /// 測試用：環境變數 RPG_FONT_STRESS 有設定時，每幀用三種字級畫 8 個還沒畫過的字（透明），
+    /// 很快把字型裡的每個字都畫一遍，檢查字型快取不會一直長大（CI 效能測試用）。
+    #[cfg(not(target_arch = "wasm32"))]
+    fn font_stress(&mut self) {
+        if std::env::var_os("RPG_FONT_STRESS").is_none() {
+            return;
+        }
+        let n = self.ui.font_chars.len().max(1);
+        let start = (self.perf.frame_count() as usize * 8) % n;
+        let chunk: String = self
+            .ui
+            .font_chars
+            .iter()
+            .cycle()
+            .skip(start)
+            .take(8)
+            .collect();
+
+        let clear = Color::new(0.0, 0.0, 0.0, 0.0);
+        for size in [12.0, 16.0, 20.0] {
+            self.ui.text(&chunk, 0.0, 0.0, size, clear);
+        }
+    }
+
     // ───────────────────────── 繪圖 ─────────────────────────
 
     fn draw(&mut self) {
@@ -1275,6 +1291,8 @@ impl App {
         }
         self.pad.draw(&self.ui);
         self.draw_banner();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.font_stress();
         if self.perf.show {
             let lines = self.perf.panel_lines();
             let h = 12.0 + lines.len() as f32 * 15.0;
@@ -2497,16 +2515,16 @@ fn needed_chars(p: Option<&Project>, banner: &[String]) -> std::collections::BTr
 /// 只保留需要的字的字型（失敗就用完整字型）。
 fn build_font(
     extra: &std::collections::BTreeSet<char>,
-) -> (Font, std::collections::BTreeSet<char>) {
+) -> (crate::glyphs::Glyphs, std::collections::BTreeSet<char>) {
     let mut keep = crate::fontprune::base_chars();
     keep.extend(extra.iter().copied());
     if let Some(bytes) = crate::fontprune::prune(FONT_BYTES, &keep) {
-        if let Ok(f) = load_ttf_font_from_bytes(&bytes) {
-            return (f, keep);
+        if let Some(g) = crate::glyphs::Glyphs::new(&bytes) {
+            return (g, keep);
         }
     }
     crate::log::line("字型瘦身失敗，改用完整字型");
-    let f = load_ttf_font_from_bytes(FONT_BYTES).expect("內建字型載入失敗");
+    let f = crate::glyphs::Glyphs::new(FONT_BYTES).expect("內建字型載入失敗");
     let all: std::collections::BTreeSet<char> = char::from_u32(0x20)
         .into_iter()
         .chain((0x21..0x10000).filter_map(char::from_u32))
@@ -2560,14 +2578,14 @@ pub async fn run(source: Source) {
         }
     };
 
-    let (font, font_chars) = build_font(&needed_chars(project.as_ref(), &banner));
+    let (glyphs, font_chars) = build_font(&needed_chars(project.as_ref(), &banner));
     crate::log::line(&format!(
         "記憶體：字型載入後 {:.1} MB（保留 {} 個字）",
         crate::perf::heap_mb(),
         font_chars.len()
     ));
     let ui = Ui {
-        font,
+        glyphs,
         font_chars,
         tr: Default::default(),
         scale: 1.0,

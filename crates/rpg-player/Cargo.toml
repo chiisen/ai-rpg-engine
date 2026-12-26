@@ -13,6 +13,8 @@ rpg-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 macroquad = { version = "0.4", default-features = false, features = ["audio"] }
+# 和 macroquad 用的同一版：自己管理文字貼圖（glyphs.rs）
+fontdue = "0.9"
 # 和 macroquad 的字型庫同一版，用來挑出字型裡要用的字（不會多下載新套件）
 ttf-parser = { version = "0.25", default-features = false, features = ["std", "opentype-layout", "apple-layout", "variable-fonts", "glyph-names"] }
 
