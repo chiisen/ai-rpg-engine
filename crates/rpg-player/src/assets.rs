@@ -186,6 +186,10 @@ pub struct Assets {
     /// project.json 的 characters：用參數產生的角色。
     characters: HashMap<String, rpg_schema::model::CharacterSpec>,
     cache: HashMap<String, Sprite>,
+    /// 這張地圖期間用過的圖（換地圖時沒用過的會被移除）。
+    touched: std::collections::HashSet<String>,
+    /// 累計移除過幾張圖。
+    evicted: usize,
 }
 
 impl Assets {
@@ -197,6 +201,8 @@ impl Assets {
             smooth: true,
             characters: HashMap::new(),
             cache: HashMap::new(),
+            touched: Default::default(),
+            evicted: 0,
         }
     }
 
@@ -207,6 +213,8 @@ impl Assets {
             smooth: true,
             characters: HashMap::new(),
             cache: HashMap::new(),
+            touched: Default::default(),
+            evicted: 0,
         }
     }
 
@@ -258,7 +266,26 @@ impl Assets {
         !matches!(self.get(name), Sprite::Placeholder(..))
     }
 
+    /// 換地圖時呼叫：上一張地圖期間沒用到的圖從記憶體移除（需要時會再載入）。
+    /// 回傳移除了幾張。
+    pub fn evict_untouched(&mut self) -> usize {
+        let before = self.cache.len();
+        let touched = std::mem::take(&mut self.touched);
+        self.cache.retain(|k, _| touched.contains(k));
+        let n = before - self.cache.len();
+        self.evicted += n;
+        n
+    }
+
+    /// 載入過的圖總數（目前快取的加上移除過的），效能檢查用。
+    pub fn loaded_total(&self) -> usize {
+        self.cache.len() + self.evicted
+    }
+
     pub fn get(&mut self, name: &str) -> Sprite {
+        if !self.touched.contains(name) {
+            self.touched.insert(name.to_string());
+        }
         if let Some(s) = self.cache.get(name) {
             return s.clone();
         }
@@ -372,5 +399,23 @@ mod builtin_list_tests {
             here, schema,
             "rpg-schema 的 BUILTIN_IMAGES 要跟內建圖清單一致"
         );
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod evict_tests {
+    use super::*;
+
+    #[test]
+    fn evicts_images_unused_on_last_map() {
+        let mut a = Assets::new(None);
+        // 不存在的名字會得到佔位圖，不需要顯示卡
+        a.get("zz_test_a");
+        a.get("zz_test_b");
+        assert_eq!(a.evict_untouched(), 0, "上一張地圖都用過");
+        a.get("zz_test_a");
+        assert_eq!(a.evict_untouched(), 1, "b 這張地圖沒用到");
+        assert_eq!(a.cache_len(), 1);
+        assert_eq!(a.loaded_total(), 2);
     }
 }

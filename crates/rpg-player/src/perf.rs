@@ -12,6 +12,11 @@ use serde::Serialize;
 pub struct CountingAlloc;
 
 static HEAP_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+/// 目前程式自己配置的記憶體（MB），不含顯示卡驅動與作業系統的部分。
+pub fn heap_mb() -> f64 {
+    HEAP_BYTES.load(Relaxed) as f64 / 1024.0 / 1024.0
+}
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
 
 unsafe impl GlobalAlloc for CountingAlloc {

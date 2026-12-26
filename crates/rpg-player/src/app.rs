@@ -34,6 +34,8 @@ pub enum Source {
 
 struct Ui {
     font: Font,
+    /// 目前字型裡有外框的字（字型瘦身用；專案出現新字時重建）。
+    font_chars: std::collections::BTreeSet<char>,
     scale: f32,
     ox: f32,
     oy: f32,
@@ -153,17 +155,31 @@ impl Ui {
     fn px(&self, size: f32) -> u16 {
         (size * self.scale).round().clamp(6.0, 200.0) as u16
     }
+    /// 字型快取只用三種點陣大小（12、16、20），其他字級從最接近的較大一級縮小畫。
+    /// 每多一種大小，每個字就要多畫一張貼圖放進快取。
+    fn font_bucket(size: f32) -> f32 {
+        if size <= 12.0 {
+            12.0
+        } else if size <= 16.0 {
+            16.0
+        } else {
+            20.0
+        }
+    }
     /// y 是文字頂端。
     fn text(&self, s: &str, x: f32, y: f32, size: f32, c: Color) {
         crate::perf::count_draw();
-        let px = self.px(size);
+        let b = Self::font_bucket(size);
+        let px = self.px(b);
+        let scale = size / b;
         draw_text_ex(
             s,
             self.sx(x).round(),
-            (self.sy(y) + px as f32 * 0.82).round(),
+            (self.sy(y) + px as f32 * scale * 0.82).round(),
             TextParams {
                 font: Some(&self.font),
                 font_size: px,
+                font_scale: scale,
                 color: c,
                 ..Default::default()
             },
@@ -180,7 +196,8 @@ impl Ui {
         self.text(s, x, y, size, c);
     }
     fn measure(&self, s: &str, size: f32) -> f32 {
-        measure_text(s, Some(&self.font), self.px(size), 1.0).width / self.scale
+        let b = Self::font_bucket(size);
+        measure_text(s, Some(&self.font), self.px(b), size / b).width / self.scale
     }
     fn text_center(&self, s: &str, cx: f32, y: f32, size: f32, c: Color) {
         let w = self.measure(s, size);
@@ -537,6 +554,8 @@ enum Screen {
 }
 
 struct App {
+    /// 上一幀所在的地圖（換地圖時清圖片快取用）。
+    last_map: Option<String>,
     audio: crate::audio::Audio,
     ui: Ui,
     assets: Assets,
@@ -608,6 +627,27 @@ impl App {
         }
     }
 
+    /// 預先把常用字放進字型快取，避免第一次顯示時卡頓。
+    fn warm_font_cache(&mut self) {
+        if let Some(p) = self.project.take() {
+            self.warm_font_cache_with(&p);
+            self.project = Some(p);
+        }
+    }
+
+    fn warm_font_cache_with(&mut self, p: &Project) {
+        let mut warm = String::from("0123456789/：，。！？▶▼▲◀");
+        for d in p.dialogues.values() {
+            for l in &d.lines {
+                warm.push_str(l.text());
+            }
+        }
+        let chars: Vec<char> = warm.chars().collect();
+        // 對話用的 16 級（其他字級第一次出現時才畫進快取）
+        let px = self.ui.px(16.0);
+        self.ui.font.populate_font_cache(&chars, px);
+    }
+
     fn set_project(&mut self, p: Project) {
         let report = validate(&p);
         crate::log::line(&format!(
@@ -620,6 +660,17 @@ impl App {
         }
         if report.ok() {
             self.banner.clear();
+            // 專案出現字型裡沒有的字：重建瘦身字型
+            let need = needed_chars(Some(&p), &[]);
+            if !need.is_subset(&self.ui.font_chars) {
+                let mut all = need;
+                all.extend(self.ui.font_chars.iter().copied());
+                let (font, chars) = build_font(&all);
+                self.ui.font = font;
+                self.ui.font_chars = chars;
+                crate::log::line(&format!("字型重建：保留 {} 個字", self.ui.font_chars.len()));
+                self.warm_font_cache_with(&p);
+            }
             self.assets.set_characters(&p.config.characters);
             if let Some(e) = &mut self.engine {
                 e.reload(compile(&p));
@@ -2059,6 +2110,38 @@ fn autotile_edges(
     v
 }
 
+/// 遊戲會用到的字：專案裡所有文字，加上錯誤訊息。
+fn needed_chars(p: Option<&Project>, banner: &[String]) -> std::collections::BTreeSet<char> {
+    let mut s = std::collections::BTreeSet::new();
+    if let Some(p) = p {
+        s.extend(rpg_schema::bundle(p).chars().filter(|c| !c.is_ascii()));
+    }
+    for l in banner {
+        s.extend(l.chars().filter(|c| !c.is_ascii()));
+    }
+    s
+}
+
+/// 只保留需要的字的字型（失敗就用完整字型）。
+fn build_font(
+    extra: &std::collections::BTreeSet<char>,
+) -> (Font, std::collections::BTreeSet<char>) {
+    let mut keep = crate::fontprune::base_chars();
+    keep.extend(extra.iter().copied());
+    if let Some(bytes) = crate::fontprune::prune(FONT_BYTES, &keep) {
+        if let Ok(f) = load_ttf_font_from_bytes(&bytes) {
+            return (f, keep);
+        }
+    }
+    crate::log::line("字型瘦身失敗，改用完整字型");
+    let f = load_ttf_font_from_bytes(FONT_BYTES).expect("內建字型載入失敗");
+    let all: std::collections::BTreeSet<char> = char::from_u32(0x20)
+        .into_iter()
+        .chain((0x21..0x10000).filter_map(char::from_u32))
+        .collect();
+    (f, all)
+}
+
 fn issues_to_lines(issues: &[rpg_schema::Issue]) -> Vec<String> {
     issues
         .iter()
@@ -2067,15 +2150,7 @@ fn issues_to_lines(issues: &[rpg_schema::Issue]) -> Vec<String> {
 }
 
 pub async fn run(source: Source) {
-    let font = load_ttf_font_from_bytes(FONT_BYTES).expect("內建字型載入失敗");
-    let ui = Ui {
-        font,
-        scale: 1.0,
-        ox: 0.0,
-        oy: 0.0,
-        skin: crate::assets::load_skin(),
-        time: 0.0,
-    };
+    crate::log::line(&format!("記憶體：啟動 {:.1} MB", crate::perf::heap_mb()));
 
     #[allow(unused_mut)]
     let mut images = std::collections::BTreeMap::new();
@@ -2111,6 +2186,22 @@ pub async fn run(source: Source) {
             }
             Err(_) => (Some(template_project(None)), Vec::new()),
         }
+    };
+
+    let (font, font_chars) = build_font(&needed_chars(project.as_ref(), &banner));
+    crate::log::line(&format!(
+        "記憶體：字型載入後 {:.1} MB（保留 {} 個字）",
+        crate::perf::heap_mb(),
+        font_chars.len()
+    ));
+    let ui = Ui {
+        font,
+        font_chars,
+        scale: 1.0,
+        ox: 0.0,
+        oy: 0.0,
+        skin: crate::assets::load_skin(),
+        time: 0.0,
     };
 
     match (&project, banner.is_empty()) {
@@ -2149,6 +2240,7 @@ pub async fn run(source: Source) {
         .join("save_1.json");
 
     let mut app = App {
+        last_map: None,
         audio: crate::audio::Audio::new(),
         ui,
         assets,
@@ -2183,23 +2275,22 @@ pub async fn run(source: Source) {
     if let Some(p) = &app.project {
         app.audio.set_project(p);
     }
+    crate::log::line(&format!(
+        "記憶體：圖片與專案載入後 {:.1} MB",
+        crate::perf::heap_mb()
+    ));
     app.audio.preload().await;
+    crate::log::line(&format!(
+        "記憶體：音效產生後 {:.1} MB",
+        crate::perf::heap_mb()
+    ));
 
-    // 預先把常用字放進字型快取，避免第一次顯示時卡頓
-    let mut warm = String::from("0123456789/：，。！？▶▼▲◀");
-    if let Some(p) = &app.project {
-        for d in p.dialogues.values() {
-            for l in &d.lines {
-                warm.push_str(l.text());
-            }
-        }
-    }
-    let chars: Vec<char> = warm.chars().collect();
     app.ui.begin();
-    for size in [13.0, 14.0, 16.0, 17.0] {
-        let px = app.ui.px(size);
-        app.ui.font.populate_font_cache(&chars, px);
-    }
+    app.warm_font_cache();
+    crate::log::line(&format!(
+        "記憶體：字型快取後 {:.1} MB",
+        crate::perf::heap_mb()
+    ));
 
     loop {
         if app.project.is_none() && app.engine.is_none() {
@@ -2229,7 +2320,21 @@ pub async fn run(source: Source) {
         app.perf.mark(2);
         app.sync_audio().await;
         app.perf.mark(3);
-        let cache = app.assets.cache_len();
+        // 換地圖：移除上一張地圖用不到的圖
+        let map_now = app.engine.as_ref().map(|e| e.state.map.clone());
+        if map_now != app.last_map {
+            if app.last_map.is_some() {
+                let n = app.assets.evict_untouched();
+                if n > 0 {
+                    crate::log::line(&format!(
+                        "換地圖，移除 {n} 張用不到的圖（剩 {} 張）",
+                        app.assets.cache_len()
+                    ));
+                }
+            }
+            app.last_map = map_now;
+        }
+        let cache = app.assets.loaded_total();
         app.perf.end(cache);
         if app
             .autoplay

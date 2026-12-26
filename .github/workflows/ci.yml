@@ -3,7 +3,10 @@ name: CI
 on:
   push:
     branches: [main]
+    # 只改文件時不跑，省 CI 額度
+    paths-ignore: ["**.md", "docs/**", "LICENSE*"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**", "LICENSE*"]
   workflow_dispatch:
     inputs:
       soak_minutes:
@@ -12,6 +15,11 @@ on:
       force_fail:
         description: 故意讓 CI 失敗，測試自動開 issue（true／false）
         default: "false"
+
+# 連續推送時取消前一次還沒跑完的（手動觸發的不取消）
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   check:

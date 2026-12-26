@@ -650,7 +650,7 @@ rpg-player export <game_data> <資料夾> [--web] # 匯出成可發佈的遊戲�
 
 ## 10. MCP Server（rpg-mcp）
 
-stdio 傳輸（自行實作最小 JSON-RPC 2.0：`initialize`、`tools/list`、`tools/call`、`ping`）。只暴露 20 個高階工具（v0.5 起；這些工具取代人類用的編輯介面）：
+stdio 傳輸（自行實作最小 JSON-RPC 2.0：`initialize`、`tools/list`、`tools/call`、`ping`）。只暴露 21 個高階工具（v0.6 起；這些工具取代人類用的編輯介面）：
 
 | 工具 | 輸入 | 說明 |
 |---|---|---|
@@ -687,6 +687,13 @@ stdio 傳輸（自行實作最小 JSON-RPC 2.0：`initialize`、`tools/list`、`
 ### 9.5.4 不變量（v0.6）
 
 `rpg_core::invariants::check` 每步檢查位置可走、HP／金錢／經驗範圍、背包與裝備、任務與畫面狀態；`check_transition` 檢查前後兩步（任務不倒退、等級不下降、用過的寶箱不復原）。simulate 報告附 `violations`；播放器每種違反第一次出現時自動存除錯快照。
+
+### 9.5.6 記憶體（v0.6）
+
+- 字型瘦身：內建 Noto Sans TC 子集有 6,883 字，字型庫載入時會把每個字的外框展開（約 34 MB）。播放器載入時只保留 ASCII、引擎與播放器原始碼裡的介面文字（build.rs 收集）和專案用到的字，其他字的外框清空（字碼不變）；熱重載出現新字會自動重建。範例專案約保留 1,000 字、6 MB。
+- 字型快取只用 12、16、20 三種點陣大小，其他字級從較大一級縮小畫。
+- 換地圖時，上一張地圖沒用到的圖片從記憶體移除，需要時再載入。
+- 啟動時記錄檔會寫各階段的記憶體用量。範例專案遊戲自己配置的記憶體約 14 MB（工作管理員看到的還包含顯示卡驅動與音效系統）。
 
 ### 9.5.5 效能統計（v0.6）
 
@@ -777,7 +784,7 @@ cargo test --workspace
 
 ---
 
-## 13. v0.1 實作狀態
+## 13. 實作狀態
 
 | 階段 | 狀態 |
 |---|---|
@@ -785,12 +792,13 @@ cargo test --workspace
 | 二 rpg-core | 完成，含整條範例流程的無頭測試 |
 | 三 rpg-player 桌面版 | 完成，Linux 實測；Windows 執行檔為交叉編譯 |
 | 四 WASM | 可編譯，`tools/build_web.sh` 打包；Sam 已在瀏覽器實測可玩 |
-| 五 rpg-mcp | 完成，20 個工具，含協定與工具測試 |
+| 五 rpg-mcp | 完成，21 個工具，含協定與工具測試 |
 | 六 第二版積木 | shop、inn、sign、save_point 完成（v0.2）；cutscene、skill、party 未開始 |
 | v0.2 追加 | 無縫相鄰 `neighbors`、自動圖塊、`find_references`；範例專案加上東邊的小市集 |
 | v0.3 追加 | `simulate`、`export_game`、參數產生角色（`characters`）、音效（`sounds`）與音樂（`music`）、`sound` 指令；網頁版改用 `mq_js_bundle.js` |
 | v0.4 追加 | 畫面提升：Scale2x 平滑放大、Kenney CC0 介面外框、角色陰影與動作、水面動畫、戰鬥數字 |
 | v0.5 追加 | AI 專用工具：`rename_id`、`list_assets`、`undo`、`list_history`、`render_preview`、`generate_map`、`balance_report`、`replay_report`、F12 除錯快照（GitHub 里程碑「v0.5 AI 工具」，issue #1～#6）；GitHub Actions CI |
+| v0.6 追加 | 偵錯與驗證（里程碑「v0.6 偵錯與驗證」，issue #8～#17）：不變量檢查、存檔 v2（校驗碼、原子寫入、三份備份）、亂按測試與縮小重現、覆蓋率、效能計數器與 F3 面板、CI 效能門檻與長時間遊玩測試、語意檢查與建議修法、回歸快照庫與黃金破關紀錄、`diagnose`、CI 失敗自動開 issue；畫面加強（Zelda-like CC0 圖塊、四方向走路圖、草地裝飾、依腳底排序遮擋）；記錄檔 4 MB 上限 |
 | Windows 實機 | v0.2.0 由 Sam 在 Windows 實測正常 |
 
 ## 14. 不做的事（第一版）
