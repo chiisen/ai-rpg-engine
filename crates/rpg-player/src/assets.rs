@@ -55,6 +55,48 @@ const BUILTIN: &[(&str, &[u8])] = builtin![
     "sprites" / "save_crystal",
 ];
 
+macro_rules! builtin32 {
+    ($($dir:literal / $name:literal),* $(,)?) => {
+        &[$(($name, include_bytes!(concat!("../../../assets32/", $dir, "/", $name, ".png")) as &[u8])),*]
+    };
+}
+
+/// tile_size 32、48 用的內建圖（LPC Revised，OGA-BY 3.0）。必須跟 rpg-schema 的 BUILTIN_IMAGES_32 一致。
+const BUILTIN32: &[(&str, &[u8])] = builtin32![
+    "tiles" / "grass",
+    "tiles" / "grass_v1",
+    "tiles" / "grass_v2",
+    "tiles" / "grass_v3",
+    "tiles" / "grass_tall",
+    "tiles" / "dirt",
+    "tiles" / "sand",
+    "tiles" / "water",
+    "tiles" / "wall",
+    "tiles" / "floor_wood",
+    "tiles" / "floor_stone",
+    "tiles" / "bridge",
+    "tiles" / "rock",
+    "tiles" / "tree",
+    "tiles" / "decor_flower_a",
+    "tiles" / "decor_flower_b",
+    "tiles" / "decor_flower_c",
+    "tiles" / "decor_flower_d",
+    "tiles" / "decor_rock_a",
+    "tiles" / "decor_rock_b",
+    "tiles" / "grass_edge",
+    "tiles" / "water_edge",
+    "sprites" / "hero",
+    "sprites" / "npc_elder",
+    "sprites" / "npc_villager",
+    "sprites" / "npc_merchant",
+    "sprites" / "npc_innkeeper",
+    "sprites" / "npc_traveler",
+    "sprites" / "chest_closed",
+    "sprites" / "chest_open",
+    "sprites" / "door",
+    "sprites" / "gate_closed",
+];
+
 /// 介面外觀：Kenney「UI Pack: RPG Expansion」（CC0）的面板、游標與血條。
 pub struct Skin {
     pub panel: Texture2D,
@@ -164,15 +206,16 @@ pub fn make_texture(img: Image, smooth: bool) -> Texture2D {
 
 /// 引擎有沒有內建這張圖。
 pub fn is_builtin(name: &str) -> bool {
-    BUILTIN.iter().any(|(n, _)| *n == name)
+    BUILTIN.iter().chain(BUILTIN32).any(|(n, _)| *n == name)
 }
 
 #[derive(Clone)]
 pub enum Sprite {
-    /// 一般圖：貼圖與原始像素大小（16×16 是一格；更大的圖底部對齊格子、往上長）。
+    /// 一般圖：貼圖與原始像素大小（一格的大小見 tile_px；更大的圖底部對齊格子、往上長）。
     Texture(Texture2D, Vec2),
-    /// 走路圖：64×128，4 列（下、右、上、左）× 4 格，每格 16×32。
-    Sheet(Texture2D),
+    /// 走路圖：4 列（下、右、上、左）× 4 格。第二個值是每格的原始像素大小：
+    /// 64×128 的圖每格 16×32，256×256 的圖每格 64×64。
+    Sheet(Texture2D, Vec2),
     /// 找不到圖：顏色 + 名稱縮寫。
     Placeholder(Color, String),
 }
@@ -191,6 +234,8 @@ pub struct Assets {
     touched: std::collections::HashSet<String>,
     /// 累計移除過幾張圖。
     evicted: usize,
+    /// 專案的格子大小（16、32、48）。
+    tile_size: u32,
 }
 
 impl Assets {
@@ -204,6 +249,7 @@ impl Assets {
             cache: HashMap::new(),
             touched: Default::default(),
             evicted: 0,
+            tile_size: 16,
         }
     }
 
@@ -216,6 +262,7 @@ impl Assets {
             cache: HashMap::new(),
             touched: Default::default(),
             evicted: 0,
+            tile_size: 16,
         }
     }
 
@@ -234,6 +281,28 @@ impl Assets {
         if new != self.characters {
             self.characters = new;
             self.cache.clear();
+        }
+    }
+
+    /// 換上專案的格子大小；32、48 預設不平滑（原圖已經夠細）。
+    pub fn set_tile_size(&mut self, t: u32) {
+        if t != self.tile_size {
+            self.tile_size = t;
+            self.smooth = t == 16;
+            self.cache.clear();
+        }
+    }
+
+    pub fn tile_size(&self) -> u32 {
+        self.tile_size
+    }
+
+    /// 這張圖幾像素算一格：16×16 以內的小圖（舊的內建圖、敵人）一律填滿一格，其他照專案的格子大小。
+    pub fn tile_px(&self, size: Vec2) -> f32 {
+        if size.x.max(size.y) <= 16.0 {
+            16.0
+        } else {
+            self.tile_size as f32
         }
     }
 
@@ -312,6 +381,14 @@ impl Assets {
                 }
             }
         }
+        // 32 格子的內建圖；專案用參數定義了同名角色時以專案為準
+        if self.tile_size >= 32 && !self.characters.contains_key(name) {
+            if let Some((_, bytes)) = BUILTIN32.iter().find(|(n, _)| *n == name) {
+                if let Some(s) = texture(bytes, self.smooth) {
+                    return s;
+                }
+            }
+        }
         // 用參數產生的角色、內建角色：走路圖
         {
             use rpg_schema::charagen::{builtin_sheet_spec, render_sheet, SHEET_H, SHEET_W};
@@ -326,7 +403,7 @@ impl Assets {
                     width: SHEET_W as u16,
                     height: SHEET_H as u16,
                 };
-                return Sprite::Sheet(make_texture(img, self.smooth));
+                return Sprite::Sheet(make_texture(img, self.smooth), vec2(16.0, 32.0));
             }
         }
         {
@@ -361,7 +438,9 @@ fn texture(bytes: &[u8], smooth: bool) -> Option<Sprite> {
     let size = vec2(img.width() as f32, img.height() as f32);
     let t = make_texture(img, smooth);
     Some(if size == vec2(64.0, 128.0) {
-        Sprite::Sheet(t)
+        Sprite::Sheet(t, vec2(16.0, 32.0))
+    } else if size == vec2(256.0, 256.0) {
+        Sprite::Sheet(t, vec2(64.0, 64.0))
     } else {
         Sprite::Texture(t, size)
     })
@@ -389,6 +468,16 @@ pub fn placeholder(name: &str) -> Sprite {
 
 #[cfg(test)]
 mod builtin_list_tests {
+    #[test]
+    fn matches_schema_list_32() {
+        let here: Vec<&str> = super::BUILTIN32.iter().map(|(n, _)| *n).collect();
+        let schema: Vec<&str> = rpg_schema::assets::BUILTIN_IMAGES_32
+            .iter()
+            .map(|(_, n)| *n)
+            .collect();
+        assert_eq!(here, schema);
+    }
+
     #[test]
     fn matches_schema_list() {
         let here: Vec<&str> = super::BUILTIN.iter().map(|(n, _)| *n).collect();

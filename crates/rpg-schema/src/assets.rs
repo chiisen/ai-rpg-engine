@@ -50,6 +50,47 @@ pub const BUILTIN_IMAGES: &[(&str, &str)] = &[
     ("sprites", "save_crystal"),
 ];
 
+/// tile_size 是 32 或 48 時改用的內建圖（LPC Revised，32×32 一格）。沒列在這裡的名稱沿用上面的 16×16 版本。
+/// 角色是 256×256 的走路圖（4 列：下、右、上、左 × 4 格，每格 64×64）。
+/// grass_edge、water_edge 是自動接邊用的圖集（見 autotile 模組）。
+pub const BUILTIN_IMAGES_32: &[(&str, &str)] = &[
+    ("tiles", "grass"),
+    ("tiles", "grass_v1"),
+    ("tiles", "grass_v2"),
+    ("tiles", "grass_v3"),
+    ("tiles", "grass_tall"),
+    ("tiles", "dirt"),
+    ("tiles", "sand"),
+    ("tiles", "water"),
+    ("tiles", "wall"),
+    ("tiles", "floor_wood"),
+    ("tiles", "floor_stone"),
+    ("tiles", "bridge"),
+    ("tiles", "rock"),
+    ("tiles", "tree"),
+    ("tiles", "decor_flower_a"),
+    ("tiles", "decor_flower_b"),
+    ("tiles", "decor_flower_c"),
+    ("tiles", "decor_flower_d"),
+    ("tiles", "decor_rock_a"),
+    ("tiles", "decor_rock_b"),
+    ("tiles", "grass_edge"),
+    ("tiles", "water_edge"),
+    ("sprites", "hero"),
+    ("sprites", "npc_elder"),
+    ("sprites", "npc_villager"),
+    ("sprites", "npc_merchant"),
+    ("sprites", "npc_innkeeper"),
+    ("sprites", "npc_traveler"),
+    ("sprites", "chest_closed"),
+    ("sprites", "chest_open"),
+    ("sprites", "door"),
+    ("sprites", "gate_closed"),
+];
+
+/// 32 格子時，跟草地交界會自動畫出草地邊緣的地面。
+pub const GRASS_EDGE_GROUNDS: &[&str] = &["dirt", "sand"];
+
 const DIRS: [&str; 4] = ["up", "down", "left", "right"];
 
 #[derive(Debug, Clone, Serialize)]
@@ -107,8 +148,10 @@ pub fn list_assets(p: &Project, root: Option<&Path>, kind: &str) -> AssetList {
     let category = |dir: &str| if dir == "tiles" { "tile" } else { "sprite" };
 
     let proj = root.map(project_images).unwrap_or_default();
+    let big = p.config.tile_size() >= 32;
     let all_images: BTreeSet<String> = BUILTIN_IMAGES
         .iter()
+        .chain(BUILTIN_IMAGES_32.iter().filter(|_| big))
         .map(|(_, n)| n.to_string())
         .chain(proj.iter().map(|(_, n)| n.clone()))
         .chain(p.config.characters.keys().cloned())
@@ -149,7 +192,15 @@ pub fn list_assets(p: &Project, root: Option<&Path>, kind: &str) -> AssetList {
             });
         }
     }
-    for (dir, name) in BUILTIN_IMAGES {
+    let extra32: Vec<&(&str, &str)> = if big {
+        BUILTIN_IMAGES_32
+            .iter()
+            .filter(|(_, n)| !n.ends_with("_edge"))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    for (dir, name) in BUILTIN_IMAGES.iter().chain(extra32) {
         if names.insert(name.to_string()) && want(category(dir)) && !is_dir_variant(name) {
             assets.push(AssetEntry {
                 name: name.to_string(),

@@ -60,6 +60,57 @@ const BUILTIN: &[(&str, &[u8])] = builtin![
     "sprites" / "save_crystal",
 ];
 
+macro_rules! builtin32 {
+    ($($dir:literal / $name:literal),* $(,)?) => {
+        &[$(($name, include_bytes!(concat!("../../../assets32/", $dir, "/", $name, ".png")) as &[u8])),*]
+    };
+}
+
+/// tile_size 32、48 用的內建圖，必須跟 rpg-schema 的 BUILTIN_IMAGES_32 一致。
+const BUILTIN32: &[(&str, &[u8])] = builtin32![
+    "tiles" / "grass",
+    "tiles" / "grass_v1",
+    "tiles" / "grass_v2",
+    "tiles" / "grass_v3",
+    "tiles" / "grass_tall",
+    "tiles" / "dirt",
+    "tiles" / "sand",
+    "tiles" / "water",
+    "tiles" / "wall",
+    "tiles" / "floor_wood",
+    "tiles" / "floor_stone",
+    "tiles" / "bridge",
+    "tiles" / "rock",
+    "tiles" / "tree",
+    "tiles" / "decor_flower_a",
+    "tiles" / "decor_flower_b",
+    "tiles" / "decor_flower_c",
+    "tiles" / "decor_flower_d",
+    "tiles" / "decor_rock_a",
+    "tiles" / "decor_rock_b",
+    "tiles" / "grass_edge",
+    "tiles" / "water_edge",
+    "sprites" / "hero",
+    "sprites" / "npc_elder",
+    "sprites" / "npc_villager",
+    "sprites" / "npc_merchant",
+    "sprites" / "npc_innkeeper",
+    "sprites" / "npc_traveler",
+    "sprites" / "chest_closed",
+    "sprites" / "chest_open",
+    "sprites" / "door",
+    "sprites" / "gate_closed",
+];
+
+/// 走路圖只取面向下方的第一格。
+fn first_frame(i: RgbaImage) -> RgbaImage {
+    match i.dimensions() {
+        (64, 128) => imageops::crop_imm(&i, 0, 0, 16, 32).to_image(),
+        (256, 256) => imageops::crop_imm(&i, 0, 0, 64, 64).to_image(),
+        _ => i,
+    }
+}
+
 pub struct Options {
     pub grid: bool,
     pub markers: bool,
@@ -69,6 +120,7 @@ struct Loader<'a> {
     project: &'a Project,
     root: Option<&'a Path>,
     cache: HashMap<String, RgbaImage>,
+    tile_size: u32,
 }
 
 impl Loader<'_> {
@@ -77,14 +129,22 @@ impl Loader<'_> {
             return i.clone();
         }
         let img = self.load(name);
-        // 原圖每 16 像素是一格，放大到每格 T 像素
-        let k = T / 16;
-        let img = imageops::resize(
-            &img,
-            img.width() * k,
-            img.height() * k,
-            imageops::FilterType::Nearest,
-        );
+        // 原圖每 tile_px 像素是一格（16×16 以內的小圖一律算一格），換算成每格 T 像素
+        let tp = if img.width().max(img.height()) <= 16 {
+            16
+        } else {
+            self.tile_size
+        };
+        let img = if tp == T {
+            img
+        } else {
+            imageops::resize(
+                &img,
+                (img.width() * T / tp).max(1),
+                (img.height() * T / tp).max(1),
+                imageops::FilterType::Nearest,
+            )
+        };
         self.cache.insert(name.to_string(), img.clone());
         img
     }
@@ -94,11 +154,18 @@ impl Loader<'_> {
             for dir in ["sprites", "tiles"] {
                 let p = root.join("assets").join(dir).join(format!("{name}.png"));
                 if let Ok(i) = image::open(&p) {
-                    return i.to_rgba8();
+                    return first_frame(i.to_rgba8());
                 }
             }
         }
         let chars = &self.project.config.characters;
+        if self.tile_size >= 32 && !chars.contains_key(name) {
+            if let Some((_, bytes)) = BUILTIN32.iter().find(|(n, _)| *n == name) {
+                if let Ok(i) = image::load_from_memory(bytes) {
+                    return first_frame(i.to_rgba8());
+                }
+            }
+        }
         // 走路圖：取面向下方的第一格（16×32）
         {
             use rpg_schema::charagen::{
@@ -235,7 +302,13 @@ pub fn render_map(
         project: p,
         root,
         cache: HashMap::new(),
+        tile_size: p.config.tile_size(),
     };
+    let has = |r: Option<&Path>, n: &str| {
+        r.is_some_and(|r| r.join(format!("assets/tiles/{n}.png")).is_file())
+    };
+    let water_quads = ld.tile_size >= 32 && !has(root, "water");
+    let grass_quads = ld.tile_size >= 32 && !has(root, "grass");
     let ox = MARGIN as i64;
     let oy = MARGIN as i64;
     let at = |x: i32, y: i32| (ox + (x as u32 * T) as i64, oy + (y as u32 * T) as i64);
@@ -252,6 +325,46 @@ pub fn render_map(
                 .unwrap_or_else(|| name.clone());
             let (px, py) = at(x, y);
             let overridden = root.is_some_and(|r| r.join("assets/tiles/grass.png").is_file());
+            let sprite_at = |dx: i32, dy: i32| {
+                m.tile(x + dx, y + dy).map(|n| {
+                    game.tiles
+                        .get(n)
+                        .map(|t| t.sprite.clone())
+                        .unwrap_or_else(|| n.to_string())
+                })
+            };
+            // 32 格子：水邊、草地邊緣用四分之一格拼
+            let mut quad: Option<(&str, [(u32, u32); 4])> = None;
+            if water_quads && sprite == "water" {
+                quad = rpg_schema::autotile::quarters(|dx, dy| {
+                    sprite_at(dx, dy).is_none_or(|n| n.contains("water") || n == "bridge")
+                })
+                .map(|q| ("water_edge", q));
+            }
+            let edge = rpg_schema::assets::GRASS_EDGE_GROUNDS;
+            if grass_quads && sprite == "grass" {
+                if let Some(q) = rpg_schema::autotile::quarters(|dx, dy| {
+                    sprite_at(dx, dy).is_none_or(|n| !edge.contains(&n.as_str()))
+                }) {
+                    let under = [(0, -1), (0, 1), (-1, 0), (1, 0)]
+                        .into_iter()
+                        .filter_map(|(dx, dy)| sprite_at(dx, dy))
+                        .find(|n| edge.contains(&n.as_str()))
+                        .unwrap_or_else(|| "dirt".into());
+                    imageops::overlay(&mut img, &ld.get(&under), px, py);
+                    quad = Some(("grass_edge", q));
+                }
+            }
+            if let Some((atlas, q)) = quad {
+                let a = ld.get(atlas);
+                let h = T / 2;
+                for (i, (sx, sy)) in q.iter().enumerate() {
+                    let part = imageops::crop_imm(&a, sx * h, sy * h, h, h).to_image();
+                    let (dx, dy) = ((i as u32 % 2) * h, (i as u32 / 2) * h);
+                    imageops::overlay(&mut img, &part, px + dx as i64, py + dy as i64);
+                }
+                continue;
+            }
             if sprite == "grass" && !overridden {
                 let (variant, decor) = rpg_schema::assets::grass_decor(&m.id, x, y);
                 imageops::overlay(&mut img, &ld.get(variant.unwrap_or("grass")), px, py);
@@ -433,6 +546,33 @@ mod tests {
     }
 
     #[test]
+    fn builtin32_list_matches_schema() {
+        let here: Vec<&str> = BUILTIN32.iter().map(|(n, _)| *n).collect();
+        let schema: Vec<&str> = rpg_schema::assets::BUILTIN_IMAGES_32
+            .iter()
+            .map(|(_, n)| *n)
+            .collect();
+        assert_eq!(here, schema);
+    }
+
+    #[test]
+    fn tile_size_16_still_renders() {
+        let mut p = template_project(None);
+        p.config.tile_size = None;
+        let (png, _) = render_map(
+            &p,
+            None,
+            "village_01",
+            &Options {
+                grid: false,
+                markers: false,
+            },
+        )
+        .unwrap();
+        assert!(image::load_from_memory(&png).is_ok());
+    }
+
+    #[test]
     fn renders_every_template_map() {
         let p = template_project(None);
         for (id, m) in &p.maps {
@@ -446,6 +586,10 @@ mod tests {
                 },
             )
             .unwrap();
+            // 想看圖：RPG_PREVIEW_OUT=資料夾 cargo test -p rpg-mcp renders_every
+            if let Ok(dir) = std::env::var("RPG_PREVIEW_OUT") {
+                std::fs::write(format!("{dir}/{id}.png"), &png).unwrap();
+            }
             let img = image::load_from_memory(&png).unwrap();
             let w = m.grid[0].chars().count() as u32;
             assert_eq!(img.width(), w * T + MARGIN, "{id}");

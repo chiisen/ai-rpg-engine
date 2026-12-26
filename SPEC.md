@@ -141,6 +141,8 @@ game_data/
 | `growth.exp_per_level` | 20 | 升到下一級需要 `exp_per_level × 目前等級` |
 | `growth.hp` / `attack` / `defense` | 10 / 2 / 1 | 每升一級增加的數值，升級時補滿 HP |
 | `tiles` | `{}` | 自訂圖塊：`{"lava": {"walkable": false, "sprite": "lava", "autotile": true}}`；`autotile` 見 4.4 |
+| `language` | 原文 | 一開始用的語言，見 7.4 |
+| `tile_size` | 16 | 一格幾像素：16、32 或 48，見 9.3.1（v0.8） |
 
 ### 4.3.1 用參數產生的角色、音效與音樂（v0.3）
 
@@ -610,6 +612,22 @@ pub struct SaveState {
 - 內建圖：Kenney 的 Tiny Town 與 Tiny Dungeon（CC0）挑出的圖塊與角色（`tools/import_kenney.py`），素材包沒有的由 `tools/gen_sprites.py` 程式繪製。
 - 找不到圖片時，依名稱字串雜湊（Hash）產生穩定顏色的方塊，中央畫名稱縮寫。
 
+### 9.3.1 格子大小（v0.8，issue #24）
+
+- `project.json` 的 `tile_size`：16（預設）、32 或 48。畫面一格固定是邏輯解析度的 32 點（1280×720 視窗是 64 像素），
+  `tile_size` 決定「原圖幾像素算一格」：16 的圖放大 4 倍，32 的圖放大 2 倍（整數倍、不糊），48 的圖縮放 4/3 倍。
+- 32、48：內建圖改用 `assets32/`（LPC Revised，OGA-BY 3.0，作者見 `assets32/CREDITS.md`），由 `tools/import_lpc.py` 從原始素材切出；
+  沒有 32 版本的內建圖（敵人、告示牌、存檔水晶）沿用 16×16。16×16 以內的小圖一律填滿一格。平滑放大預設關閉（F2 可開）。
+- 圖片載入順序：遊戲打包附帶 → 專案 `assets/` → 32 內建圖（專案 `characters` 有同名參數角色時跳過）→ 參數角色 → 16 內建圖 → 佔位方塊。
+- 比一格大的圖：照原圖比例畫，底部對齊格子、左右置中，跟角色一起依腳底排序（大樹、門）。
+- 走路圖：64×128（每格 16×32，填滿一格寬）或 256×256（4 列下、右、上、左 × 4 格，每格 64×64，照格子大小換算；
+  32 格子是兩格見方，腳底在第 62 列）。
+- 自動接邊（`rpg_schema::autotile`）：32 格子時水邊與草地邊緣用四分之一格拼。接邊圖集 3×6 格，上半 3×3 是「島」、下半 3×3 是「洞」，
+  每格切四塊，依橫、直、斜三個鄰格是不是同種挑出外角、邊、中間或凹角。草地只在旁邊是泥土或沙地時接邊（`GRASS_EDGE_GROUNDS`），
+  透明處露出鄰格的地面。牆維持原本的描邊。
+- 匯出遊戲時，`tile_size` 是 32、48 會多附一份 `素材作者-LPC-Revised.txt`。
+- 地圖預覽 `render_preview` 也照 `tile_size` 畫。
+
 ### 9.4 CLI
 
 ```text
@@ -813,7 +831,9 @@ cargo test --workspace
 | v0.4 追加 | 畫面提升：Scale2x 平滑放大、Kenney CC0 介面外框、角色陰影與動作、水面動畫、戰鬥數字 |
 | v0.5 追加 | AI 專用工具：`rename_id`、`list_assets`、`undo`、`list_history`、`render_preview`、`generate_map`、`balance_report`、`replay_report`、F12 除錯快照（GitHub 里程碑「v0.5 AI 工具」，issue #1～#6）；GitHub Actions CI |
 | v0.6 追加 | 偵錯與驗證（里程碑「v0.6 偵錯與驗證」，issue #8～#17）：不變量檢查、存檔 v2（校驗碼、原子寫入、三份備份）、亂按測試與縮小重現、覆蓋率、效能計數器與 F3 面板、CI 效能門檻與長時間遊玩測試、語意檢查與建議修法、回歸快照庫與黃金破關紀錄、`diagnose`、CI 失敗自動開 issue；畫面加強（Zelda-like CC0 圖塊、四方向走路圖、草地裝飾、依腳底排序遮擋）；記錄檔 4 MB 上限 |
-| Windows 實機 | v0.2.0 由 Sam 在 Windows 實測正常 |
+| v0.7 追加 | 多語系（issue #21）：`locales/{語言}.json`、引擎介面英文、標題畫面切換語言 |
+| v0.8 進行中 | 可設定格子大小與 32 格子內建素材（issue #24）；技能與魔法（#22）、隊伍（#23）、網頁版自動部署（#25）未開始 |
+| Windows 實機 | v0.2.0、v0.7.0 由 Sam 在 Windows 實測正常 |
 
 ## 14. 不做的事（第一版）
 

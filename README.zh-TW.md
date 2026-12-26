@@ -16,7 +16,7 @@ AI 透過 MCP 工具用「積木」（NPC、寶箱、門、遇敵區、關卡、
 | ![對話](docs/screenshots/dialogue.png) | ![選單](docs/screenshots/menu.png) | ![熱重載](docs/screenshots/hot_reload.png) |
 | **小市集（無縫相鄰、自動圖塊）** | **商店** | **存檔點** |
 | ![小市集](docs/screenshots/market.png) | ![商店](docs/screenshots/shop.png) | ![存檔點](docs/screenshots/save_point.png) |
-| **用參數產生的角色（旅人）** | | |
+| **用參數產生的角色** | | |
 | ![參數角色](docs/screenshots/character.png) | | |
 
 ## 三步開始玩（Windows）
@@ -196,6 +196,7 @@ web/            WASM 載入頁
 - 程式碼：MIT 或 Apache-2.0 雙授權，使用者任選其一，見 `LICENSE-MIT`、`LICENSE-APACHE`。著作權 © 2026 Sam（chiisen）。
 - 除非另外說明，任何人有意送進本專案的貢獻，都依上述雙授權提供，不附加其他條款。
 - 像素圖：草地、大樹、花草裝飾、主角與 NPC 走路圖、樹墩怪來自 ArMM1998 的 [Zelda-like tilesets and sprites](https://opengameart.org/content/zelda-like-tilesets-and-sprites)（CC0）；牆、地板、寶箱、門等來自 Kenney 的 [Tiny Town](https://opengameart.org/content/tiny-town) 與 [Tiny Dungeon](https://opengameart.org/content/tiny-dungeon)（CC0）；介面來自 Kenney「UI Pack: RPG Expansion」（CC0）；水、橋、岩石、存檔水晶由程式繪製。每張圖的來源見 [assets/CREDITS.md](assets/CREDITS.md)。
+- 32×32 素材（`tile_size` 設成 32 或 48 時使用，範例遊戲就是 32）：地形、大樹、牆、地板、門、寶箱與分層合成的人物來自 [LPC Revised](https://github.com/ElizaWy/LPC)，授權 **OGA-BY 3.0**（要標註作者）。作者：Eliza Wyatt (DeathsDarling)、Lanea Zimmerman (Sharm)、Stephen Challener (Redshrike)、Johannes Sjölund (Wulax)、BlueCarrot16、BenCreating、Durrani、YuriNikolai、Craftpix.net、Hyptosis、Demetrius、Thecilekli。詳見 [assets32/CREDITS.md](assets32/CREDITS.md)；匯出遊戲時會自動附上作者名單。
 - 字型：Noto Sans TC 子集，SIL Open Font License 1.1，見 `assets/fonts/OFL.txt`。
 - `web/mq_js_bundle.js`：來自 [macroquad](https://github.com/not-fl3/macroquad)（含 miniquad 與音效外掛），MIT / Apache-2.0。
 - 想換成別的素材，把 PNG 依名稱放進專案的 `assets/sprites` 或 `assets/tiles`，並在這一節補上來源與授權。

@@ -8,6 +8,8 @@ use rpg_schema::{bundle_with_images, used_images, Project};
 use serde::Serialize;
 
 const OFL: &str = include_str!("../../../assets/fonts/OFL.txt");
+/// 32 格子內建圖（LPC Revised，OGA-BY 3.0）的作者標註：發佈遊戲時要附上。
+const LPC_CREDITS: &str = include_str!("../../../assets32/CREDITS.md");
 
 #[derive(Serialize)]
 pub struct ExportReport {
@@ -67,6 +69,9 @@ pub fn export(
     };
     write("game.json", bundle_with_images(p, &images).as_bytes())?;
     write("字型授權-OFL.txt", OFL.as_bytes())?;
+    if p.config.tile_size() >= 32 {
+        write("素材作者-LPC-Revised.txt", LPC_CREDITS.as_bytes())?;
+    }
     if web {
         let src = web_source().ok_or(
             "找不到網頁版檔案：rpg-player 旁邊要有 web 資料夾（裡面有 rpg-player.wasm），Windows 版 zip 裡有附",

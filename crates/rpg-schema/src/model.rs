@@ -65,6 +65,20 @@ pub struct ProjectConfig {
     /// 翻譯放在 locales/{語言}.json：{"原文": "譯文"}，原文可以含 {player} 之類的空位。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// 一格幾像素：16（預設）、32 或 48。設成 32 或 48 時，內建圖塊與角色換成 32×32 的版本
+    /// （LPC Revised，OGA-BY 3.0）；專案自己的圖照原尺寸畫，比一格大的圖底部對齊格子、往上長。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<u32>,
+}
+
+/// 允許的格子大小。
+pub const TILE_SIZES: &[u32] = &[16, 32, 48];
+
+impl ProjectConfig {
+    /// 一格幾像素（沒寫就是 16）。
+    pub fn tile_size(&self) -> u32 {
+        self.tile_size.unwrap_or(16)
+    }
 }
 
 /// 角色外觀參數。每個欄位都有預設值，只寫想改的就好。

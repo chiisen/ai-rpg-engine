@@ -140,6 +140,18 @@ impl<'a> Validator<'a> {
 
     fn check_config(&mut self) {
         let c = &self.p.config;
+        if let Some(t) = c.tile_size {
+            if !crate::model::TILE_SIZES.contains(&t) {
+                self.report.error(
+                    Issue::new(
+                        "bad_tile_size",
+                        "project.tile_size",
+                        format!("格子大小 {t} 不支援"),
+                    )
+                    .hint("tile_size 只能是 16、32 或 48".to_string()),
+                );
+            }
+        }
         if !self.p.maps.contains_key(&c.start.map) {
             let hint = suggest(&c.start.map, self.p.maps.keys().map(String::as_str));
             self.report.error(

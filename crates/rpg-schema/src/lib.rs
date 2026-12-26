@@ -8,6 +8,7 @@
 //! - [`template`]：範例專案
 
 pub mod assets;
+pub mod autotile;
 pub mod b64;
 pub mod charagen;
 pub mod compile;

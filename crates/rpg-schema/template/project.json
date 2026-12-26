@@ -1,5 +1,6 @@
 {
   "title": "史萊姆討伐",
+  "tile_size": 32,
   "start": { "map": "village_01" },
   "player": {
     "name": "勇者",
@@ -9,8 +10,5 @@
     "defense": 4,
     "gold": 20,
     "items": [{ "item": "potion_hp" }]
-  },
-  "characters": {
-    "npc_traveler": { "hair": "hood", "outfit": "robe", "outfit_color": "teal", "accessory": "cape" }
   }
 }

@@ -46,6 +46,6 @@
   "柵欄上寫著：「先完成村長的委託，才能進去。」": "A note on the fence says: \"Finish the elder's request before entering.\"",
   "【引擎導覽】這個範例會跟著引擎一起長大，每個地方展示一項功能。\n水邊和牆角是自動圖塊；往東走出缺口，就無縫走進市集。": "[Engine Tour] This sample grows with the engine. Each place shows off one feature.\nThe water edges and wall corners are autotiles. Walk out the east gap to enter the market seamlessly.",
   "【引擎導覽】高草叢是遇敵區，走進去會遇到史萊姆。\n往東的門通往森林深處。": "[Engine Tour] Tall grass is an encounter zone: walk in and slimes appear.\nThe east door leads to the deep forest.",
-  "【引擎導覽】東邊的小市集：道具店能買賣、旅館能補血、水晶能存檔。\n旅人的樣子是用參數產生的。往西走回新手村。": "[Engine Tour] East Market: buy and sell at the shop, heal at the inn, save at the crystal.\nThe traveler's look is generated from parameters. Head west to return to the village.",
+  "【引擎導覽】東邊的小市集：道具店能買賣、旅館能補血、水晶能存檔。\n人物是 LPC Revised 的分層素材合成的。往西走回新手村。": "[Engine Tour] East Market: buy and sell at the shop, heal at the inn, save at the crystal.\nThe characters are layered sprites from LPC Revised. Head west to return to the village.",
   "【引擎導覽】關卡的條件可以看任務進度：完成村長的委託，柵欄就會打開。\n這裡的樹墩怪用的是 Zelda-like 的 CC0 素材。": "[Engine Tour] Gates can depend on quest progress: finish the elder's request and the fence opens.\nThe stump monsters here use Zelda-like CC0 art."
 }

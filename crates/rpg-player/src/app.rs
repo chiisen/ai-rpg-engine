@@ -245,7 +245,11 @@ impl Ui {
     fn sprite(&self, s: &Sprite, x: f32, y: f32, w: f32, h: f32, tint: Color) {
         crate::perf::count_draw();
         match s {
-            Sprite::Sheet(t) => self.sheet_frame(t, 0, 0, x, y + h, w, h, tint, 1.0),
+            // 64×64 一格的走路圖，人物只佔中間一半：放大兩倍、底部對齊，看起來才跟框一樣大
+            Sprite::Sheet(t, f) if f.x == f.y => {
+                self.sheet_frame(t, *f, 0, 0, x - w / 2.0, y + h, w * 2.0, h * 2.0, tint, 1.0)
+            }
+            Sprite::Sheet(t, f) => self.sheet_frame(t, *f, 0, 0, x, y + h, w, h, tint, 1.0),
             Sprite::Texture(t, _) => draw_texture_ex(
                 t,
                 self.sx(x).floor(),
@@ -297,7 +301,10 @@ impl Ui {
         sy: f32,
     ) {
         match s {
-            Sprite::Sheet(t) => self.sheet_frame(t, 0, 0, x, y + h, w, h * 2.0, tint, sy),
+            Sprite::Sheet(t, f) if f.x == f.y => {
+                self.sheet_frame(t, *f, 0, 0, x - w / 2.0, y + h, w * 2.0, h * 2.0, tint, sy)
+            }
+            Sprite::Sheet(t, f) => self.sheet_frame(t, *f, 0, 0, x, y + h, w, h * 2.0, tint, sy),
             Sprite::Texture(t, _) => {
                 let hh = h * sy;
                 draw_texture_ex(
@@ -315,11 +322,32 @@ impl Ui {
             Sprite::Placeholder(..) => self.sprite(s, x, y, w, h, tint),
         }
     }
+    /// 用接邊圖集（6×12 個四分之一格）拼一格。
+    fn quarters(&self, t: &Texture2D, q: &[(u32, u32); 4], x: f32, y: f32) {
+        let k = t.width() / 6.0;
+        for (i, (sx, sy)) in q.iter().enumerate() {
+            crate::perf::count_draw();
+            let (ox, oy) = ((i % 2) as f32 * T / 2.0, (i / 2) as f32 * T / 2.0);
+            let half = (T / 2.0 * self.scale).ceil();
+            draw_texture_ex(
+                t,
+                self.sx(x + ox).floor(),
+                self.sy(y + oy).floor(),
+                WHITE,
+                DrawTextureParams {
+                    dest_size: Some(vec2(half, half)),
+                    source: Some(Rect::new(*sx as f32 * k, *sy as f32 * k, k, k)),
+                    ..Default::default()
+                },
+            );
+        }
+    }
     /// 畫走路圖的一格（row：0 下、1 右、2 上、3 左；col：0～3），底部對齊 bottom。
     #[allow(clippy::too_many_arguments)]
     fn sheet_frame(
         &self,
         t: &Texture2D,
+        frame: Vec2,
         row: usize,
         col: usize,
         x: f32,
@@ -330,12 +358,13 @@ impl Ui {
         sy: f32,
     ) {
         crate::perf::count_draw();
-        let k = t.width() / 64.0;
+        // 平滑放大過的貼圖比原圖大，用倍率換算回原圖座標
+        let k = t.width() / (frame.x * 4.0);
         let src = Rect::new(
-            col as f32 * 16.0 * k,
-            row as f32 * 32.0 * k,
-            16.0 * k,
-            32.0 * k,
+            col as f32 * frame.x * k,
+            row as f32 * frame.y * k,
+            frame.x * k,
+            frame.y * k,
         );
         let hh = h * sy;
         draw_texture_ex(
@@ -727,6 +756,7 @@ impl App {
                 self.warm_font_cache_with(&p);
             }
             self.assets.set_characters(&p.config.characters);
+            self.assets.set_tile_size(p.config.tile_size());
             if let Some(e) = &mut self.engine {
                 e.reload(compile(&p));
                 e.toast("已套用變更");
@@ -1248,21 +1278,29 @@ impl App {
         let grass = self.assets.get("grass");
         let tree = self.assets.get("tree");
         let u = &self.ui;
+        let dim = Color::new(0.55, 0.55, 0.65, 1.0);
         for y in 0..12 {
             for x in 0..20 {
-                let s = if (x * 7 + y * 3) % 11 == 0 {
-                    &tree
+                u.sprite(&grass, x as f32 * T, y as f32 * T, T, T, dim);
+            }
+        }
+        // 樹照原圖比例畫（32 格子的樹是三格寬），底部對齊格子
+        let (tw, th): (f32, f32) = match &tree {
+            Sprite::Texture(_, size) => (*size / self.assets.tile_px(*size) * T).into(),
+            _ => (T, T),
+        };
+        for y in 0..13 {
+            for x in 0..20 {
+                // 大樹排疏一點
+                let here = if tw > T {
+                    y % 4 == 1 && x % 7 == (y * 2) % 7
                 } else {
-                    &grass
+                    (x * 7 + y * 3) % 11 == 0
                 };
-                u.sprite(
-                    s,
-                    x as f32 * T,
-                    y as f32 * T,
-                    T,
-                    T,
-                    Color::new(0.55, 0.55, 0.65, 1.0),
-                );
+                if here {
+                    let (px, py) = (x as f32 * T, y as f32 * T);
+                    u.sprite(&tree, px + (T - tw) / 2.0, py + T - th, tw, th, dim);
+                }
             }
         }
         let title = self
@@ -1279,7 +1317,10 @@ impl App {
             16.0,
             DIM,
         );
-        let hero = self.assets.get("hero_down");
+        let hero = match self.assets.get("hero") {
+            s @ Sprite::Sheet(_, f) if f.x == f.y => s,
+            _ => self.assets.get("hero_down"),
+        };
         let slime = self.assets.get("enemy_slime");
         let elder = self.assets.get("npc_elder");
         let u = &self.ui;
@@ -1351,6 +1392,11 @@ impl App {
             .map(|d| d.floor())
             .unwrap_or("grass");
         let grass_overridden = assets.overridden("grass");
+        let ts = assets.tile_size();
+        // 32 格子：水邊、草地邊緣用四分之一格拼出來（內建圖集）
+        let water_quads = ts >= 32 && !assets.overridden("water") && assets.exists("water_edge");
+        let grass_quads = ts >= 32 && !grass_overridden && assets.exists("grass_edge");
+        let mut quads: Vec<QuadTile> = Vec::new();
         // 地面：(x, y, 圖片)
         let mut ground: Vec<(f32, f32, &str)> = Vec::new();
         let mut edges: Vec<(f32, f32, f32, f32, Color)> = Vec::new();
@@ -1368,13 +1414,44 @@ impl App {
                 }
                 let name = m.cells[m.index(x, y)].as_str();
                 let info = tiles.get(name);
-                if info.is_some_and(|t| t.autotile) {
+                let sprite = info.map(|t| t.sprite.as_str()).unwrap_or(name);
+                let quad_water = water_quads && sprite == "water";
+                if info.is_some_and(|t| t.autotile) && !quad_water {
                     edges.extend(autotile_edges(m, x, y, name, px, py));
                 }
+                let sprite_at = |dx: i32, dy: i32| {
+                    m.tile(x + dx, y + dy)
+                        .map(|n| tiles.get(n).map(|t| t.sprite.as_str()).unwrap_or(n))
+                };
+                if quad_water {
+                    let q = rpg_schema::autotile::quarters(|dx, dy| {
+                        sprite_at(dx, dy).is_none_or(|n| n.contains("water") || n == "bridge")
+                    });
+                    if let Some(q) = q {
+                        quads.push((px, py, "water_edge", q));
+                        continue;
+                    }
+                }
+                // 水面的明暗與反光只畫在整格都是水的地方（岸邊的四分之一格有草）
                 if name.contains("water") {
                     waters.push((px, py, (x * 7 + y * 13) as f32));
                 }
-                let sprite = info.map(|t| t.sprite.as_str()).unwrap_or(name);
+                if grass_quads && sprite == "grass" {
+                    let edge = rpg_schema::assets::GRASS_EDGE_GROUNDS;
+                    let q = rpg_schema::autotile::quarters(|dx, dy| {
+                        sprite_at(dx, dy).is_none_or(|n| !edge.contains(&n))
+                    });
+                    if let Some(q) = q {
+                        let under = [(0, -1), (0, 1), (-1, 0), (1, 0)]
+                            .into_iter()
+                            .filter_map(|(dx, dy)| sprite_at(dx, dy))
+                            .find(|n| edge.contains(n))
+                            .unwrap_or("dirt");
+                        ground.push((px, py, under));
+                        quads.push((px, py, "grass_edge", q));
+                        continue;
+                    }
+                }
                 // 內建草地：加上花紋變化與花草石頭
                 if sprite == "grass" && !grass_overridden {
                     let (variant, decor) = rpg_schema::assets::grass_decor(&m.id, x, y);
@@ -1387,7 +1464,7 @@ impl App {
                 let sp = assets.get(sprite);
                 match &sp {
                     // 比一格大的圖（大樹）：先鋪地面，圖本身底部對齊格子、往上長，跟角色一起排序
-                    Sprite::Texture(_, size) if *size != vec2(16.0, 16.0) => {
+                    Sprite::Texture(_, size) if *size != Vec2::splat(assets.tile_px(*size)) => {
                         let under = if floor == "grass" {
                             rpg_schema::assets::grass_decor(&m.id, x, y)
                                 .0
@@ -1396,7 +1473,7 @@ impl App {
                             floor
                         };
                         ground.push((px, py, under));
-                        let (w, h) = (size.x / 16.0 * T, size.y / 16.0 * T);
+                        let (w, h) = (*size / assets.tile_px(*size) * T).into();
                         tall.push(Drawable {
                             bottom: py + T,
                             sprite: sp.clone(),
@@ -1459,7 +1536,7 @@ impl App {
             // 呼吸：腳不動，身體上下伸縮一點點
             let breath = 1.0 + 0.03 * (t * 2.4 + i as f32 * 1.7).sin();
             let kind = match &sp {
-                Sprite::Sheet(_) => DrawKind::Walker {
+                Sprite::Sheet(..) => DrawKind::Walker {
                     row: 0,
                     col: 0,
                     breath,
@@ -1467,12 +1544,17 @@ impl App {
                 _ if alive => DrawKind::Breathing { breath },
                 _ => DrawKind::Plain,
             };
+            // 比一格大的圖（門、柵欄）：照原圖比例，底部對齊格子、左右置中
+            let (w, h) = match &sp {
+                Sprite::Texture(_, size) => (*size / assets.tile_px(*size) * T).into(),
+                _ => (T, T),
+            };
             tall.push(Drawable {
                 bottom: py + T,
                 sprite: sp,
-                x: px,
-                w: T,
-                h: T,
+                x: px + (T - w) / 2.0,
+                w,
+                h,
                 kind,
             });
         }
@@ -1485,7 +1567,7 @@ impl App {
         };
         let base = e.state.player.sprite.as_str();
         let mut sp = assets.get(base);
-        if !matches!(sp, Sprite::Sheet(_)) {
+        if !matches!(sp, Sprite::Sheet(..)) {
             let directional = format!("{base}_{facing}");
             if assets.exists(&directional) {
                 sp = assets.get(&directional);
@@ -1494,12 +1576,12 @@ impl App {
         let (px, py) = (pp.x * T - cam.x, pp.y * T - cam.y);
         let kind = match (&sp, &self.anim) {
             // 走路圖：每一步換兩格，四格一個循環
-            (Sprite::Sheet(_), Some(a)) => DrawKind::Walker {
+            (Sprite::Sheet(..), Some(a)) => DrawKind::Walker {
                 row,
                 col: ((e.state.steps as usize % 2) * 2 + usize::from(a.t > 0.5)) % 4,
                 breath: 1.0,
             },
-            (Sprite::Sheet(_), None) => DrawKind::Walker {
+            (Sprite::Sheet(..), None) => DrawKind::Walker {
                 row,
                 col: 0,
                 breath: 1.0 + 0.02 * (t * 2.2).sin(),
@@ -1533,6 +1615,11 @@ impl App {
             let sp = assets.get(s);
             self.ui.sprite(&sp, x, y, T, T, WHITE);
         }
+        for (x, y, atlas, q) in quads {
+            if let Sprite::Texture(tex, _) = assets.get(atlas) {
+                self.ui.quarters(&tex, &q, x, y);
+            }
+        }
         // 水面：慢慢明暗起伏，加上會漂移的反光
         for &(x, y, seed) in &waters {
             let a = 0.06 + 0.05 * (t * 1.3 + seed).sin();
@@ -1564,16 +1651,25 @@ impl App {
                         .sprite_ex(&d.sprite, d.x, y, d.w, d.h, WHITE, false, breath);
                 }
                 DrawKind::Walker { row, col, breath } => {
-                    if let Sprite::Sheet(tex) = &d.sprite {
-                        // 走路圖本身畫了影子，腳底在格子下緣往上一點
+                    if let Sprite::Sheet(tex, f) = &d.sprite {
+                        // 16×32 的走路圖填滿一格寬；64×64 的照專案格子大小換算（32 格子是兩格見方）
+                        let (w, h, bottom) = if f.x <= 16.0 {
+                            // 走路圖本身畫了影子，腳底在格子下緣往上一點
+                            (T, 2.0 * T, d.bottom + 2.0)
+                        } else {
+                            let (w, h) = (*f / ts as f32 * T).into();
+                            // LPC 的腳底在格子第 62 列，往上收一點站在格子中間
+                            (w, h, d.bottom + h * 2.0 / 64.0 - 4.0)
+                        };
                         self.ui.sheet_frame(
                             tex,
+                            *f,
                             row,
                             col,
-                            d.x,
-                            d.bottom + 2.0,
-                            T,
-                            2.0 * T,
+                            d.x + (T - w) / 2.0,
+                            bottom,
+                            w,
+                            h,
                             WHITE,
                             breath,
                         );
@@ -2156,6 +2252,9 @@ impl App {
 }
 
 /// 自動圖塊：和不同圖塊相鄰的邊畫一條邊緣，凹角補一點。地圖外當作同一種圖塊。
+/// 用接邊圖集拼的一格：(x, y, 圖集名稱, 四塊在圖集裡的位置)。
+type QuadTile = (f32, f32, &'static str, [(u32, u32); 4]);
+
 fn autotile_edges(
     m: &rpg_schema::CompiledMap,
     x: i32,
@@ -2324,6 +2423,7 @@ pub async fn run(source: Source) {
     }
     if let Some(p) = &project {
         assets.set_characters(&p.config.characters);
+        assets.set_tile_size(p.config.tile_size());
     }
 
     #[cfg(not(target_arch = "wasm32"))]

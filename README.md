@@ -26,6 +26,7 @@ There is no editor. You describe the game to an AI agent (for example Claude Cod
 - **Data an AI writes correctly**: JSON with JSON Schema generated from the Rust types, ASCII maps with a legend, tables for items and enemies, string IDs everywhere.
 - **Every write is validated** against the merged result. A broken change is rejected as a whole, with the exact path and a fix hint, so the agent can correct itself.
 - **Tools that replace the editor**: rename with references, undo, map previews as PNG, map generator, balance report.
+- **Pick your grid**: `tile_size` 16, 32 or 48 in `project.json`. The sample uses 32×32 art from LPC Revised, with quarter-tile autotiling for shores and grass edges.
 - **The agent can test its own work**: `simulate` plays the game headlessly to the goal, `fuzz` presses random keys to find crashes and broken state, `coverage` lists what was never reached, and `diagnose` runs everything at once and auto-fixes data problems.
 
 ## Play in three steps (Windows)
@@ -190,5 +191,6 @@ web/            WASM loader page
 - Code: dual-licensed under MIT or Apache-2.0, at your option. See `LICENSE-MIT` and `LICENSE-APACHE`. Copyright © 2026 Sam (chiisen).
 - Unless you state otherwise, any contribution you intentionally submit is dual-licensed as above, without additional terms.
 - Pixel art: grass, trees, decorations, hero and NPC walking sprites and the stump enemy from ArMM1998's [Zelda-like tilesets and sprites](https://opengameart.org/content/zelda-like-tilesets-and-sprites) (CC0); walls, floors, chests and doors from Kenney's [Tiny Town](https://opengameart.org/content/tiny-town) and [Tiny Dungeon](https://opengameart.org/content/tiny-dungeon) (CC0); UI from Kenney's "UI Pack: RPG Expansion" (CC0); water, bridges, rocks and the save crystal are drawn by code. Per-image sources are in [assets/CREDITS.md](assets/CREDITS.md).
+- 32×32 art (used when `tile_size` is 32 or 48, as in the sample game): terrain, trees, walls, floors, doors, chests and the layered characters come from [LPC Revised](https://github.com/ElizaWy/LPC), licensed **OGA-BY 3.0**. Artists: Eliza Wyatt (DeathsDarling), Lanea Zimmerman (Sharm), Stephen Challener (Redshrike), Johannes Sjölund (Wulax), BlueCarrot16, BenCreating, Durrani, YuriNikolai, Craftpix.net, Hyptosis, Demetrius, Thecilekli. Details in [assets32/CREDITS.md](assets32/CREDITS.md); exported games include a credits file automatically.
 - Font: Noto Sans TC subset, SIL Open Font License 1.1, see `assets/fonts/OFL.txt`.
 - `web/mq_js_bundle.js`: from [macroquad](https://github.com/not-fl3/macroquad), MIT / Apache-2.0.
