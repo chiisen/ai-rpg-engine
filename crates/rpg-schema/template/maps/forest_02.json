@@ -1,0 +1,47 @@
+{
+  "id": "forest_02",
+  "name": "森林深處",
+  "music": "forest_quiet",
+  "floor": "grass",
+  "grid": [
+    "############",
+    "#TT,,,,,#.C#",
+    "#T,,,TT,G..#",
+    "#T,,,,,,#..#",
+    "#,,,,,,,####",
+    "#..g.......#",
+    "Kf.........#",
+    "############"
+  ],
+  "legend": {
+    "#": "wall",
+    "T": "tree",
+    ".": "grass",
+    ",": {
+      "encounter_zone": "enc_forest_deep",
+      "rate": 0.15,
+      "tile": "grass_tall"
+    },
+    "f": {
+      "spawn": "from_forest"
+    },
+    "K": {
+      "door": "forest_01",
+      "spawn": "from_deep"
+    },
+    "G": {
+      "gate": "deep_fence",
+      "open_when": {
+        "quest": "q_slime",
+        "state": "done"
+      },
+      "blocked_text": "柵欄上寫著：「先完成村長的委託，才能進去。」"
+    },
+    "C": {
+      "chest": "ancient_coin"
+    },
+    "g": {
+      "sign": "【引擎導覽】關卡的條件可以看任務進度：完成村長的委託，柵欄就會打開。\n這裡的樹墩怪用的是 Zelda-like 的 CC0 素材。"
+    }
+  }
+}

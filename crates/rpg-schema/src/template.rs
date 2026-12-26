@@ -1,4 +1,5 @@
-//! 範例專案：村長給任務、森林打史萊姆、回來領獎勵。
+//! 範例專案（引擎導覽）：村長給任務、森林打史萊姆、回來領獎勵；旅人的古錢幣任務在森林深處。
+//! 每加一個玩家看得到的功能，就在這裡多一段展示它（告示牌開頭寫【引擎導覽】）。
 
 use crate::project::{Files, Project};
 
@@ -11,6 +12,10 @@ const TEMPLATE: &[(&str, &str)] = &[
     (
         "maps/forest_01.json",
         include_str!("../template/maps/forest_01.json"),
+    ),
+    (
+        "maps/forest_02.json",
+        include_str!("../template/maps/forest_02.json"),
     ),
     (
         "maps/meadow_01.json",

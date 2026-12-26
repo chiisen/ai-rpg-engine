@@ -1204,7 +1204,13 @@ impl App {
             .unwrap_or_else(|| "AI RPG Engine".into());
         let bob = (self.time * 2.0).sin() * 3.0;
         u.text_center(&title, VW / 2.0, 70.0 + bob, 44.0, GOLD);
-        u.text_center("AI 優先 RPG 引擎　v0.1", VW / 2.0, 128.0, 16.0, DIM);
+        u.text_center(
+            &format!("AI 優先 RPG 引擎　v{}", env!("CARGO_PKG_VERSION")),
+            VW / 2.0,
+            128.0,
+            16.0,
+            DIM,
+        );
         let hero = self.assets.get("hero_down");
         let slime = self.assets.get("enemy_slime");
         let elder = self.assets.get("npc_elder");

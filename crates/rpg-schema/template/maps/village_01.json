@@ -8,7 +8,7 @@
     "#TT..E....C.T#",
     "#T..........T#",
     "#...~~~~.....#",
-    "#...~~~~..S..#",
+    "#.g.~~~~..S..#",
     "#......@f.....",
     "#T.....G....T#",
     "#######D######"
@@ -24,7 +24,8 @@
     "S": { "npc": "villager", "name": "村民", "sprite": "npc_villager", "talk": [{ "when": { "quest": "q_slime", "state": "done" }, "dialogue": "dlg_villager_thanks" }, { "dialogue": "dlg_villager_hint" }] },
     "C": { "chest": "sword_iron" },
     "G": { "gate": "village_exit", "open_when": { "has_item": "sword_iron" }, "blocked_text": "村外很危險，先找把武器吧。（寶箱裡好像有東西）" },
-    "D": { "door": "forest_01", "spawn": "from_village" }
+    "D": { "door": "forest_01", "spawn": "from_village" },
+    "g": { "sign": "【引擎導覽】這個範例會跟著引擎一起長大，每個地方展示一項功能。\n水邊和牆角是自動圖塊；往東走出缺口，就無縫走進市集。" }
   },
   "neighbors": { "east": "meadow_01" }
 }

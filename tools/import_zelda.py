@@ -7,6 +7,7 @@
 產生：
 - assets/tiles/grass.png、grass_v1～v3.png、grass_tall.png：草地、變化與草叢
 - assets/tiles/decor_*.png：散落在草地上的花和石頭
+- assets/sprites/enemy_log.png：樹墩怪（24×24）
 - assets/tiles/tree.png：32×32 的大樹（播放器會畫成兩倍大、底部對齊格子）
 - crates/rpg-schema/src/hero_sheet.rs：主角走路圖（4 方向 × 4 格，16×32），以調色盤索引存，
   讓角色產生器可以換髮色、衣服顏色、膚色
@@ -41,6 +42,14 @@ out = {
 for name, img in out.items():
     img.save(tiles / f"{name}.png")
     print("tiles/" + name, img.size)
+
+# 樹墩怪（森林深處的敵人）：log.png 第一格 32×32，裁掉上下左右的空白
+log = Image.open(SRC / "log.png").convert("RGBA").crop((0, 0, 32, 32))
+log = log.crop(log.getbbox())
+canvas = Image.new("RGBA", (24, 24), (0, 0, 0, 0))
+canvas.paste(log, ((24 - log.width) // 2, 24 - log.height))
+canvas.save(ROOT / "assets/sprites/enemy_log.png")
+print("sprites/enemy_log", canvas.size, log.size)
 
 # 主角走路圖：character.png 左上 64×128（列：下、右、上、左；每列 4 格）
 sheet = Image.open(SRC / "character.png").convert("RGBA").crop((0, 0, 64, 128))

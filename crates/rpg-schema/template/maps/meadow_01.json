@@ -20,7 +20,7 @@
     "~": "water",
     "M": { "shop": ["potion_hp", "leather_armor"], "name": "道具店老闆" },
     "I": { "inn": 10, "name": "旅館老闆娘" },
-    "s": { "sign": "東邊的小市集\n往西走回新手村" },
+    "s": { "sign": "【引擎導覽】東邊的小市集：道具店能買賣、旅館能補血、水晶能存檔。\n旅人的樣子是用參數產生的。往西走回新手村。" },
     "V": { "save_point": true },
     "R": { "npc": "traveler", "name": "旅人", "sprite": "npc_traveler", "talk": "dlg_traveler" }
   },

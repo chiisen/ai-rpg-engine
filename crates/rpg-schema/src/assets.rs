@@ -39,6 +39,7 @@ pub const BUILTIN_IMAGES: &[(&str, &str)] = &[
     ("sprites", "npc_elder"),
     ("sprites", "npc_villager"),
     ("sprites", "enemy_slime"),
+    ("sprites", "enemy_log"),
     ("sprites", "chest_closed"),
     ("sprites", "chest_open"),
     ("sprites", "door"),

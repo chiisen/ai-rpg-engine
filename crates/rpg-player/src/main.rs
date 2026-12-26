@@ -406,6 +406,8 @@ fn main() {
                 rpg_schema::compile(&p),
                 &SimOptions {
                     goal,
+                    // rpg-player simulate <game_data> [目標] [亂數種子]
+                    seed: args.get(3).and_then(|v| v.parse().ok()).unwrap_or(1),
                     ..Default::default()
                 },
             );
