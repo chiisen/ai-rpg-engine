@@ -2091,6 +2091,33 @@ impl App {
             "↑↓ 選擇　Enter 購買　Esc 離開"
         };
         u.text(hint, x + 16.0, y + h + 8.0, 12.0, DIM);
+        if let Some(c) = &v.confirm {
+            self.draw_confirm(c);
+        }
+    }
+
+    /// 選單與商店動作前的「是／否」確認框（畫在畫面中央）。
+    fn draw_confirm(&self, c: &rpg_core::ConfirmBox) {
+        let u = &self.ui;
+        u.rect(0.0, 0.0, VW, VH, Color::new(0.0, 0.0, 0.0, 0.35));
+        let w = 320.0;
+        let text = u.tr.t(&c.text);
+        let lines = u.wrap(&text, 16.0, w - 32.0);
+        let h = 24.0 + lines.len() as f32 * 22.0 + 40.0;
+        let (x, y) = ((VW - w) / 2.0, (VH - h) / 2.0);
+        u.frame(x, y, w, h);
+        for (i, l) in lines.iter().enumerate() {
+            u.text(l, x + 16.0, y + 14.0 + i as f32 * 22.0, 16.0, INK);
+        }
+        let cy = y + h - 34.0;
+        for (i, label) in rpg_core::CONFIRM_CHOICES.iter().enumerate() {
+            let cx = x + w / 2.0 - 70.0 + i as f32 * 90.0;
+            let col = if i == c.cursor { GOLD } else { INK };
+            if i == c.cursor {
+                u.cursor(cx, cy, 16.0);
+            }
+            u.text(label, cx + 22.0, cy, 16.0, col);
+        }
     }
 
     fn draw_menu(&self) {
@@ -2220,6 +2247,9 @@ impl App {
             "↑↓ 選擇　Enter 使用／裝備　Esc 關閉"
         };
         u.text(hint, 24.0, 338.0, 12.0, DIM);
+        if let Some(c) = &m.confirm {
+            self.draw_confirm(c);
+        }
     }
 
     fn draw_battle(&mut self) {

@@ -284,6 +284,10 @@ impl Bot {
                 MessageAction::None => Input::Confirm,
             }),
             Mode::Shop(v) => {
+                // 確認框：游標一開始在「是」，前一步已經決定要買
+                if v.confirm.is_some() {
+                    return Some(Input::Confirm);
+                }
                 if v.tab != ShopTab::Buy {
                     return Some(Input::Left);
                 }

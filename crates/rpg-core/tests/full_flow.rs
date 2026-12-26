@@ -108,6 +108,10 @@ fn slime_quest_full_flow() {
         e.press(Input::Down);
     }
     e.press(Input::Confirm);
+    // 先跳出確認框，還沒裝備
+    assert!(matches!(&e.mode, Mode::Menu(m) if m.confirm.is_some()));
+    assert_eq!(e.state.player.weapon, None);
+    e.press(Input::Confirm);
     e.press(Input::Cancel);
     assert_eq!(e.state.player.weapon.as_deref(), Some("sword_iron"));
     assert_eq!(e.total_attack(), base_attack + 8);
@@ -240,6 +244,12 @@ fn market_neighbor_shop_inn_sign_save() {
     assert!(matches!(e.mode, Mode::Shop(_)));
     let potions = e.item_count("potion_hp");
     e.press(Input::Confirm);
+    // 確認框選「否」不會買
+    e.press(Input::Down);
+    e.press(Input::Confirm);
+    assert_eq!(e.item_count("potion_hp"), potions);
+    e.press(Input::Confirm);
+    e.press(Input::Confirm);
     assert_eq!(e.item_count("potion_hp"), potions + 1);
     let price = e.price_of("potion_hp");
     assert_eq!(e.state.player.gold, gold - price);
@@ -250,6 +260,7 @@ fn market_neighbor_shop_inn_sign_save() {
     for _ in 0..idx {
         e.press(Input::Down);
     }
+    e.press(Input::Confirm);
     e.press(Input::Confirm);
     assert_eq!(e.item_count("potion_hp"), potions);
     assert_eq!(e.state.player.gold, gold - price + price / 2);

@@ -78,7 +78,26 @@ pub struct MenuState {
     pub cursor: usize,
     /// 選單正在看哪位隊員（左右切換；裝備與道具用在這位身上）。
     pub member: usize,
+    /// 使用或裝備前的「是／否」確認。
+    pub confirm: Option<ConfirmBox>,
 }
+
+/// 選單與商店動作前的確認框：按確認選「是」才執行，取消或選「否」就關掉。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfirmBox {
+    pub text: String,
+    /// 0 是「是」，1 是「否」。
+    pub cursor: usize,
+}
+
+impl ConfirmBox {
+    fn new(text: String) -> Self {
+        ConfirmBox { text, cursor: 0 }
+    }
+}
+
+/// 確認框的兩個選項。
+pub const CONFIRM_CHOICES: [&str; 2] = ["是", "否"];
 
 /// 簡單訊息框（告示牌、旅館、存檔點）。
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +132,8 @@ pub struct ShopView {
     pub buys: bool,
     pub tab: ShopTab,
     pub cursor: usize,
+    /// 買賣前的「是／否」確認。
+    pub confirm: Option<ConfirmBox>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -728,9 +749,21 @@ impl Engine {
                 b.messages.len(),
                 b.enemy.hp,
             ),
-            Mode::Menu(m) => (3, m.cursor, 0, 0),
+            Mode::Menu(m) => (
+                3,
+                m.cursor + 1000 * m.confirm.as_ref().map_or(0, |c| c.cursor + 1),
+                m.member,
+                0,
+            ),
             Mode::Message(m) => (4, m.cursor, 0, 0),
-            Mode::Shop(v) => (5, v.cursor + 100 * (v.tab == ShopTab::Sell) as usize, 0, 0),
+            Mode::Shop(v) => (
+                5,
+                v.cursor
+                    + 100 * (v.tab == ShopTab::Sell) as usize
+                    + 1000 * v.confirm.as_ref().map_or(0, |c| c.cursor + 1),
+                0,
+                0,
+            ),
         };
         Snap {
             kind,
@@ -826,6 +859,7 @@ impl Engine {
                 self.mode = Mode::Menu(MenuState {
                     cursor: 0,
                     member: 0,
+                    confirm: None,
                 })
             }
             _ => {}
@@ -1060,6 +1094,7 @@ impl Engine {
                         buys: b.buys,
                         tab: ShopTab::Buy,
                         cursor: 0,
+                        confirm: None,
                     });
                     return;
                 }
@@ -1653,11 +1688,32 @@ impl Engine {
         }
     }
 
+    /// 確認框的按鍵：回傳 Some(true) 選了「是」、Some(false) 關掉、None 還在選。
+    fn confirm_input(c: &mut ConfirmBox, input: Input) -> Option<bool> {
+        match input {
+            Input::Up | Input::Down | Input::Left | Input::Right => {
+                c.cursor = 1 - c.cursor;
+                None
+            }
+            Input::Confirm => Some(c.cursor == 0),
+            Input::Cancel => Some(false),
+        }
+    }
+
     fn shop_input(&mut self, input: Input) {
         let list = self.shop_list();
         let Mode::Shop(v) = &mut self.mode else {
             return;
         };
+        if let Some(c) = &mut v.confirm {
+            if let Some(yes) = Self::confirm_input(c, input) {
+                v.confirm = None;
+                if yes {
+                    self.shop_commit(&list);
+                }
+            }
+            return;
+        }
         let n = list.len();
         match input {
             Input::Cancel => self.mode = Mode::Explore,
@@ -1675,39 +1731,73 @@ impl Engine {
                 let Some((id, name, price, _)) = list.get(v.cursor).cloned() else {
                     return;
                 };
-                match tab {
+                // 買不起、裝備中不能賣：直接提示，不用確認
+                let text = match tab {
                     ShopTab::Buy => {
                         if self.state.player.gold < price {
                             self.toast("金幣不夠。");
                             self.sound("error");
                             return;
                         }
-                        self.state.player.gold -= price;
-                        self.add_item(&id, 1);
-                        self.toast(format!("買了【{name}】。"));
-                        self.refresh_quests(true);
+                        self.t2("要用 {} 金幣買【{}】嗎？", &price.to_string(), &name)
                     }
                     ShopTab::Sell => {
-                        let p = &mut self.state.player;
-                        let equipped = p.weapon.as_deref() == Some(id.as_str())
-                            || p.armor.as_deref() == Some(id.as_str());
-                        if equipped && self.item_count(&id) <= 1 {
+                        if self.equipped_count(&id) >= self.item_count(&id) {
                             self.toast("裝備中的東西不能賣。");
                             return;
                         }
-                        self.remove_item(&id, 1);
-                        self.state.player.gold += price;
-                        self.toast(format!("賣掉了【{name}】，得到 {price} 金幣。"));
-                        let len = self.shop_list().len();
-                        if let Mode::Shop(v) = &mut self.mode {
-                            if v.cursor >= len {
-                                v.cursor = len.saturating_sub(1);
-                            }
-                        }
+                        self.t2("要以 {} 金幣賣掉【{}】嗎？", &price.to_string(), &name)
                     }
+                };
+                if let Mode::Shop(v) = &mut self.mode {
+                    v.confirm = Some(ConfirmBox::new(text));
                 }
             }
             _ => {}
+        }
+    }
+
+    /// 填兩個空位的訊息（原文，顯示時再翻譯）。
+    fn t2(&self, template: &str, a: &str, b: &str) -> String {
+        template.replacen("{}", a, 1).replacen("{}", b, 1)
+    }
+
+    /// 確認後真的買或賣目前游標上的東西。
+    fn shop_commit(&mut self, list: &[(String, String, i64, u32)]) {
+        let Mode::Shop(v) = &self.mode else {
+            return;
+        };
+        let tab = v.tab;
+        let Some((id, name, price, _)) = list.get(v.cursor).cloned() else {
+            return;
+        };
+        match tab {
+            ShopTab::Buy => {
+                if self.state.player.gold < price {
+                    self.toast("金幣不夠。");
+                    self.sound("error");
+                    return;
+                }
+                self.state.player.gold -= price;
+                self.add_item(&id, 1);
+                self.toast(format!("買了【{name}】。"));
+                self.refresh_quests(true);
+            }
+            ShopTab::Sell => {
+                if self.equipped_count(&id) >= self.item_count(&id) {
+                    self.toast("裝備中的東西不能賣。");
+                    return;
+                }
+                self.remove_item(&id, 1);
+                self.state.player.gold += price;
+                self.toast(format!("賣掉了【{name}】，得到 {price} 金幣。"));
+                let len = self.shop_list().len();
+                if let Mode::Shop(v) = &mut self.mode {
+                    if v.cursor >= len {
+                        v.cursor = len.saturating_sub(1);
+                    }
+                }
+            }
         }
     }
 
@@ -1719,6 +1809,15 @@ impl Engine {
         let Mode::Menu(m) = &mut self.mode else {
             return;
         };
+        if let Some(c) = &mut m.confirm {
+            if let Some(yes) = Self::confirm_input(c, input) {
+                m.confirm = None;
+                if yes {
+                    self.menu_commit(&list);
+                }
+            }
+            return;
+        }
         match input {
             Input::Cancel => self.mode = Mode::Explore,
             Input::Left => m.member = (m.member + count - 1) % count,
@@ -1726,21 +1825,62 @@ impl Engine {
             Input::Up if !list.is_empty() => m.cursor = (m.cursor + list.len() - 1) % list.len(),
             Input::Down if !list.is_empty() => m.cursor = (m.cursor + 1) % list.len(),
             Input::Confirm => {
-                if let Some((id, _, _, _)) = list.get(m.cursor) {
-                    let id = id.clone();
-                    let who = m.member;
-                    if let Some(msg) = self.use_item_on(&id, false, Some(who)) {
-                        self.toast(msg);
-                    }
-                    let len = self.inventory_list().len();
-                    if let Mode::Menu(m) = &mut self.mode {
-                        if m.cursor >= len {
-                            m.cursor = len.saturating_sub(1);
+                let Some((id, _, _, _)) = list.get(m.cursor) else {
+                    return;
+                };
+                let who = m.member;
+                let id = id.clone();
+                let Some(item) = self.game.project.items.get(&id) else {
+                    return;
+                };
+                let member = self.member(who).name.clone();
+                let text = match item.kind {
+                    ItemKind::Weapon | ItemKind::Armor => {
+                        let p = self.member(who);
+                        let wearing = p.weapon.as_deref() == Some(id.as_str())
+                            || p.armor.as_deref() == Some(id.as_str());
+                        if wearing {
+                            Some(self.t2("要讓{}卸下【{}】嗎？", &member, &item.name))
+                        } else {
+                            Some(self.t2("要讓{}裝備【{}】嗎？", &member, &item.name))
                         }
                     }
+                    ItemKind::Consumable => {
+                        Some(self.t2("要對{}使用【{}】嗎？", &member, &item.name))
+                    }
+                    // 其他（重要道具）用不到，直接顯示原因
+                    _ => None,
+                };
+                match text {
+                    Some(t) => {
+                        if let Mode::Menu(m) = &mut self.mode {
+                            m.confirm = Some(ConfirmBox::new(t));
+                        }
+                    }
+                    None => self.menu_commit(&list),
                 }
             }
             _ => {}
+        }
+    }
+
+    /// 確認後真的使用或裝備目前游標上的道具。
+    fn menu_commit(&mut self, list: &[(String, String, u32, bool)]) {
+        let Mode::Menu(m) = &self.mode else {
+            return;
+        };
+        let Some((id, _, _, _)) = list.get(m.cursor) else {
+            return;
+        };
+        let (id, who) = (id.clone(), m.member);
+        if let Some(msg) = self.use_item_on(&id, false, Some(who)) {
+            self.toast(msg);
+        }
+        let len = self.inventory_list().len();
+        if let Mode::Menu(m) = &mut self.mode {
+            if m.cursor >= len {
+                m.cursor = len.saturating_sub(1);
+            }
         }
     }
 
