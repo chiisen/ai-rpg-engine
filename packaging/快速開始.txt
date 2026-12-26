@@ -48,6 +48,10 @@ v0.8.7 新內容：系統選單（Tab 或右上角「設定」）可存讀檔、
 rpg-player.exe 必須和 rpg-mcp.exe 放在同一個資料夾。
 接著對 Claude Code 說：「用 rpg 工具在 D:\games\my_rpg 建立新專案並打開預覽」。
 
+【給 Claude Code 的 Skill 檔（選用）】
+把 skills\ai-rpg-engine 整個資料夾複製到 %USERPROFILE%\.claude\skills\，
+Claude Code 做關卡時會照裡面的步驟和檢查清單做。
+
 【讓 AI 做總檢查】
 對 Claude Code 說：「用 rpg 的 diagnose 檢查 slime_quest」。
 

@@ -193,6 +193,10 @@ tests/          regression snapshots and golden playthrough
 web/            WASM loader page
 ```
 
+## Skill for AI agents
+
+The rpg MCP server already describes its tools to the agent, so this is optional. For steadier results with Claude Code, copy the `skills/ai-rpg-engine` folder into `~/.claude/skills/` (Windows: `%USERPROFILE%\.claude\skills\`). It covers the steps for building an area, common mistakes and the checks to run afterwards (written in Traditional Chinese). The Windows zip includes a copy.
+
 ## Releases
 
 Bump the version in `Cargo.toml`, push to main, then run Actions → Release with the version (for example `v0.8.3`). CI builds the Windows and web packages (`tools/package_release.sh`) and creates a GitHub Release with the same tag; notes come from `docs/releases/<version>.md`, or the recent commit log if that file is missing.

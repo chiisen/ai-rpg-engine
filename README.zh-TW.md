@@ -197,6 +197,10 @@ tests/          回歸快照庫與黃金破關紀錄
 web/            WASM 載入頁
 ```
 
+## 給 AI 的 Skill 檔
+
+rpg MCP 連上時就會把工具說明交給 AI，不裝也能用。想讓 Claude Code 做關卡更穩，可以把 `skills/ai-rpg-engine` 整個資料夾複製到 `%USERPROFILE%\.claude\skills\`（macOS／Linux 是 `~/.claude/skills/`），裡面寫了做關卡的步驟、常見錯誤和做完要跑的檢查。Windows 版 zip 裡也有一份。
+
 ## 發版
 
 改好 `Cargo.toml` 的版本並推上 main 後，到 Actions → Release → Run workflow 填版本（例如 `v0.8.3`）。CI 會編譯 Windows 版與網頁版、打包成兩個 zip（`tools/package_release.sh`），建立同名標籤的 GitHub Release；更新說明放在 `docs/releases/<版本>.md`，沒有就用最近的 commit 紀錄。

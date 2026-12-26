@@ -26,6 +26,7 @@ cp assets32/CREDITS.md "$PKG/素材作者-LPC-Revised.txt"
 cp assets/fonts/OFL.txt "$PKG/字型授權-OFL.txt"
 sed "s/{{VERSION}}/$VERSION/" packaging/快速開始.txt > "$PKG/快速開始.txt"
 cp -r dist/web "$PKG/web"
+mkdir -p "$PKG/skills" && cp -r skills/ai-rpg-engine "$PKG/skills/"
 "$NATIVE" new "$PKG/slime_quest" >/dev/null
 "$NATIVE" verify "$PKG/slime_quest/game_data" | tail -1
 
