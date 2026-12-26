@@ -18,6 +18,8 @@ pub struct ExportReport {
     pub images_included: Vec<String>,
     /// 用引擎內建圖的名稱。
     pub images_builtin: Vec<String>,
+    /// 用 project.json 的 characters 參數產生的角色圖。
+    pub images_generated: Vec<String>,
     /// 找不到圖片、遊戲裡會顯示成佔位方塊的名稱。
     pub images_missing: Vec<String>,
 }
@@ -102,12 +104,16 @@ pub fn export(
         write("遊戲說明.txt", readme.as_bytes())?;
     }
     let mut builtin = Vec::new();
+    let mut generated = Vec::new();
     let mut missing = Vec::new();
     for name in used_images(p) {
         if images.contains_key(&name) {
             continue;
         }
-        if crate::assets::is_builtin(&name) {
+        let (base, _) = rpg_schema::charagen::CharFacing::split(&name);
+        if p.config.characters.contains_key(&name) || p.config.characters.contains_key(base) {
+            generated.push(name);
+        } else if crate::assets::is_builtin(&name) {
             builtin.push(name);
         } else if !(name.ends_with("_up")
             || name.ends_with("_down")
@@ -124,6 +130,7 @@ pub fn export(
         files,
         images_included: images.into_keys().collect(),
         images_builtin: builtin,
+        images_generated: generated,
         images_missing: missing,
     })
 }

@@ -5,7 +5,7 @@
   "grid": [
     "############",
     "#T..M....I.#",
-    "#..........#",
+    "#.....R....#",
     "#.......~~.#",
     "#s......~~.#",
     "...........#",
@@ -20,7 +20,8 @@
     "M": { "shop": ["potion_hp", "leather_armor"], "name": "道具店老闆" },
     "I": { "inn": 10, "name": "旅館老闆娘" },
     "s": { "sign": "東邊的小市集\n往西走回新手村" },
-    "V": { "save_point": true }
+    "V": { "save_point": true },
+    "R": { "npc": "traveler", "name": "旅人", "sprite": "npc_traveler", "talk": "dlg_traveler" }
   },
   "neighbors": { "west": "village_01" }
 }

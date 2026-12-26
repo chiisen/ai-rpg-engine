@@ -62,6 +62,8 @@ pub struct Assets {
     root: Option<PathBuf>,
     /// 打包在 game.json 裡的圖片。
     embedded: HashMap<String, Vec<u8>>,
+    /// project.json 的 characters：用參數產生的角色。
+    characters: HashMap<String, rpg_schema::model::CharacterSpec>,
     cache: HashMap<String, Sprite>,
 }
 
@@ -71,6 +73,7 @@ impl Assets {
         Assets {
             root,
             embedded: HashMap::new(),
+            characters: HashMap::new(),
             cache: HashMap::new(),
         }
     }
@@ -79,6 +82,7 @@ impl Assets {
     pub fn new() -> Self {
         Assets {
             embedded: HashMap::new(),
+            characters: HashMap::new(),
             cache: HashMap::new(),
         }
     }
@@ -87,6 +91,15 @@ impl Assets {
     pub fn set_embedded(&mut self, images: impl IntoIterator<Item = (String, Vec<u8>)>) {
         self.embedded = images.into_iter().collect();
         self.cache.clear();
+    }
+
+    /// 換上專案的角色參數；有變才清快取。
+    pub fn set_characters(&mut self, c: &std::collections::BTreeMap<String, rpg_schema::model::CharacterSpec>) {
+        let new: HashMap<_, _> = c.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        if new != self.characters {
+            self.characters = new;
+            self.cache.clear();
+        }
     }
 
     /// 熱重載時清掉快取，重新讀圖。
@@ -122,6 +135,21 @@ impl Assets {
                         return Sprite::Texture(t);
                     }
                 }
+            }
+        }
+        {
+            use rpg_schema::charagen::{render, CharFacing};
+            let (spec, facing) = match self.characters.get(name) {
+                Some(s) => (Some(s), CharFacing::Down),
+                None => {
+                    let (base, f) = CharFacing::split(name);
+                    (self.characters.get(base), f)
+                }
+            };
+            if let Some(spec) = spec {
+                let t = Texture2D::from_rgba8(16, 16, &render(spec, facing));
+                t.set_filter(FilterMode::Nearest);
+                return Sprite::Texture(t);
             }
         }
         if let Some((_, bytes)) = BUILTIN.iter().find(|(n, _)| *n == name) {

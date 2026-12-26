@@ -8,6 +8,7 @@
 //! - [`template`]：範例專案
 
 pub mod b64;
+pub mod charagen;
 pub mod compile;
 pub mod issue;
 pub mod model;

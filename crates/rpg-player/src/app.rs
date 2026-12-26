@@ -334,6 +334,7 @@ impl App {
         }
         if report.ok() {
             self.banner.clear();
+            self.assets.set_characters(&p.config.characters);
             if let Some(e) = &mut self.engine {
                 e.reload(compile(&p));
                 e.toast("已套用變更");
@@ -1499,6 +1500,9 @@ pub async fn run(source: Source) {
     if !images.is_empty() {
         crate::log::line(&format!("打包檔附帶 {} 張圖片", images.len()));
         assets.set_embedded(images);
+    }
+    if let Some(p) = &project {
+        assets.set_characters(&p.config.characters);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

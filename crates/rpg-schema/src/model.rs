@@ -49,6 +49,97 @@ pub struct ProjectConfig {
     /// 自訂圖塊。鍵是圖塊名稱。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tiles: BTreeMap<String, TileDef>,
+    /// 用參數產生的角色圖。鍵是圖片名稱（例如 npc_hermit），NPC、玩家的 sprite 寫這個名稱就會用產生的圖，
+    /// 並自動有 _up、_down、_left、_right 四個方向。專案 assets 裡有同名 PNG 時以 PNG 為準。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub characters: BTreeMap<String, CharacterSpec>,
+}
+
+/// 角色外觀參數。每個欄位都有預設值，只寫想改的就好。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct CharacterSpec {
+    pub skin: Skin,
+    pub hair: HairStyle,
+    pub hair_color: Palette,
+    pub outfit: Outfit,
+    pub outfit_color: Palette,
+    pub accessory: Accessory,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Skin {
+    Light,
+    #[default]
+    Fair,
+    Tan,
+    Brown,
+    Dark,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HairStyle {
+    #[default]
+    Short,
+    Long,
+    Spiky,
+    Ponytail,
+    Bald,
+    /// 兜帽，顏色跟衣服一樣。
+    Hood,
+    /// 鐵頭盔。
+    Helmet,
+}
+
+/// 頭髮與衣服共用的顏色。
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Palette {
+    Black,
+    #[default]
+    Brown,
+    Blonde,
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Teal,
+    Blue,
+    Purple,
+    Pink,
+    White,
+    Gray,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Outfit {
+    /// 短上衣加長褲（勇者、村民）。
+    #[default]
+    Tunic,
+    /// 長袍（法師、村長）。
+    Robe,
+    /// 鎧甲（士兵），衣服顏色是飾邊。
+    Armor,
+    /// 長裙。
+    Dress,
+    /// 白襯衫加背心（商人、旅館）。
+    Vest,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Accessory {
+    #[default]
+    None,
+    /// 鬍子，顏色跟頭髮一樣。
+    Beard,
+    Glasses,
+    /// 披風，顏色是衣服顏色的深色。
+    Cape,
+    Crown,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]

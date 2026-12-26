@@ -79,6 +79,10 @@ impl<'a> Validator<'a> {
         // 先收集各地圖的出生點與 NPC，供跨檔案引用檢查。
         self.collect_globals();
         self.check_config();
+        let names: Vec<String> = self.p.config.characters.keys().cloned().collect();
+        for n in names {
+            self.check_id(&n, &format!("project.json.characters.{n}"));
+        }
         let map_ids: Vec<String> = self.p.maps.keys().cloned().collect();
         for id in &map_ids {
             self.check_map(id);

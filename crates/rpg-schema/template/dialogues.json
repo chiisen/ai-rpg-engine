@@ -23,6 +23,10 @@
     "speaker": "村民",
     "lines": ["按 Esc 可以打開選單，裝備武器和使用藥水。", "村子東邊有個小市集，可以買東西、住旅館、存檔。", "森林的高草叢裡常有史萊姆出沒。"]
   },
+  "dlg_traveler": {
+    "speaker": "旅人",
+    "lines": ["我的樣子不是畫出來的，是用幾個參數產生的。", "髮型、膚色、衣服和配件都寫在 project.json 的 characters 裡。"]
+  },
   "dlg_villager_thanks": {
     "speaker": "村民",
     "lines": ["聽說你把史萊姆趕跑了，謝謝你！"]

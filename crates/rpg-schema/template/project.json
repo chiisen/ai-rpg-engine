@@ -9,5 +9,8 @@
     "defense": 4,
     "gold": 20,
     "items": [{ "item": "potion_hp" }]
+  },
+  "characters": {
+    "npc_traveler": { "hair": "hood", "outfit": "robe", "outfit_color": "teal", "accessory": "cape" }
   }
 }
