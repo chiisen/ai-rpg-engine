@@ -9,6 +9,8 @@
 //! rpg-player export <game_data> <輸出資料夾> [--web]  匯出成可以直接發給別人玩的資料夾
 //! rpg-player replay <debug_report.json> [步數]  載入 F12 除錯快照並重播
 //! rpg-player coverage <game_data>          主線試玩＋亂按的覆蓋率
+//! rpg-player stress <目錄>                   產生壓力測試專案（大地圖、很多 NPC）
+//! rpg-player bench <game_data>               量載入、編譯、按鍵處理速度
 //! rpg-player fuzz <game_data> [--seeds N] [--steps N] [--seconds N] [--out 資料夾]  亂按測試
 //! ```
 
@@ -194,6 +196,66 @@ fn main() {
                 r.enemies.percent,
                 r.shops.percent
             );
+        }
+        Some("stress") => {
+            // rpg-player stress <目錄>：產生壓力測試專案（64×48 大地圖、60 個 NPC）
+            let dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("stress"));
+            let p = stress_project();
+            let r = validate(&p);
+            if !r.ok() {
+                eprintln!(
+                    "壓力專案沒通過驗證：{}",
+                    serde_json::to_string_pretty(&r.errors).unwrap_or_default()
+                );
+                std::process::exit(1);
+            }
+            match p.save_dir(&dir.join("game_data")) {
+                Ok(_) => println!("已建立壓力測試專案：{}", dir.display()),
+                Err(e) => {
+                    eprintln!("寫入失敗：{e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some("bench") => {
+            // rpg-player bench <game_data>：量載入、編譯、按鍵處理的速度
+            let dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("game_data"));
+            let dir = find_game_data(&dir).unwrap_or(dir);
+            let t = std::time::Instant::now();
+            let mut p = None;
+            for _ in 0..20 {
+                p = Project::load_dir(&dir).ok();
+            }
+            let load_ms = t.elapsed().as_secs_f64() * 1000.0 / 20.0;
+            let Some(p) = p else {
+                eprintln!("讀取失敗");
+                std::process::exit(1);
+            };
+            let t = std::time::Instant::now();
+            let mut g = None;
+            for _ in 0..20 {
+                g = Some(rpg_schema::compile(&p));
+            }
+            let compile_ms = t.elapsed().as_secs_f64() * 1000.0 / 20.0;
+            let g = g.expect("編譯過");
+            let t = std::time::Instant::now();
+            let s = rpg_core::fuzz::fuzz(
+                &g,
+                &rpg_core::fuzz::FuzzOptions {
+                    seeds: 10,
+                    steps: 20_000,
+                    ..Default::default()
+                },
+            );
+            let secs = t.elapsed().as_secs_f64();
+            let out = serde_json::json!({
+                "load_ms": load_ms,
+                "compile_ms": compile_ms,
+                "presses": s.presses,
+                "presses_per_second": (s.presses as f64 / secs.max(1e-9)).round(),
+                "us_per_press": secs * 1e6 / s.presses.max(1) as f64,
+            });
+            println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
         }
         Some("replay") => {
             // rpg-player replay <快照檔> [步數]：載入 F12 除錯快照並重播
@@ -388,6 +450,61 @@ fn main() {
 }
 
 /// dir 本身有 project.json 就是它；否則看 dir/game_data。
+/// 壓力測試專案：範例專案加一張 64×48 的森林，放 60 個 NPC，起點改到這張地圖。
+#[cfg(not(target_arch = "wasm32"))]
+fn stress_project() -> rpg_schema::Project {
+    use rpg_schema::mapgen::{generate, GenOptions, MapKind, Side};
+    let mut p = rpg_schema::template_project(Some("壓力測試"));
+    let g = generate(&GenOptions {
+        id: "stress_forest".into(),
+        name: Some("壓力測試森林".into()),
+        kind: MapKind::Forest,
+        width: 64,
+        height: 48,
+        seed: 7,
+        exits: vec![Side::North, Side::South, Side::East, Side::West],
+    })
+    .expect("產生壓力地圖");
+    let mut map = serde_json::to_value(&g.map).expect("地圖轉 JSON");
+    let mut grid: Vec<Vec<char>> = g.map.grid.iter().map(|r| r.chars().collect()).collect();
+    let letters: Vec<char> = "abcdefhijklmopqrstuvxyzABCDFGHIJKLMOPQRUVXYZ0123456789!$%&*+=?"
+        .chars()
+        .collect();
+    let mut placed = 0;
+    let (w, h) = (grid[0].len(), grid.len());
+    let mut k: usize = 0;
+    'outer: for y in (2..h - 2).step_by(3) {
+        for x in (2..w - 2).step_by(5) {
+            k += 1;
+            let c = grid[y][x];
+            if (c == '.' || c == ',' || c == 'g') && placed < letters.len().min(60) {
+                let l = letters[placed];
+                grid[y][x] = l;
+                let sprite = ["npc_elder", "npc_villager", "npc_merchant", "npc_innkeeper"][k % 4];
+                map["legend"][l.to_string()] = serde_json::json!({
+                    "npc": format!("stress_npc_{placed}"),
+                    "name": format!("旅人{placed}"),
+                    "sprite": sprite,
+                    "talk": "dlg_villager_hint"
+                });
+                placed += 1;
+            }
+            if placed >= 60 {
+                break 'outer;
+            }
+        }
+    }
+    map["grid"] = serde_json::json!(grid
+        .iter()
+        .map(|r| r.iter().collect::<String>())
+        .collect::<Vec<_>>());
+    let map: rpg_schema::model::MapDef = serde_json::from_value(map).expect("地圖轉回");
+    p.maps.insert("stress_forest".into(), map);
+    p.config.start.map = "stress_forest".into();
+    p.config.start.spawn = "default".into();
+    p
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn find_game_data(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     if dir.join("project.json").is_file() {

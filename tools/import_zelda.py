@@ -5,7 +5,7 @@
 原始檔放在 assets/third_party/zelda-like/。
 
 產生：
-- assets/tiles/grass.png、grass_v1～v3.png：草地與變化
+- assets/tiles/grass.png、grass_v1～v3.png、grass_tall.png：草地、變化與草叢
 - assets/tiles/decor_*.png：散落在草地上的花和石頭
 - assets/tiles/tree.png：32×32 的大樹（播放器會畫成兩倍大、底部對齊格子）
 - crates/rpg-schema/src/hero_sheet.rs：主角走路圖（4 方向 × 4 格，16×32），以調色盤索引存，
@@ -29,6 +29,7 @@ out = {
     "grass_v1": cell(0, 9),
     "grass_v2": cell(1, 9),
     "grass_v3": cell(0, 10),
+    "grass_tall": cell(12, 5),
     "decor_flower_a": cell(0, 8),
     "decor_flower_b": cell(1, 8),
     "decor_flower_c": cell(3, 11),

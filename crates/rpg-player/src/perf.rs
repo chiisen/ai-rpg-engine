@@ -100,6 +100,8 @@ pub struct Perf {
     textures_after_warmup: u64,
     last_slow_log: f64,
     heap_first: Option<u64>,
+    /// 整段執行的記憶體取樣（每 60 幀一筆，最多 4000 筆），長時間測試看趨勢用。
+    heap_samples: Vec<(u64, u64)>,
 }
 
 pub const WARMUP: u64 = 120;
@@ -119,6 +121,7 @@ impl Perf {
             textures_after_warmup: 0,
             last_slow_log: -10.0,
             heap_first: None,
+            heap_samples: Vec::new(),
         }
     }
 
@@ -159,6 +162,13 @@ impl Perf {
             if self.heap_first.is_none() {
                 self.heap_first = Some(heap_kb);
             }
+            if self.frame.is_multiple_of(60) {
+                if self.heap_samples.len() >= 4000 {
+                    // 太多了就每兩筆留一筆，保留整段的形狀
+                    self.heap_samples = self.heap_samples.iter().step_by(2).copied().collect();
+                }
+                self.heap_samples.push((self.frame, heap_kb));
+            }
             let work = s.update_ms + s.world_ms + s.ui_ms + s.audio_ms;
             if work > 33.0 && Self::now() - self.last_slow_log > 1.0 {
                 self.last_slow_log = Self::now();
@@ -193,16 +203,25 @@ impl Perf {
             .get(((ms.len() as f32) * 0.95) as usize)
             .copied()
             .unwrap_or(0.0);
-        // 記憶體趨勢：最小平方法斜率
+        // 記憶體趨勢：最小平方法斜率（取樣夠多時用整段執行的取樣，否則用最近 600 幀）
+        let pts: Vec<(f64, f64)> = if self.heap_samples.len() >= 10 {
+            self.heap_samples
+                .iter()
+                .map(|(a, b)| (*a as f64, *b as f64))
+                .collect()
+        } else {
+            f.iter()
+                .map(|s| (s.frame as f64, s.heap_kb as f64))
+                .collect()
+        };
         let (mut sx, mut sy, mut sxx, mut sxy) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
-        for s in &f {
-            let (x, y) = (s.frame as f64, s.heap_kb as f64);
+        for &(x, y) in &pts {
             sx += x;
             sy += y;
             sxx += x * x;
             sxy += x * y;
         }
-        let k = f.len() as f64;
+        let k = pts.len() as f64;
         let slope = if k > 1.0 && (k * sxx - sx * sx).abs() > 1e-9 {
             (k * sxy - sx * sy) / (k * sxx - sx * sx)
         } else {
@@ -270,13 +289,11 @@ mod tests {
     #[test]
     fn counting_allocator_tracks_bytes() {
         use super::*;
-        let before = HEAP_BYTES.load(Relaxed);
-        let v: Vec<u8> = Vec::with_capacity(1 << 20);
+        let allocs = ALLOCS.load(Relaxed);
+        let v: Vec<u8> = std::hint::black_box(vec![1u8; 1 << 20]);
         let during = HEAP_BYTES.load(Relaxed);
-        drop(v);
-        assert!(
-            during >= before + (1 << 20) || during < before,
-            "計數配置器應該有記到"
-        );
+        assert!(during >= 1 << 20, "計數配置器應該記到這 1 MB：{during}");
+        assert!(ALLOCS.load(Relaxed) > allocs);
+        drop(std::hint::black_box(v));
     }
 }

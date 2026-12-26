@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      soak_minutes:
+        description: 長時間遊玩測試要跑幾分鐘（0 代表不跑）
+        default: "30"
 
 jobs:
   check:
@@ -49,3 +54,51 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p rpg-player --target wasm32-unknown-unknown
+
+  perf:
+    name: 效能與記憶體（虛擬畫面自動遊玩）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安裝虛擬畫面與音效函式庫
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev xvfb libgl1-mesa-dri
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p rpg-player
+      - name: 速度基準
+        run: |
+          ./target/release/rpg-player new /tmp/perf_game
+          ./target/release/rpg-player bench /tmp/perf_game/game_data
+      - name: 範例專案自動遊玩 1 分鐘
+        env:
+          RPG_NO_AUDIO: "1"
+          RPG_AUTOPLAY: "3600"
+          RPG_PERF_OUT: perf_sample.json
+        run: |
+          xvfb-run -s "-screen 0 1280x720x24" ./target/release/rpg-player /tmp/perf_game
+          python3 tools/check_perf.py perf_sample.json 範例專案
+      - name: 壓力地圖（64×48、60 個 NPC）自動遊玩
+        env:
+          RPG_NO_AUDIO: "1"
+          RPG_AUTOPLAY: "2400"
+          RPG_PERF_OUT: perf_stress.json
+        run: |
+          ./target/release/rpg-player stress /tmp/stress
+          xvfb-run -s "-screen 0 1280x720x24" ./target/release/rpg-player /tmp/stress
+          python3 tools/check_perf.py perf_stress.json 壓力地圖
+      - name: 長時間遊玩測試（只在手動觸發時）
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.soak_minutes != '0'
+        env:
+          RPG_NO_AUDIO: "1"
+          RPG_PERF_OUT: perf_soak.json
+        run: |
+          export RPG_AUTOPLAY=$(( ${{ github.event.inputs.soak_minutes }} * 60 * 60 ))
+          xvfb-run -s "-screen 0 1280x720x24" timeout $(( ${{ github.event.inputs.soak_minutes }} * 60 + 600 )) ./target/release/rpg-player /tmp/perf_game
+          python3 tools/check_perf.py perf_soak.json 長時間遊玩
+      - name: 上傳效能統計
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-reports
+          path: perf_*.json
+          if-no-files-found: ignore
