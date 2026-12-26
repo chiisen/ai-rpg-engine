@@ -217,6 +217,87 @@ fn main() {
                 }
             }
         }
+        Some("golden") => {
+            // rpg-player golden [game_data] [輸出檔]：產生黃金破關紀錄（不給 game_data 就用內建範例）
+            let p = match args.get(1) {
+                Some(d) => {
+                    let dir = PathBuf::from(d);
+                    let dir = find_game_data(&dir).unwrap_or(dir);
+                    Project::load_dir(&dir).unwrap_or_else(|errors| {
+                        eprintln!(
+                            "{}",
+                            serde_json::to_string_pretty(&errors).unwrap_or_default()
+                        );
+                        std::process::exit(1);
+                    })
+                }
+                None => rpg_schema::template_project(None),
+            };
+            let out = args
+                .get(2)
+                .map(String::as_str)
+                .unwrap_or("tests/golden/sample.json");
+            match rpg_core::regress::make_golden(rpg_schema::compile(&p), 1, "all_quests") {
+                Ok(g) => {
+                    if let Some(dir) = std::path::Path::new(out).parent() {
+                        let _ = std::fs::create_dir_all(dir);
+                    }
+                    std::fs::write(out, serde_json::to_string_pretty(&g).unwrap_or_default())
+                        .unwrap_or_else(|e| {
+                            eprintln!("寫不進 {out}：{e}");
+                            std::process::exit(1);
+                        });
+                    eprintln!("黃金破關紀錄：{} 個輸入，寫到 {out}", g.inputs.len());
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some("regress") => {
+            // rpg-player regress [資料夾]：重播回歸快照庫與黃金破關紀錄
+            let dir = PathBuf::from(
+                args.get(1)
+                    .map(String::as_str)
+                    .unwrap_or("tests/regressions"),
+            );
+            let results = rpg_core::regress::run_regressions(&dir);
+            let mut failed = 0;
+            for r in &results {
+                if r.ok {
+                    eprintln!("通過  {}", r.file);
+                } else {
+                    failed += 1;
+                    eprintln!("失敗  {}：{}", r.file, r.problems.join("；"));
+                }
+            }
+            let golden = dir.parent().unwrap_or(&dir).join("golden/sample.json");
+            if let Ok(text) = std::fs::read_to_string(&golden) {
+                match serde_json::from_str::<rpg_core::regress::Golden>(&text) {
+                    Ok(g) => {
+                        let diff = rpg_core::regress::check_golden(
+                            rpg_schema::compile(&rpg_schema::template_project(None)),
+                            &g,
+                        );
+                        if diff.is_empty() {
+                            eprintln!("通過  黃金破關紀錄（{} 個輸入）", g.inputs.len());
+                        } else {
+                            failed += 1;
+                            eprintln!("失敗  黃金破關紀錄：{}", diff.join("；"));
+                        }
+                    }
+                    Err(e) => {
+                        failed += 1;
+                        eprintln!("失敗  黃金破關紀錄讀不出來：{e}");
+                    }
+                }
+            }
+            eprintln!("回歸測試：{} 個快照，{failed} 個失敗", results.len());
+            if failed > 0 {
+                std::process::exit(1);
+            }
+        }
         Some("bench") => {
             // rpg-player bench <game_data>：量載入、編譯、按鍵處理的速度
             let dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("game_data"));

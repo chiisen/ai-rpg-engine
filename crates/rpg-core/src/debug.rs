@@ -160,6 +160,9 @@ pub struct ReplayResult {
     pub final_mode: &'static str,
     pub final_mode_detail: String,
     pub final_state: SaveState,
+    /// 重播過程中的不變量違反（第幾步、代碼、說明）；正常應該是空的。
+    #[serde(default)]
+    pub violations: Vec<String>,
 }
 
 /// 載入起點、重播輸入。`stop_at` 給了就只重播前幾個輸入（逐步檢查用）。
@@ -182,6 +185,8 @@ pub fn replay(r: &DebugReport, stop_at: Option<usize>) -> Result<ReplayResult, S
     e.set_rng_state(r.base_rng);
     let n = stop_at.unwrap_or(r.inputs.len()).min(r.inputs.len());
     let mut steps = Vec::with_capacity(n);
+    let mut watcher = crate::invariants::Watcher::default();
+    let mut violations = Vec::new();
     for (i, name) in r.inputs.iter().take(n).enumerate() {
         let input =
             parse_input(name).ok_or_else(|| format!("第 {} 個輸入「{name}」看不懂", i + 1))?;
@@ -196,6 +201,11 @@ pub fn replay(r: &DebugReport, stop_at: Option<usize>) -> Result<ReplayResult, S
                 .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
                 .unwrap_or_default();
             return Err(format!("重播到第 {} 步（{name}）時程式當機：{msg}", i + 1));
+        }
+        for bad in watcher.after_press(&e) {
+            if violations.len() < 50 {
+                violations.push(format!("第 {} 步 {}：{}", i + 1, bad.code, bad.message));
+            }
         }
         steps.push(ReplayStep {
             n: i + 1,
@@ -246,6 +256,7 @@ pub fn replay(r: &DebugReport, stop_at: Option<usize>) -> Result<ReplayResult, S
         final_mode: mode_name(&e.mode),
         final_mode_detail: format!("{:#?}", e.mode),
         final_state: e.state,
+        violations,
     })
 }
 

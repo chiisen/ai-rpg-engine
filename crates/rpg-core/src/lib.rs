@@ -8,6 +8,7 @@ pub mod coverage;
 pub mod debug;
 pub mod fuzz;
 pub mod invariants;
+pub mod regress;
 pub mod rng;
 pub mod savefile;
 pub mod sim;
@@ -170,6 +171,8 @@ pub struct Engine {
     pub sounds: Vec<String>,
     /// 除錯快照用：最近一次「平靜時刻」的狀態與之後的輸入。
     pub recorder: debug::Recorder,
+    /// 給 Some 就把每個按鍵和直接使用道具記下來（黃金破關紀錄用）。
+    pub trace: Option<Vec<String>>,
     queue: VecDeque<Action>,
     rng: Rng,
 }
@@ -225,6 +228,7 @@ impl Engine {
             save_requested: false,
             sounds: Vec::new(),
             recorder: debug::Recorder::default(),
+            trace: None,
             queue: VecDeque::new(),
             rng: Rng::new(seed),
         };
@@ -505,6 +509,9 @@ impl Engine {
     // ───────────────────────── 輸入 ─────────────────────────
 
     pub fn press(&mut self, input: Input) {
+        if let Some(t) = &mut self.trace {
+            t.push(debug::input_name(input).to_string());
+        }
         self.recorder.push(input);
         self.press_inner(input);
         if self.is_idle() && self.recorder.inputs.len() >= debug::KEEP_INPUTS {
@@ -1529,6 +1536,9 @@ impl Engine {
 
     /// 使用或裝備道具，回傳訊息。in_battle 時不能換裝備。
     pub fn use_item(&mut self, id: &str, in_battle: bool) -> Option<String> {
+        if let Some(t) = &mut self.trace {
+            t.push(format!("use:{id}:{in_battle}"));
+        }
         let item = self.game.project.items.get(id)?.clone();
         if self.item_count(id) == 0 {
             return None;

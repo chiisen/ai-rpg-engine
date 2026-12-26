@@ -13,7 +13,7 @@ pub const FILE_VERSION: u32 = 2;
 pub const BACKUPS: usize = 3;
 
 /// FNV-1a 64 位元雜湊，16 進位。
-fn checksum(text: &str) -> String {
+pub(crate) fn checksum(text: &str) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in text.bytes() {
         h ^= b as u64;

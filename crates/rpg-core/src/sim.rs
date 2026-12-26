@@ -132,13 +132,30 @@ pub fn simulate_observed(
     simulate_full(game, opts, observe).0
 }
 
+/// 同 simulate_full，但記下每個按鍵與直接使用的道具（Engine.trace），產生黃金破關紀錄用。
+pub fn simulate_full_traced(game: CompiledGame, opts: &SimOptions) -> (SimReport, Engine) {
+    run(game, opts, &mut |_| {}, true)
+}
+
 /// 同 simulate_observed，另外回傳試玩結束時的引擎（可以從那裡繼續探索）。
 pub fn simulate_full(
     game: CompiledGame,
     opts: &SimOptions,
     observe: &mut dyn FnMut(&Engine),
 ) -> (SimReport, Engine) {
+    run(game, opts, observe, false)
+}
+
+fn run(
+    game: CompiledGame,
+    opts: &SimOptions,
+    observe: &mut dyn FnMut(&Engine),
+    traced: bool,
+) -> (SimReport, Engine) {
     let mut e = Engine::new(game, opts.seed);
+    if traced {
+        e.trace = Some(Vec::new());
+    }
     let mut bot = Bot {
         talked: BTreeSet::new(),
         talked_ever: BTreeSet::new(),
