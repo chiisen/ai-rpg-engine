@@ -188,6 +188,10 @@ tests/          regression snapshots and golden playthrough
 web/            WASM loader page
 ```
 
+## Web auto-deploy
+
+Pushing to main deploys the built-in sample to Cloudflare Pages. Setup (in Traditional Chinese): [docs/deploy-cloudflare.md](docs/deploy-cloudflare.md).
+
 ## License and asset credits
 
 - Code: dual-licensed under MIT or Apache-2.0, at your option. See `LICENSE-MIT` and `LICENSE-APACHE`. Copyright © 2026 Sam (chiisen).

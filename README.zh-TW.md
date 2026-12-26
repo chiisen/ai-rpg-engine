@@ -192,6 +192,10 @@ tests/          回歸快照庫與黃金破關紀錄
 web/            WASM 載入頁
 ```
 
+## 網頁版自動部署
+
+推 main 時 CI 會把內建範例部署到 Cloudflare Pages，設定方式見 [docs/deploy-cloudflare.md](docs/deploy-cloudflare.md)。
+
 ## 授權與素材來源
 
 - 程式碼：MIT 或 Apache-2.0 雙授權，使用者任選其一，見 `LICENSE-MIT`、`LICENSE-APACHE`。著作權 © 2026 Sam（chiisen）。

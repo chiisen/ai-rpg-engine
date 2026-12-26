@@ -61,8 +61,12 @@ jobs:
           if-no-files-found: ignore
 
   wasm:
-    name: 網頁版編譯
+    name: 網頁版編譯與部署
+    needs: changes
     runs-on: ubuntu-latest
+    env:
+      # 沒設定密鑰時只編譯不部署，CI 不會因此失敗
+      HAS_CF: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -70,12 +74,30 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p rpg-player --target wasm32-unknown-unknown
+      - name: 整理要上傳的網頁檔（內建範例：引擎導覽）
+        run: |
+          mkdir -p site
+          cp target/wasm32-unknown-unknown/release/rpg-player.wasm web/index.html web/mq_js_bundle.js site/
+          # 有 404.html，Cloudflare Pages 才不會把找不到的 game.json 回成 index.html（播放器會改玩內建範例）
+          printf '<!DOCTYPE html><meta charset="utf-8"><title>404</title><p>找不到這個頁面。<a href="/">回到遊戲</a></p>\n' > site/404.html
+          ls -la site
+      - name: 部署到 Cloudflare Pages（推 main、遊戲檔有改、密鑰已設定）
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.changes.outputs.web == 'true' && env.HAS_CF == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'ai-rpg-engine' }}
+        run: |
+          # 第一次部署時建立 Pages 專案（已存在就略過）
+          npx --yes wrangler@3 pages project create "$CF_PROJECT" --production-branch=main 2>&1 | tail -3 || true
+          npx --yes wrangler@3 pages deploy site --project-name="$CF_PROJECT" --branch=main --commit-hash="${{ github.sha }}" --commit-dirty=true
 
   changes:
     name: 判斷改了哪些程式
     runs-on: ubuntu-latest
     outputs:
       engine: ${{ steps.diff.outputs.engine }}
+      web: ${{ steps.diff.outputs.web }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -86,7 +108,13 @@ jobs:
           # 手動觸發、PR 或抓不到上一個 commit 時一律當作有改
           before="${{ github.event.before }}"
           if [ "${{ github.event_name }}" != "push" ] || [ -z "$before" ] || ! git cat-file -e "$before" 2>/dev/null; then
-            echo "engine=true" >> "$GITHUB_OUTPUT"; exit 0
+            echo "engine=true" >> "$GITHUB_OUTPUT"; echo "web=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # 網頁版：引擎、播放器、範例、素材或網頁殼有改才重新部署
+          if git diff --name-only "$before" "${{ github.sha }}" | grep -qE '^(crates/(rpg-core|rpg-player|rpg-schema)/|assets/|assets32/|web/|Cargo\.(toml|lock))'; then
+            echo "web=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "web=false" >> "$GITHUB_OUTPUT"
           fi
           if git diff --name-only "$before" "${{ github.sha }}" | grep -qE '^(crates/(rpg-core|rpg-player|rpg-schema)/|assets/|assets32/|Cargo\.(toml|lock)|tools/check_perf\.py)'; then
             echo "engine=true" >> "$GITHUB_OUTPUT"
