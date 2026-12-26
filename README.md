@@ -43,6 +43,7 @@ There is no editor. You describe the game to an AI agent (for example Claude Cod
 4. Walk out of the village's east edge to reach the market seamlessly: buy and sell at the shop, rest at the inn, save at the crystal.
 5. The sample doubles as an engine tour. Take the "Ancient Coin" quest from the traveler in the market and head to the deep forest. The 【引擎導覽】 signs explain the feature shown in each area.
 6. Lina, the apprentice mage in the market, can join your party. Party members take turns in battle: the hero knows Power Strike, Lina knows Fireball and Heal (in the Esc menu, Left/Right switches members).
+7. Battles can have up to four enemies (pick a target with Left/Right). The screen shows each enemy's next move, Guard halves damage, and poison, paralysis and sleep wear off after the battle. The Man-Eater in the deep forest uses Poison Powder; Antidotes are sold in the market.
 
 Controls: arrow keys or WASD to move, Space / Enter / Z to confirm, Esc / X for the menu, Tab or the Settings button (top right) for the system menu (save, load, sound effects and music on/off, controls), F5 save and F9 load (Windows), M mute, Shift+F2 toggle smooth scaling (Scale2x), Shift+F3 performance panel (FPS, frame time, memory), Shift+F12 save a debug snapshot. Click (or tap) a tile to walk there; click an NPC, chest or sign to walk over and interact; click to advance dialogue. Touch screens get on-screen buttons automatically. The web build saves to the browser (localStorage).
 
