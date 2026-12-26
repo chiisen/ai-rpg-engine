@@ -2,6 +2,6 @@
   "cols": ["id", "name", "sprite", "hp", "attack", "defense", "exp", "gold", "drop", "drop_rate"],
   "rows": [
     ["slime_green", "綠史萊姆", "enemy_slime", 30, 9, 1, 10, 5, "slime_jelly", 0.3],
-    ["stump", "樹墩怪", "enemy_log", 45, 13, 3, 18, 12, null, null]
+    ["stump", "食人花", "enemy_plant", 45, 13, 3, 18, 12, null, null]
   ]
 }

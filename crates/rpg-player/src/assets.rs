@@ -95,6 +95,8 @@ const BUILTIN32: &[(&str, &[u8])] = builtin32![
     "sprites" / "chest_open",
     "sprites" / "door",
     "sprites" / "gate_closed",
+    "sprites" / "enemy_slime",
+    "sprites" / "enemy_plant",
 ];
 
 /// 介面外觀：Kenney「UI Pack: RPG Expansion」（CC0）的面板、游標與血條。
@@ -424,7 +426,8 @@ impl Assets {
                 return Sprite::Texture(make_texture(img, self.smooth), vec2(16.0, 16.0));
             }
         }
-        if let Some((_, bytes)) = BUILTIN.iter().find(|(n, _)| *n == name) {
+        // 16 內建圖沒有的名稱（例如 enemy_plant），16 格子也用 32 的版本
+        if let Some((_, bytes)) = BUILTIN.iter().chain(BUILTIN32).find(|(n, _)| *n == name) {
             if let Some(s) = texture(bytes, self.smooth) {
                 return s;
             }

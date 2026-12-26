@@ -50,7 +50,8 @@ pub const BUILTIN_IMAGES: &[(&str, &str)] = &[
     ("sprites", "save_crystal"),
 ];
 
-/// tile_size 是 32 或 48 時改用的內建圖（LPC Revised，32×32 一格）。沒列在這裡的名稱沿用上面的 16×16 版本。
+/// tile_size 是 32 或 48 時改用的內建圖（LPC Revised，32×32 一格；敵人是 CraftPix.net 的 OGA-BY 素材）。
+/// 沒列在這裡的名稱沿用上面的 16×16 版本；16 格子找不到的名稱（例如 enemy_plant）也會用這裡的。
 /// 角色是 256×256 的走路圖（4 列：下、右、上、左 × 4 格，每格 64×64）。
 /// grass_edge、water_edge 是自動接邊用的圖集（見 autotile 模組）。
 pub const BUILTIN_IMAGES_32: &[(&str, &str)] = &[
@@ -86,6 +87,8 @@ pub const BUILTIN_IMAGES_32: &[(&str, &str)] = &[
     ("sprites", "chest_open"),
     ("sprites", "door"),
     ("sprites", "gate_closed"),
+    ("sprites", "enemy_slime"),
+    ("sprites", "enemy_plant"),
 ];
 
 /// 32 格子時，跟草地交界會自動畫出草地邊緣的地面。
@@ -148,10 +151,10 @@ pub fn list_assets(p: &Project, root: Option<&Path>, kind: &str) -> AssetList {
     let category = |dir: &str| if dir == "tiles" { "tile" } else { "sprite" };
 
     let proj = root.map(project_images).unwrap_or_default();
-    let big = p.config.tile_size() >= 32;
+    // 32 內建圖在 16 格子也找得到（16 版本沒有的名稱會用 32 的）
     let all_images: BTreeSet<String> = BUILTIN_IMAGES
         .iter()
-        .chain(BUILTIN_IMAGES_32.iter().filter(|_| big))
+        .chain(BUILTIN_IMAGES_32.iter())
         .map(|(_, n)| n.to_string())
         .chain(proj.iter().map(|(_, n)| n.clone()))
         .chain(p.config.characters.keys().cloned())
@@ -192,14 +195,9 @@ pub fn list_assets(p: &Project, root: Option<&Path>, kind: &str) -> AssetList {
             });
         }
     }
-    let extra32: Vec<&(&str, &str)> = if big {
-        BUILTIN_IMAGES_32
-            .iter()
-            .filter(|(_, n)| !n.ends_with("_edge"))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let extra32 = BUILTIN_IMAGES_32
+        .iter()
+        .filter(|(_, n)| !n.ends_with("_edge"));
     for (dir, name) in BUILTIN_IMAGES.iter().chain(extra32) {
         if names.insert(name.to_string()) && want(category(dir)) && !is_dir_variant(name) {
             assets.push(AssetEntry {

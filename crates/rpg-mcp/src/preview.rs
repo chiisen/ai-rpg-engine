@@ -100,6 +100,8 @@ const BUILTIN32: &[(&str, &[u8])] = builtin32![
     "sprites" / "chest_open",
     "sprites" / "door",
     "sprites" / "gate_closed",
+    "sprites" / "enemy_slime",
+    "sprites" / "enemy_plant",
 ];
 
 /// 走路圖只取面向下方的第一格。
@@ -195,9 +197,9 @@ impl Loader<'_> {
                 return i;
             }
         }
-        if let Some((_, bytes)) = BUILTIN.iter().find(|(n, _)| *n == name) {
+        if let Some((_, bytes)) = BUILTIN.iter().chain(BUILTIN32).find(|(n, _)| *n == name) {
             if let Ok(i) = image::load_from_memory(bytes) {
-                return i.to_rgba8();
+                return first_frame(i.to_rgba8());
             }
         }
         placeholder(name)

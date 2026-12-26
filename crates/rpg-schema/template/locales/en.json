@@ -18,7 +18,7 @@
   "黏黏的": "Sticky.",
   "刻著看不懂的文字": "Engraved with unreadable letters.",
   "綠史萊姆": "Green Slime",
-  "樹墩怪": "Stump Monster",
+  "食人花": "Man-eating Plant",
   "清除森林史萊姆": "Clear the Forest Slimes",
   "旅人的古錢幣": "The Traveler's Ancient Coin",
   "托你的福，村子恢復平靜了。": "Thanks to you, the village is peaceful again.",
@@ -39,7 +39,7 @@
   "森林深處有個被柵欄圍起來的寶箱，聽說裝著古錢幣。": "In the deep forest there's a fenced-off chest. They say it holds an ancient coin.",
   "柵欄要等村長的委託完成才會打開。你願意幫我拿來嗎？": "The fence only opens after you finish the elder's request. Will you fetch it for me?",
   "森林深處在森林東邊的門後面。": "The deep forest is through the east door of the forest.",
-  "那裡的樹墩怪比史萊姆強，記得先補血。": "The stump monsters there are tougher than slimes. Heal up first.",
+  "那裡的食人花比史萊姆強，記得先補血。": "The man-eating plants there are tougher than slimes. Heal up first.",
   "就是這枚！謝謝你。": "That's the one! Thank you.",
   "這兩瓶藥水和一點旅費，請收下。": "Please take these two potions and a little travel money.",
   "村外很危險，先找把武器吧。（寶箱裡好像有東西）": "It's dangerous outside the village. Find a weapon first. (Something seems to be in the chest.)",
@@ -47,5 +47,5 @@
   "【引擎導覽】這個範例會跟著引擎一起長大，每個地方展示一項功能。\n水邊和牆角是自動圖塊；往東走出缺口，就無縫走進市集。": "[Engine Tour] This sample grows with the engine. Each place shows off one feature.\nThe water edges and wall corners are autotiles. Walk out the east gap to enter the market seamlessly.",
   "【引擎導覽】高草叢是遇敵區，走進去會遇到史萊姆。\n往東的門通往森林深處。": "[Engine Tour] Tall grass is an encounter zone: walk in and slimes appear.\nThe east door leads to the deep forest.",
   "【引擎導覽】東邊的小市集：道具店能買賣、旅館能補血、水晶能存檔。\n人物是 LPC Revised 的分層素材合成的。往西走回新手村。": "[Engine Tour] East Market: buy and sell at the shop, heal at the inn, save at the crystal.\nThe characters are layered sprites from LPC Revised. Head west to return to the village.",
-  "【引擎導覽】關卡的條件可以看任務進度：完成村長的委託，柵欄就會打開。\n這裡的樹墩怪用的是 Zelda-like 的 CC0 素材。": "[Engine Tour] Gates can depend on quest progress: finish the elder's request and the fence opens.\nThe stump monsters here use Zelda-like CC0 art."
+  "【引擎導覽】關卡的條件可以看任務進度：完成村長的委託，柵欄就會打開。\n這裡的食人花和史萊姆是 CraftPix 的 OGA-BY 素材。": "[Engine Tour] Gates can depend on quest progress: finish the elder's request and the fence opens.\nThe man-eating plants and slimes here are OGA-BY art by CraftPix."
 }
