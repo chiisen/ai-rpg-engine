@@ -15,6 +15,7 @@ fn tree(p: &Project) -> Value {
     m.insert("items".into(), to(&p.items));
     m.insert("enemies".into(), to(&p.enemies));
     m.insert("encounters".into(), to(&p.encounters));
+    m.insert("skills".into(), to(&p.skills));
     Value::Object(m)
 }
 
@@ -87,6 +88,12 @@ pub fn defined_as(p: &Project, id: &str) -> Vec<&'static str> {
     }
     if p.encounters.contains_key(id) {
         v.push("encounter");
+    }
+    if p.skills.contains_key(id) {
+        v.push("skill");
+    }
+    if p.config.companions.contains_key(id) {
+        v.push("companion");
     }
     let npc_or_gate = p.maps.values().any(|m| {
         m.legend.values().any(|e| match e {

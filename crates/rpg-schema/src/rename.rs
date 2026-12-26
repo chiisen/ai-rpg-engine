@@ -101,6 +101,7 @@ pub fn rename_id(
         "items",
         "enemies",
         "encounters",
+        "skills",
     ] {
         if tree
             .get_mut(col)
@@ -109,7 +110,7 @@ pub fn rename_id(
             renamed_keys.push(format!("{col}.{old_id}"));
         }
     }
-    for col in ["tiles", "characters", "music", "sounds"] {
+    for col in ["tiles", "characters", "music", "sounds", "companions"] {
         let slot = tree.get_mut("project").and_then(|v| v.get_mut(col));
         if slot.is_some_and(|v| rename_key(v, old_id, new_id)) {
             renamed_keys.push(format!("project.{col}.{old_id}"));
@@ -170,6 +171,7 @@ fn to_tree(p: &Project) -> Value {
     m.insert("items".into(), to_value(&p.items));
     m.insert("enemies".into(), to_value(&p.enemies));
     m.insert("encounters".into(), to_value(&p.encounters));
+    m.insert("skills".into(), to_value(&p.skills));
     m.insert("locales".into(), to_value(&p.locales));
     Value::Object(m)
 }
@@ -187,6 +189,7 @@ fn from_tree(mut tree: Value) -> Result<Project, String> {
         items: take(&mut tree, "items")?,
         enemies: take(&mut tree, "enemies")?,
         encounters: take(&mut tree, "encounters")?,
+        skills: take(&mut tree, "skills")?,
         locales: take(&mut tree, "locales")?,
     })
 }

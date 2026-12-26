@@ -273,8 +273,8 @@ impl Bot {
             }
             Mode::Message(m) => Some(match m.on_yes {
                 MessageAction::Inn { price } => {
-                    let p = &e.state.player;
-                    if p.hp < p.max_hp && p.gold >= price && m.cursor == 0 {
+                    let w = e.member(e.weakest_member());
+                    if w.hp < w.max_hp && e.state.player.gold >= price && m.cursor == 0 {
                         Input::Confirm
                     } else {
                         Input::Cancel
@@ -309,18 +309,22 @@ impl Bot {
             Mode::Battle(b) => Some(match b.phase {
                 BattlePhase::Message => Input::Confirm,
                 BattlePhase::Command => {
-                    let p = &e.state.player;
-                    let low = p.hp * 100 < p.max_hp * 35;
-                    let heal = crate::battle::battle_items(e)
-                        .iter()
-                        .any(|(id, _, _)| is_heal(e, id));
-                    let want = if low && heal { 1 } else { 0 };
+                    let want = match battle_plan(e, b.actor) {
+                        Plan::Skill(_) => 1,
+                        Plan::Item => 2,
+                        Plan::Attack => 0,
+                    };
                     if b.cursor == want {
                         Input::Confirm
                     } else {
                         move_cursor(b.cursor, want)
                     }
                 }
+                BattlePhase::Skills => match battle_plan(e, b.actor) {
+                    Plan::Skill(i) if i == b.cursor => Input::Confirm,
+                    Plan::Skill(i) => move_cursor(b.cursor, i),
+                    _ => Input::Cancel,
+                },
                 BattlePhase::Items => {
                     let items = crate::battle::battle_items(e);
                     match items.iter().position(|(id, _, _)| is_heal(e, id)) {
@@ -336,8 +340,8 @@ impl Bot {
 
     fn explore(&mut self, e: &mut Engine) -> Option<Input> {
         equip_best(e);
-        let p = &e.state.player;
-        if p.hp * 2 < p.max_hp {
+        let w = e.member(e.weakest_member());
+        if w.hp * 2 < w.max_hp {
             if let Some((id, _, _, _)) = e
                 .inventory_list()
                 .into_iter()
@@ -433,7 +437,7 @@ impl Bot {
                 let face = Some((inst.x, inst.y));
                 let used = e.state.instances.get(&inst.id).is_some_and(|s| s.used);
                 match &inst.kind {
-                    InstanceKind::Npc(n) => {
+                    InstanceKind::Npc(n) if !e.npc_hidden(n) => {
                         let key = format!("npc:{}", n.npc);
                         let t = Target {
                             stand,
@@ -470,8 +474,8 @@ impl Bot {
                         }
                     }
                     InstanceKind::Inn(i) => {
-                        let p = &e.state.player;
-                        if p.hp * 10 < p.max_hp * 6 && p.gold >= i.inn {
+                        let w = e.member(e.weakest_member());
+                        if w.hp * 10 < w.max_hp * 6 && e.state.player.gold >= i.inn {
                             inns.push(Target {
                                 stand,
                                 face,
@@ -888,5 +892,49 @@ fn report(
         timeline,
         stuck,
         violations: Vec::new(),
+    }
+}
+
+/// 自動試玩在戰鬥中替某位隊員決定的行動。
+enum Plan {
+    Attack,
+    /// 用技能清單裡的第幾個。
+    Skill(usize),
+    Item,
+}
+
+/// 有人 HP 低於三成五就先補血（技能優先，再來道具）；
+/// 否則 MP 夠用兩次就用最強的攻擊技能，不然普通攻擊。
+fn battle_plan(e: &Engine, actor: usize) -> Plan {
+    use rpg_schema::model::SkillKind;
+    let me = e.member(actor);
+    let skills = e.skills_of(actor);
+    let low = e.alive_members().into_iter().any(|i| {
+        let m = e.member(i);
+        m.hp * 100 < m.max_hp * 35
+    });
+    if low {
+        if let Some(i) = skills
+            .iter()
+            .position(|(_, s)| s.kind == SkillKind::Heal && s.mp <= me.mp)
+        {
+            return Plan::Skill(i);
+        }
+        if crate::battle::battle_items(e)
+            .iter()
+            .any(|(id, _, _)| is_heal(e, id))
+        {
+            return Plan::Item;
+        }
+    }
+    let best = skills
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, s))| s.kind == SkillKind::Attack && s.mp * 2 <= me.mp && s.power() > 1.0)
+        .max_by(|a, b| a.1 .1.power().total_cmp(&b.1 .1.power()))
+        .map(|(i, _)| i);
+    match best {
+        Some(i) => Plan::Skill(i),
+        None => Plan::Attack,
     }
 }

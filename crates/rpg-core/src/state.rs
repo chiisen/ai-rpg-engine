@@ -43,6 +43,19 @@ pub struct PlayerState {
     pub weapon: Option<String>,
     #[serde(default)]
     pub armor: Option<String>,
+    /// v2 起才有；舊存檔讀進來是 0，載入時會依專案設定補上。
+    #[serde(default)]
+    pub mp: i64,
+    #[serde(default)]
+    pub max_mp: i64,
+}
+
+/// 隊伍裡的夥伴：project.json companions 的 ID 加上自己的狀態。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Member {
+    pub id: String,
+    #[serde(flatten)]
+    pub stats: PlayerState,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -77,10 +90,14 @@ pub struct SaveState {
     pub steps: u64,
     #[serde(default)]
     pub battles_won: u32,
+    /// 主角以外的隊員（v2）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub party: Vec<Member>,
 }
 
 impl SaveState {
-    pub const VERSION: u32 = 1;
+    /// 2：加入 MP 與隊伍（舊的 1 版存檔照樣能讀）。
+    pub const VERSION: u32 = 2;
 
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_default()

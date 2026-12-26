@@ -9,6 +9,19 @@
     "attack": 12,
     "defense": 4,
     "gold": 20,
-    "items": [{ "item": "potion_hp" }]
+    "items": [{ "item": "potion_hp" }],
+    "mp": 12,
+    "skills": [{ "skill": "power_strike" }]
+  },
+  "companions": {
+    "lina": {
+      "name": "莉娜",
+      "sprite": "npc_lina",
+      "hp": 70,
+      "mp": 20,
+      "attack": 8,
+      "defense": 3,
+      "skills": [{ "skill": "fire" }, { "skill": "heal" }, { "skill": "heal_all", "level": 3 }]
+    }
   }
 }

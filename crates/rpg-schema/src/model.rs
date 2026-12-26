@@ -69,6 +69,9 @@ pub struct ProjectConfig {
     /// （LPC Revised，OGA-BY 3.0）；專案自己的圖照原尺寸畫，比一格大的圖底部對齊格子、往上長。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<u32>,
+    /// 可以加入隊伍的夥伴。鍵是夥伴 ID（join_party 指令用）。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub companions: BTreeMap<String, Companion>,
 }
 
 /// 允許的格子大小。
@@ -190,6 +193,12 @@ pub struct PlayerInit {
     pub gold: i64,
     /// 初始道具。
     pub items: Vec<ItemStack>,
+    /// 最大 MP（用技能要花 MP）。
+    #[serde(skip_serializing_if = "is_zero_i64")]
+    pub mp: i64,
+    /// 會的技能與學會的等級，例如 [{"skill": "power_strike", "level": 1}]。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<SkillLearn>,
 }
 
 impl Default for PlayerInit {
@@ -203,9 +212,52 @@ impl Default for PlayerInit {
             defense: 3,
             gold: 0,
             items: Vec::new(),
+            mp: 0,
+            skills: Vec::new(),
         }
     }
 }
+
+/// 到幾級學會哪個技能。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SkillLearn {
+    /// 技能 ID（data/skills.json）。
+    pub skill: String,
+    /// 幾級學會，預設 1（一開始就會）。
+    #[serde(default = "default_level", skip_serializing_if = "is_level_one")]
+    pub level: u32,
+}
+
+fn default_level() -> u32 {
+    1
+}
+
+fn is_level_one(l: &u32) -> bool {
+    *l == 1
+}
+
+/// 可以加入隊伍的夥伴（project.json 的 companions，鍵是夥伴 ID）。
+/// 用 join_party／leave_party 指令加入或離開。數值是加入時的初始值，之後跟主角一樣升級。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Companion {
+    pub name: String,
+    /// 地圖與選單用的圖片。
+    pub sprite: String,
+    #[serde(default = "default_level", skip_serializing_if = "is_level_one")]
+    pub level: u32,
+    pub hp: i64,
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub mp: i64,
+    pub attack: i64,
+    pub defense: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<SkillLearn>,
+}
+
+/// 隊伍最多幾人（含主角）。
+pub const MAX_PARTY: usize = 4;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields, default)]
@@ -216,6 +268,8 @@ pub struct Growth {
     pub hp: i64,
     pub attack: i64,
     pub defense: i64,
+    /// 每升一級增加的最大 MP（最大 MP 是 0 的角色不會增加）。
+    pub mp: i64,
 }
 
 impl Default for Growth {
@@ -225,6 +279,7 @@ impl Default for Growth {
             hp: 10,
             attack: 2,
             defense: 1,
+            mp: 3,
         }
     }
 }
@@ -298,6 +353,9 @@ pub struct Condition {
     /// 任一成立。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub any: Option<Vec<Condition>>,
+    /// 這位夥伴（project.json companions 的 ID）在隊伍裡。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_party: Option<String>,
 }
 
 impl Condition {
@@ -396,8 +454,16 @@ pub enum Step {
     Battle {
         encounter: String,
     },
-    /// 補滿 HP。
+    /// 補滿全隊的 HP 與 MP。
     Heal,
+    /// 夥伴加入隊伍（project.json 的 companions）。已在隊伍裡或隊伍已滿就不做事。
+    JoinParty {
+        member: String,
+    },
+    /// 夥伴離開隊伍，身上的裝備放回道具欄。
+    LeaveParty {
+        member: String,
+    },
     /// 播放音效（project.json 的 sounds 或內建事件音效）。
     Sound {
         name: String,
@@ -625,6 +691,9 @@ pub struct NpcBlock {
     pub solid: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile: Option<String>,
+    /// 條件成立時 NPC 從地圖上消失（例如夥伴加入隊伍後：{"in_party": "lina"}）。
+    #[serde(default, skip_serializing_if = "Condition::is_empty")]
+    pub hidden_when: Condition,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -1017,6 +1086,9 @@ pub struct Item {
     /// 消耗品回復的 HP。
     #[serde(default, skip_serializing_if = "is_zero_i64")]
     pub heal: i64,
+    /// 消耗品回復的 MP。
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub mp: i64,
     /// 裝備的攻擊加成。
     #[serde(default, skip_serializing_if = "is_zero_i64")]
     pub attack: i64,
@@ -1049,6 +1121,49 @@ pub struct Enemy {
     /// 掉落機率 0～1。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drop_rate: Option<f64>,
+    /// 會用的技能 ID。每回合有三成機率改用其中一招（怪物不耗 MP）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillKind {
+    /// 攻擊：傷害 = 攻擊力 × power − 防禦。
+    #[default]
+    Attack,
+    /// 回復：回復 heal 點 HP。
+    Heal,
+}
+
+/// 技能（data/skills.json，表格式）。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Skill {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub kind: SkillKind,
+    /// 消耗的 MP。
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub mp: i64,
+    /// 攻擊技能的倍率，預設 1.5。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power: Option<f64>,
+    /// 回復技能回復的 HP。
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub heal: i64,
+    /// 作用在全體（攻擊打所有敵人、回復補所有隊員）。單體回復會選 HP 比例最低的隊員。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub all: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+}
+
+impl Skill {
+    pub fn power(&self) -> f64 {
+        self.power.unwrap_or(1.5)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]

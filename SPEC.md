@@ -273,6 +273,28 @@ AI 自訂的旗標可以任意命名；引擎自己的狀態（寶箱、任務�
 
 ---
 
+### 4.7 技能、MP 與隊伍（v0.8，issue #22、#23）
+
+技能表 `data/skills.json`（表格式，`apply_changes` 的 kind 是 `skill`）：
+
+| 欄位 | 預設 | 說明 |
+|---|---|---|
+| `kind` | `attack` | `attack`：傷害 = 攻擊力 × `power` − 防禦（同一般攻擊公式）；`heal`：回復 `heal` 點 HP |
+| `mp` | 0 | 消耗的 MP |
+| `power` | 1.5 | 攻擊技能倍率 |
+| `heal` | 0 | 回復量（`heal` 技能必填且大於 0） |
+| `all` | false | 全體：回復補全隊；怪物的攻擊招式打全隊 |
+
+- 主角：`project.player.mp`（最大 MP）、`project.player.skills: [{"skill": ID, "level": 學會等級}]`。`growth.mp`（預設 3）是每升一級增加的最大 MP，最大 MP 是 0 的角色不增加。升級補滿 HP、MP，並提示學會的技能。
+- 怪物：`skills: [技能 ID]`，每回合三成機率改用其中一招，不耗 MP；回復招式補自己。
+- 道具：消耗品的 `mp` 欄位回復 MP。旅館、存檔水晶與 `heal` 指令補滿全隊的 HP 與 MP。
+- 夥伴：`project.json` 的 `companions`，鍵是夥伴 ID：`{"name", "sprite", "level", "hp", "mp", "attack", "defense", "skills"}`。指令 `{"cmd": "join_party", "member": ID}`、`{"cmd": "leave_party", "member": ID}`；隊伍最多 4 人（含主角），已在隊伍裡或滿了就不做事。夥伴和主角一樣升級，經驗只給戰鬥結束時還站著的人。
+- 條件 `{"in_party": ID}`：夥伴在隊伍裡。NPC 積木的 `hidden_when` 成立時從地圖消失（例如加入隊伍後 `{"in_party": "lina"}`）。
+- 戰鬥：隊員依序選指令（攻擊、技能、道具、逃跑），全員選完換怪物行動，怪物隨機打一位還站著的隊員。單體回復技能與回復道具用在 HP 比例最低的隊員，回復 MP 的道具用在 MP 比例最低的隊員。全員倒下才算戰敗（回起點、全隊補滿、金錢減半）；打贏時倒下的隊員以 1 HP 爬起來。
+- 選單：左右鍵切換隊員，裝備與道具用在目前顯示的隊員身上；同一件裝備的件數不夠時不能兩人同時穿。
+- 地圖上夥伴跟在主角走過的格子後面。
+- 自動試玩：有人 HP 低於 35% 先用回復技能或藥水；MP 夠用兩次就用最強的攻擊技能。`balance_report` 的模擬會用技能，並加列全隊一起打的結果（`party` 大於 1）。不變量檢查加上每位隊員的 HP／MP 範圍、隊伍人數上限、重複加入、裝備件數。
+
 ## 5. 積木
 
 ### 5.1 第一版（MVP）8 個積木
@@ -437,8 +459,8 @@ not_started ──(接受)──▶ active ──(目標全部達成)──▶ r
 | 積木 | 說明 |
 |---|---|
 | `cutscene` | 演出：依序執行的指令，觸發條件 `on_enter_map` + `when` + `once` |
-| `skill` | 技能：`mp_cost`、`power`、`element` |
-| `party` | 隊伍成員 |
+
+技能與隊伍已在 v0.8 完成，見 4.7。
 
 ### 5.3 萬用後門：script 積木
 
@@ -564,7 +586,8 @@ pub struct SaveState {
     pub x: i32,
     pub y: i32,
     pub facing: Facing,
-    pub player: PlayerState,                       // level、exp、hp、gold、weapon、armor
+    pub player: PlayerState,                       // level、exp、hp、mp、gold、weapon、armor
+    pub party: Vec<Member>,                        // v2：夥伴（id ＋ 同 PlayerState 的欄位）
     pub inventory: BTreeMap<String, u32>,
     pub flags: BTreeMap<String, FlagValue>,        // 布林或整數
     pub instances: BTreeMap<String, InstanceState>,// 寶箱已開、門已解鎖
@@ -576,10 +599,11 @@ pub struct SaveState {
 - 熱重載、存檔、無頭測試都用同一個結構。
 - 第一版：桌面端按 F5 存到 `save_1.json`、F9 讀檔；WASM 端用瀏覽器 localStorage（第二版，可用 `quad-storage`）。第二版改由 `save_point` 積木觸發。
 - 讀檔時，存檔中已不存在的地圖、道具、任務自動略過，玩家位置不可通行時移到起點。
+- 存檔版本 2（v0.8）加入 MP 與隊伍；版本 1 的存檔照樣能讀，主角的最大 MP 依專案設定補上。
 
 ### 8.1 戰鬥
 
-- 第一版：一對一回合制，指令為「攻擊、道具、逃跑」。
+- 一隻怪物對整個隊伍的回合制，指令為「攻擊、技能、道具、逃跑」（v0.8 起，見 4.7）。
 - 傷害：`max(1, round(攻擊方 attack × power − 防守方 defense) × 亂數 0.9～1.1)`，一般攻擊 power = 1.0。玩家 attack／defense 含裝備加成。
 - 逃跑成功率 50%；`can_escape` 為 false 時不能逃。
 - 勝利：獲得 exp、gold、掉落，可能升級；累計任務擊倒數；執行 `on_win`。
@@ -832,7 +856,7 @@ cargo test --workspace
 | v0.5 追加 | AI 專用工具：`rename_id`、`list_assets`、`undo`、`list_history`、`render_preview`、`generate_map`、`balance_report`、`replay_report`、F12 除錯快照（GitHub 里程碑「v0.5 AI 工具」，issue #1～#6）；GitHub Actions CI |
 | v0.6 追加 | 偵錯與驗證（里程碑「v0.6 偵錯與驗證」，issue #8～#17）：不變量檢查、存檔 v2（校驗碼、原子寫入、三份備份）、亂按測試與縮小重現、覆蓋率、效能計數器與 F3 面板、CI 效能門檻與長時間遊玩測試、語意檢查與建議修法、回歸快照庫與黃金破關紀錄、`diagnose`、CI 失敗自動開 issue；畫面加強（Zelda-like CC0 圖塊、四方向走路圖、草地裝飾、依腳底排序遮擋）；記錄檔 4 MB 上限 |
 | v0.7 追加 | 多語系（issue #21）：`locales/{語言}.json`、引擎介面英文、標題畫面切換語言 |
-| v0.8 進行中 | 可設定格子大小與 32 格子內建素材（issue #24）；技能與魔法（#22）、隊伍（#23）、網頁版自動部署（#25）未開始 |
+| v0.8 追加 | 可設定格子大小與 32 格子內建素材（issue #24）；技能與魔法（#22）、隊伍（#23）；網頁版自動部署（#25）進行中 |
 | Windows 實機 | v0.2.0、v0.7.0 由 Sam 在 Windows 實測正常 |
 
 ## 14. 不做的事（第一版）

@@ -76,6 +76,8 @@ pub struct DialogueView {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MenuState {
     pub cursor: usize,
+    /// 選單正在看哪位隊員（左右切換；裝備與道具用在這位身上）。
+    pub member: usize,
 }
 
 /// 簡單訊息框（告示牌、旅館、存檔點）。
@@ -124,7 +126,9 @@ pub enum Mode {
 }
 
 /// 佇列裡的動作：一般指令或引擎內部動作。
+/// 佇列很短（一段劇情的幾個指令），指令本身大一點沒關係，不另外裝箱。
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 enum Action {
     Step(Step),
     OfferQuest(String),
@@ -210,6 +214,8 @@ impl Engine {
                 gold: p.gold,
                 weapon: None,
                 armor: None,
+                mp: p.mp,
+                max_mp: p.mp,
             },
             inventory,
             flags: BTreeMap::new(),
@@ -218,6 +224,7 @@ impl Engine {
             play_seconds: 0.0,
             steps: 0,
             battles_won: 0,
+            party: Vec::new(),
         };
         let mut e = Engine {
             game,
@@ -240,6 +247,7 @@ impl Engine {
     pub fn from_save(game: CompiledGame, save: SaveState, seed: u64) -> Engine {
         let mut e = Engine::new(game, seed);
         e.state = save;
+        e.upgrade_save();
         e.fix_position();
         e.recorder.reset(&e.state, e.rng.state());
         e
@@ -255,6 +263,141 @@ impl Engine {
         }
         self.fix_position();
         self.refresh_quests(false);
+    }
+
+    /// 舊版（v1）存檔沒有 MP：依專案設定補上主角的最大 MP。
+    fn upgrade_save(&mut self) {
+        let cfg = &self.game.project.config;
+        let p = &mut self.state.player;
+        if p.max_mp == 0 && cfg.player.mp > 0 {
+            p.max_mp = cfg.player.mp + cfg.growth.mp * (p.level.saturating_sub(1)) as i64;
+            p.mp = p.max_mp;
+        }
+        self.state.version = SaveState::VERSION;
+    }
+
+    // ───────────────────────── 隊伍 ─────────────────────────
+
+    /// 隊伍人數（含主角）。
+    pub fn member_count(&self) -> usize {
+        1 + self.state.party.len()
+    }
+
+    /// 第 i 位隊員：0 是主角，之後是夥伴。
+    pub fn member(&self, i: usize) -> &PlayerState {
+        match i {
+            0 => &self.state.player,
+            _ => &self.state.party[i - 1].stats,
+        }
+    }
+
+    pub fn member_mut(&mut self, i: usize) -> &mut PlayerState {
+        match i {
+            0 => &mut self.state.player,
+            _ => &mut self.state.party[i - 1].stats,
+        }
+    }
+
+    /// 還站著的隊員。
+    pub fn alive_members(&self) -> Vec<usize> {
+        (0..self.member_count())
+            .filter(|&i| self.member(i).hp > 0)
+            .collect()
+    }
+
+    /// 這位隊員的技能學習表（主角看 project.player，夥伴看 companions）。
+    fn learn_table(&self, i: usize) -> &[SkillLearn] {
+        let cfg = &self.game.project.config;
+        match i {
+            0 => &cfg.player.skills,
+            _ => cfg
+                .companions
+                .get(&self.state.party[i - 1].id)
+                .map(|c| c.skills.as_slice())
+                .unwrap_or(&[]),
+        }
+    }
+
+    /// 這位隊員目前會的技能（ID、技能），依學會等級排序。
+    pub fn skills_of(&self, i: usize) -> Vec<(String, Skill)> {
+        let level = self.member(i).level;
+        let mut v: Vec<&SkillLearn> = self
+            .learn_table(i)
+            .iter()
+            .filter(|l| l.level <= level)
+            .collect();
+        v.sort_by_key(|l| l.level);
+        v.into_iter()
+            .filter_map(|l| {
+                self.game
+                    .project
+                    .skills
+                    .get(&l.skill)
+                    .map(|s| (l.skill.clone(), s.clone()))
+            })
+            .collect()
+    }
+
+    /// 夥伴加入；回傳是否真的加入。
+    pub fn join_party(&mut self, id: &str) -> bool {
+        if self.state.party.iter().any(|m| m.id == id) || self.member_count() >= MAX_PARTY {
+            return false;
+        }
+        let Some(c) = self.game.project.config.companions.get(id).cloned() else {
+            return false;
+        };
+        let g = self.game.project.config.growth.clone();
+        let up = c.level.saturating_sub(1) as i64;
+        let max_hp = c.hp + g.hp * up;
+        let max_mp = if c.mp > 0 { c.mp + g.mp * up } else { 0 };
+        self.state.party.push(Member {
+            id: id.to_string(),
+            stats: PlayerState {
+                name: c.name.clone(),
+                sprite: c.sprite.clone(),
+                level: c.level.max(1),
+                exp: 0,
+                hp: max_hp,
+                max_hp,
+                attack: c.attack + g.attack * up,
+                defense: c.defense + g.defense * up,
+                gold: 0,
+                weapon: None,
+                armor: None,
+                mp: max_mp,
+                max_mp,
+            },
+        });
+        self.toast(format!("{}加入了隊伍！", c.name));
+        true
+    }
+
+    /// 夥伴離開；身上的裝備原本就在道具欄裡，只是卸下。
+    pub fn leave_party(&mut self, id: &str) {
+        if let Some(i) = self.state.party.iter().position(|m| m.id == id) {
+            let m = self.state.party.remove(i);
+            self.toast(format!("{}離開了隊伍。", m.stats.name));
+        }
+    }
+
+    /// 全隊補滿 HP 與 MP。
+    pub fn heal_party(&mut self) {
+        for i in 0..self.member_count() {
+            let m = self.member_mut(i);
+            m.hp = m.max_hp;
+            m.mp = m.max_mp;
+        }
+    }
+
+    /// HP 比例最低、還站著的隊員（回復道具與單體回復技能的對象）。
+    pub fn weakest_member(&self) -> usize {
+        self.alive_members()
+            .into_iter()
+            .min_by_key(|&i| {
+                let m = self.member(i);
+                (m.hp * 1000) / m.max_hp.max(1)
+            })
+            .unwrap_or(0)
     }
 
     /// 目前地圖不存在或位置不可通行時，移到安全的位置。
@@ -368,22 +511,39 @@ impl Engine {
                 return false;
             }
         }
+        if let Some(m) = &c.in_party {
+            if !self.state.party.iter().any(|p| &p.id == m) {
+                return false;
+            }
+        }
         true
     }
 
-    /// 含裝備加成的攻擊力。
+    /// 這個 NPC 現在是不是從地圖上消失了（hidden_when 成立）。
+    pub fn npc_hidden(&self, n: &NpcBlock) -> bool {
+        !n.hidden_when.is_empty() && self.check(&n.hidden_when)
+    }
+
+    /// 主角含裝備加成的攻擊力。
     pub fn total_attack(&self) -> i64 {
-        let p = &self.state.player;
-        p.attack + self.equip_bonus(|i| i.attack)
+        self.attack_of(0)
     }
 
     pub fn total_defense(&self) -> i64 {
-        let p = &self.state.player;
-        p.defense + self.equip_bonus(|i| i.defense)
+        self.defense_of(0)
     }
 
-    fn equip_bonus(&self, f: impl Fn(&Item) -> i64) -> i64 {
-        let p = &self.state.player;
+    /// 第 i 位隊員含裝備加成的攻擊力。
+    pub fn attack_of(&self, i: usize) -> i64 {
+        self.member(i).attack + self.equip_bonus(i, |it| it.attack)
+    }
+
+    pub fn defense_of(&self, i: usize) -> i64 {
+        self.member(i).defense + self.equip_bonus(i, |it| it.defense)
+    }
+
+    fn equip_bonus(&self, i: usize, f: impl Fn(&Item) -> i64) -> i64 {
+        let p = self.member(i);
         [&p.weapon, &p.armor]
             .into_iter()
             .flatten()
@@ -434,9 +594,14 @@ impl Engine {
         }
     }
 
-    /// 背包清單（依道具 ID 排序）：（ID、名稱、數量、是否裝備中）。
+    /// 背包清單（依道具 ID 排序）：（ID、名稱、數量、主角是否裝備中）。
     pub fn inventory_list(&self) -> Vec<(String, String, u32, bool)> {
-        let p = &self.state.player;
+        self.inventory_list_of(0)
+    }
+
+    /// 同 [`Engine::inventory_list`]，看第 i 位隊員有沒有裝備。
+    pub fn inventory_list_of(&self, i: usize) -> Vec<(String, String, u32, bool)> {
+        let p = self.member(i.min(self.member_count() - 1));
         self.state
             .inventory
             .iter()
@@ -657,7 +822,12 @@ impl Engine {
                 let (dx, dy) = self.state.facing.delta();
                 self.interact(self.state.x + dx, self.state.y + dy);
             }
-            Input::Cancel => self.mode = Mode::Menu(MenuState { cursor: 0 }),
+            Input::Cancel => {
+                self.mode = Mode::Menu(MenuState {
+                    cursor: 0,
+                    member: 0,
+                })
+            }
             _ => {}
         }
     }
@@ -687,7 +857,7 @@ impl Engine {
     fn blocked_on(&self, m: &rpg_schema::CompiledMap, x: i32, y: i32) -> Option<Option<String>> {
         for inst in m.instance_at(x, y) {
             match &inst.kind {
-                InstanceKind::Npc(n) if n.solid => return Some(None),
+                InstanceKind::Npc(n) if n.solid && !self.npc_hidden(n) => return Some(None),
                 InstanceKind::Chest(_)
                 | InstanceKind::Shop(_)
                 | InstanceKind::Inn(_)
@@ -859,7 +1029,7 @@ impl Engine {
         let insts: Vec<_> = self.map().instance_at(x, y).cloned().collect();
         for inst in insts {
             match &inst.kind {
-                InstanceKind::Npc(n) => {
+                InstanceKind::Npc(n) if !self.npc_hidden(n) => {
                     self.talk_to(n);
                     return;
                 }
@@ -895,7 +1065,7 @@ impl Engine {
                 }
                 InstanceKind::Inn(b) => {
                     let text = format!(
-                        "歡迎光臨！住一晚 {} 金幣，HP 會全部恢復。要休息嗎？（你有 {} 金幣）",
+                        "歡迎光臨！住一晚 {} 金幣，HP 和 MP 會全部恢復。要休息嗎？（你有 {} 金幣）",
                         b.inn, self.state.player.gold
                     );
                     self.mode = Mode::Message(MessageView {
@@ -1119,7 +1289,11 @@ impl Engine {
             }
             Step::Teleport { map, spawn } => self.teleport(&map, &spawn),
             Step::Battle { encounter } => self.start_battle(&encounter),
-            Step::Heal => self.state.player.hp = self.state.player.max_hp,
+            Step::Heal => self.heal_party(),
+            Step::JoinParty { member } => {
+                self.join_party(&member);
+            }
+            Step::LeaveParty { member } => self.leave_party(&member),
             Step::Sound { name } => self.sound(name),
             Step::If {
                 when,
@@ -1302,14 +1476,26 @@ impl Engine {
         *e = e.saturating_sub(n);
         if *e == 0 {
             self.state.inventory.remove(id);
-            let p = &mut self.state.player;
-            if p.weapon.as_deref() == Some(id) {
-                p.weapon = None;
-            }
-            if p.armor.as_deref() == Some(id) {
-                p.armor = None;
+            for i in 0..self.member_count() {
+                let p = self.member_mut(i);
+                if p.weapon.as_deref() == Some(id) {
+                    p.weapon = None;
+                }
+                if p.armor.as_deref() == Some(id) {
+                    p.armor = None;
+                }
             }
         }
+    }
+
+    /// 這件裝備有幾位隊員穿著。
+    fn equipped_count(&self, id: &str) -> u32 {
+        (0..self.member_count())
+            .filter(|&i| {
+                let p = self.member(i);
+                p.weapon.as_deref() == Some(id) || p.armor.as_deref() == Some(id)
+            })
+            .count() as u32
     }
 
     fn teleport(&mut self, map: &str, spawn: &str) {
@@ -1333,24 +1519,44 @@ impl Engine {
         self.toast(name);
     }
 
-    /// 增加經驗值，回傳升級訊息。
+    /// 主角增加經驗值，回傳升級訊息。
     pub fn gain_exp(&mut self, amount: i64) -> Vec<String> {
+        self.gain_exp_of(0, amount)
+    }
+
+    /// 第 i 位隊員增加經驗值，回傳升級與學會技能的訊息。
+    pub fn gain_exp_of(&mut self, i: usize, amount: i64) -> Vec<String> {
         let mut msgs = Vec::new();
-        self.state.player.exp += amount;
+        self.member_mut(i).exp += amount;
         let g = self.game.project.config.growth.clone();
         loop {
-            let need = self.exp_to_next();
-            if self.state.player.exp < need {
+            let need = g.exp_per_level.max(1) * self.member(i).level as i64;
+            if self.member(i).exp < need {
                 break;
             }
-            let p = &mut self.state.player;
+            let p = self.member_mut(i);
             p.exp -= need;
             p.level += 1;
             p.max_hp += g.hp;
             p.attack += g.attack;
             p.defense += g.defense;
+            if p.max_mp > 0 {
+                p.max_mp += g.mp;
+            }
             p.hp = p.max_hp;
-            msgs.push(format!("{}升到了 {} 級！", p.name, p.level));
+            p.mp = p.max_mp;
+            let (name, level) = (p.name.clone(), p.level);
+            msgs.push(format!("{name}升到了 {level} 級！"));
+            let learned: Vec<String> = self
+                .learn_table(i)
+                .iter()
+                .filter(|l| l.level == level)
+                .filter_map(|l| self.game.project.skills.get(&l.skill))
+                .map(|s| s.name.clone())
+                .collect();
+            for sk in learned {
+                msgs.push(format!("{name}學會了【{sk}】！"));
+            }
         }
         msgs
     }
@@ -1388,12 +1594,12 @@ impl Engine {
                     return;
                 }
                 self.state.player.gold -= price;
-                self.state.player.hp = self.state.player.max_hp;
-                self.toast("好好睡了一覺，HP 全部恢復了！");
+                self.heal_party();
+                self.toast("好好睡了一覺，HP 和 MP 全部恢復了！");
             }
             MessageAction::Save { heal } => {
                 if heal {
-                    self.state.player.hp = self.state.player.max_hp;
+                    self.heal_party();
                 }
                 self.save_requested = true;
             }
@@ -1509,17 +1715,21 @@ impl Engine {
 
     fn menu_input(&mut self, input: Input) {
         let list = self.inventory_list();
+        let count = self.member_count();
         let Mode::Menu(m) = &mut self.mode else {
             return;
         };
         match input {
             Input::Cancel => self.mode = Mode::Explore,
+            Input::Left => m.member = (m.member + count - 1) % count,
+            Input::Right => m.member = (m.member + 1) % count,
             Input::Up if !list.is_empty() => m.cursor = (m.cursor + list.len() - 1) % list.len(),
             Input::Down if !list.is_empty() => m.cursor = (m.cursor + 1) % list.len(),
             Input::Confirm => {
                 if let Some((id, _, _, _)) = list.get(m.cursor) {
                     let id = id.clone();
-                    if let Some(msg) = self.use_item(&id, false) {
+                    let who = m.member;
+                    if let Some(msg) = self.use_item_on(&id, false, Some(who)) {
                         self.toast(msg);
                     }
                     let len = self.inventory_list().len();
@@ -1535,46 +1745,105 @@ impl Engine {
     }
 
     /// 使用或裝備道具，回傳訊息。in_battle 時不能換裝備。
+    /// 回復道具用在 HP（或 MP）比例最低的隊員，裝備給主角。
     pub fn use_item(&mut self, id: &str, in_battle: bool) -> Option<String> {
         if let Some(t) = &mut self.trace {
             t.push(format!("use:{id}:{in_battle}"));
         }
+        self.use_item_on(id, in_battle, None)
+    }
+
+    /// 同 [`Engine::use_item`]，target 指定用在哪位隊員（None 就自動選）。
+    pub fn use_item_on(
+        &mut self,
+        id: &str,
+        in_battle: bool,
+        target: Option<usize>,
+    ) -> Option<String> {
         let item = self.game.project.items.get(id)?.clone();
         if self.item_count(id) == 0 {
             return None;
         }
         match item.kind {
             ItemKind::Consumable => {
-                let p = &self.state.player;
-                if item.heal > 0 && p.hp >= p.max_hp {
-                    return Some("HP 已經是滿的。".into());
+                let t = target
+                    .filter(|&t| t < self.member_count())
+                    .unwrap_or_else(|| {
+                        if item.heal == 0 && item.mp > 0 {
+                            self.lowest_mp_member()
+                        } else {
+                            self.weakest_member()
+                        }
+                    });
+                let p = self.member(t);
+                let hp_full = item.heal == 0 || p.hp >= p.max_hp;
+                let mp_full = item.mp == 0 || p.mp >= p.max_mp;
+                if p.hp == 0 && in_battle {
+                    return Some(format!("{}倒下了，用不了。", p.name));
                 }
-                let before = p.hp;
-                let p = &mut self.state.player;
+                if hp_full && mp_full {
+                    return Some(if item.heal > 0 {
+                        format!("{}的 HP 已經是滿的。", p.name)
+                    } else {
+                        format!("{}的 MP 已經是滿的。", p.name)
+                    });
+                }
+                let p = self.member_mut(t);
+                let (hp0, mp0) = (p.hp, p.mp);
                 p.hp = (p.hp + item.heal).min(p.max_hp);
-                let healed = p.hp - before;
+                p.mp = (p.mp + item.mp).min(p.max_mp);
+                let (dh, dm, name) = (p.hp - hp0, p.mp - mp0, p.name.clone());
                 self.remove_item(id, 1);
                 self.refresh_quests(true);
-                Some(format!("使用了{}，回復 {healed} HP。", item.name))
+                let mut parts = Vec::new();
+                if dh > 0 {
+                    parts.push(format!("{dh} HP"));
+                }
+                if dm > 0 {
+                    parts.push(format!("{dm} MP"));
+                }
+                Some(format!(
+                    "{name}使用了{}，回復 {}。",
+                    item.name,
+                    parts.join("、")
+                ))
             }
             ItemKind::Weapon | ItemKind::Armor if !in_battle => {
-                let p = &mut self.state.player;
-                let slot = if item.kind == ItemKind::Weapon {
-                    &mut p.weapon
-                } else {
-                    &mut p.armor
+                let t = target.filter(|&t| t < self.member_count()).unwrap_or(0);
+                let weapon = item.kind == ItemKind::Weapon;
+                let wearing = {
+                    let p = self.member(t);
+                    let slot = if weapon { &p.weapon } else { &p.armor };
+                    slot.as_deref() == Some(id)
                 };
-                if slot.as_deref() == Some(id) {
+                if !wearing && self.equipped_count(id) >= self.item_count(id) {
+                    return Some(format!("{}已經被別人裝備了。", item.name));
+                }
+                let p = self.member_mut(t);
+                let name = p.name.clone();
+                let slot = if weapon { &mut p.weapon } else { &mut p.armor };
+                if wearing {
                     *slot = None;
-                    Some(format!("卸下了{}。", item.name))
+                    Some(format!("{name}卸下了{}。", item.name))
                 } else {
                     *slot = Some(id.to_string());
-                    Some(format!("裝備了{}！", item.name))
+                    Some(format!("{name}裝備了{}！", item.name))
                 }
             }
             ItemKind::Weapon | ItemKind::Armor => Some("戰鬥中不能換裝備。".into()),
             _ => Some(format!("{}現在用不到。", item.name)),
         }
+    }
+
+    /// MP 比例最低、會用 MP 的隊員（回復 MP 道具的對象）。
+    fn lowest_mp_member(&self) -> usize {
+        (0..self.member_count())
+            .filter(|&i| self.member(i).max_mp > 0)
+            .min_by_key(|&i| {
+                let m = self.member(i);
+                (m.mp * 1000) / m.max_mp.max(1)
+            })
+            .unwrap_or(0)
     }
 
     // ───────────────────────── 戰鬥（細節在 battle.rs） ─────────────────────────
@@ -1624,6 +1893,11 @@ impl Engine {
                 *p.counters.entry(b.enemy.id.clone()).or_insert(0) += 1;
             }
         }
+        // 倒下的隊員戰後以 1 HP 爬起來
+        for i in 0..self.member_count() {
+            let m = self.member_mut(i);
+            m.hp = m.hp.max(1);
+        }
         self.refresh_quests(true);
         for st in b.on_win.iter().rev() {
             self.queue.push_front(Action::Step(st.clone()));
@@ -1635,9 +1909,8 @@ impl Engine {
         let start = self.game.project.config.start.clone();
         self.queue.clear();
         self.teleport(&start.map, &start.spawn);
-        let p = &mut self.state.player;
-        p.hp = p.max_hp;
-        p.gold /= 2;
+        self.heal_party();
+        self.state.player.gold /= 2;
         self.toast("你被救回了村子，金錢少了一半……");
         self.mode = Mode::Explore;
     }

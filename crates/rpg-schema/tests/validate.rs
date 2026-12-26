@@ -141,6 +141,7 @@ fn duplicate_npc() {
             talk: None,
             solid: true,
             tile: None,
+            hidden_when: Default::default(),
         })),
     );
     m.grid[6] = m.grid[6].replacen('.', "E", 1);
@@ -316,4 +317,34 @@ fn new_blocks_checked() {
         s.inn = -1;
     }
     assert!(has(&p, "invalid_value"));
+}
+
+#[test]
+fn skills_and_party_references() {
+    use rpg_schema::model::{SkillKind, SkillLearn, Step};
+    // 範例本身沒問題
+    assert!(!has(&base(), "unknown_reference"));
+    // 學了不存在的技能
+    let mut p = base();
+    p.config.player.skills.push(SkillLearn {
+        skill: "nope".into(),
+        level: 1,
+    });
+    assert!(has(&p, "unknown_reference"));
+    // 回復技能沒寫回復量
+    let mut p = base();
+    let s = p.skills.get_mut("heal").unwrap();
+    s.kind = SkillKind::Heal;
+    s.heal = 0;
+    assert!(has(&p, "invalid_value"));
+    // 加入不存在的夥伴
+    let mut p = base();
+    p.encounters
+        .get_mut("enc_forest_slime")
+        .unwrap()
+        .on_win
+        .push(Step::JoinParty {
+            member: "ghost".into(),
+        });
+    assert!(has(&p, "unknown_reference"));
 }

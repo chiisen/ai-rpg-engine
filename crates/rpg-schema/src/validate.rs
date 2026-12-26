@@ -343,6 +343,7 @@ impl<'a> Validator<'a> {
         match b {
             Block::Npc(n) => {
                 self.check_id(&n.npc, &format!("{path}.npc"));
+                self.check_condition(&n.hidden_when, &format!("{path}.hidden_when"));
                 if let Some(talk) = &n.talk {
                     match talk {
                         Talk::One(d) => self.check_dialogue_ref(d, &format!("{path}.talk")),
@@ -574,6 +575,16 @@ impl<'a> Validator<'a> {
                 }
             }
         }
+        if let Some(m) = &c.in_party {
+            if !self.p.config.companions.contains_key(m) {
+                self.missing(
+                    "夥伴",
+                    m,
+                    &format!("{path}.in_party"),
+                    self.p.config.companions.keys().map(String::as_str),
+                );
+            }
+        }
     }
 
     fn check_steps(&mut self, steps: &[Step], path: &str) {
@@ -624,6 +635,16 @@ impl<'a> Validator<'a> {
                         self.report.error(
                             Issue::new("unknown_reference", sp, format!("音效 {name} 不存在"))
                                 .hint(suggest(name, all)),
+                        );
+                    }
+                }
+                Step::JoinParty { member } | Step::LeaveParty { member } => {
+                    if !self.p.config.companions.contains_key(member) {
+                        self.missing(
+                            "夥伴",
+                            member,
+                            &sp,
+                            self.p.config.companions.keys().map(String::as_str),
                         );
                     }
                 }
@@ -842,6 +863,63 @@ impl<'a> Validator<'a> {
                 }
             }
             self.check_steps(&en.on_win, &format!("{base}.on_win"));
+        }
+        let skills: Vec<Skill> = self.p.skills.values().cloned().collect();
+        for sk in skills {
+            let base = format!("data/skills.{}", sk.id);
+            self.check_id(&sk.id, &base);
+            if sk.mp < 0 {
+                self.err("invalid_value", format!("{base}.mp"), "mp 不能是負數");
+            }
+            match sk.kind {
+                SkillKind::Attack if sk.power() <= 0.0 => self.err(
+                    "invalid_value",
+                    format!("{base}.power"),
+                    "攻擊技能的 power 必須大於 0",
+                ),
+                SkillKind::Heal if sk.heal <= 0 => self.report.error(
+                    Issue::new(
+                        "invalid_value",
+                        format!("{base}.heal"),
+                        "回復技能的 heal 必須大於 0",
+                    )
+                    .hint("例如 \"heal\": 30"),
+                ),
+                _ => {}
+            }
+        }
+        let enemies: Vec<Enemy> = self.p.enemies.values().cloned().collect();
+        for e in enemies {
+            for (i, sk) in e.skills.iter().enumerate() {
+                self.check_skill_ref(sk, &format!("data/enemies.{}.skills[{i}]", e.id));
+            }
+        }
+        let learn = self.p.config.player.skills.clone();
+        for (i, l) in learn.iter().enumerate() {
+            self.check_skill_ref(&l.skill, &format!("project.player.skills[{i}]"));
+        }
+        let comps: Vec<(String, Companion)> = self
+            .p
+            .config
+            .companions
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (id, c) in comps {
+            let base = format!("project.companions.{id}");
+            self.check_id(&id, &base);
+            if c.hp <= 0 {
+                self.err("invalid_value", format!("{base}.hp"), "夥伴 HP 必須大於 0");
+            }
+            for (i, l) in c.skills.iter().enumerate() {
+                self.check_skill_ref(&l.skill, &format!("{base}.skills[{i}]"));
+            }
+        }
+    }
+
+    fn check_skill_ref(&mut self, id: &str, path: &str) {
+        if !self.p.skills.contains_key(id) {
+            self.missing("技能", id, path, self.p.skills.keys().map(String::as_str));
         }
     }
 

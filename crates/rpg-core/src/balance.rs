@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use rpg_schema::model::ItemKind;
+use rpg_schema::model::{ItemKind, SkillKind, SkillLearn};
 use rpg_schema::{CompiledGame, Project};
 
 use crate::battle::damage;
@@ -19,6 +19,8 @@ pub struct Fight {
     pub level: u32,
     /// 裝備：none（沒裝備）或 best（專案裡攻擊、防禦最高的武器與防具）。
     pub gear: &'static str,
+    /// 幾人一起打（1 是主角單打；大於 1 是主角加上所有夥伴，夥伴和主角同等級、不穿裝備）。
+    pub party: usize,
     pub win_rate: f64,
     pub avg_rounds: f64,
     /// 贏的時候平均損失的 HP。
@@ -74,11 +76,33 @@ pub struct BalanceReport {
     pub warnings: Vec<Warning>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Stats {
     hp: i64,
     atk: i64,
     def: i64,
+    mp: i64,
+    /// 會的攻擊技能：（MP、倍率）。
+    skills: Vec<(i64, f64)>,
+}
+
+/// 怪物的招式：（倍率、是否全體）。
+#[derive(Clone)]
+struct FoeStats {
+    hp: i64,
+    atk: i64,
+    def: i64,
+    skills: Vec<(f64, bool)>,
+}
+
+fn attack_skills(p: &Project, learn: &[SkillLearn], level: u32) -> Vec<(i64, f64)> {
+    learn
+        .iter()
+        .filter(|l| l.level <= level)
+        .filter_map(|l| p.skills.get(&l.skill))
+        .filter(|s| s.kind == SkillKind::Attack)
+        .map(|s| (s.mp, s.power()))
+        .collect()
 }
 
 fn player_at(p: &Project, level: u32, bonus: (i64, i64)) -> Stats {
@@ -89,7 +113,29 @@ fn player_at(p: &Project, level: u32, bonus: (i64, i64)) -> Stats {
         hp: base.hp + g.hp * up,
         atk: base.attack + g.attack * up + bonus.0,
         def: base.defense + g.defense * up + bonus.1,
+        mp: if base.mp > 0 { base.mp + g.mp * up } else { 0 },
+        skills: attack_skills(p, &base.skills, level),
     }
+}
+
+/// 所有夥伴在這個等級（低於夥伴加入時的等級就用加入時的數值）。
+fn companions_at(p: &Project, level: u32) -> Vec<Stats> {
+    let g = &p.config.growth;
+    p.config
+        .companions
+        .values()
+        .map(|c| {
+            let lv = level.max(c.level);
+            let up = lv.saturating_sub(c.level.max(1)) as i64;
+            Stats {
+                hp: c.hp + g.hp * up,
+                atk: c.attack + g.attack * up,
+                def: c.defense + g.defense * up,
+                mp: if c.mp > 0 { c.mp + g.mp * up } else { 0 },
+                skills: attack_skills(p, &c.skills, lv),
+            }
+        })
+        .collect()
 }
 
 fn range(atk: i64, def: i64) -> [i64; 2] {
@@ -100,34 +146,74 @@ fn range(atk: i64, def: i64) -> [i64; 2] {
     ]
 }
 
-fn simulate(me: Stats, foe: Stats, seed: u64) -> (f64, f64, f64) {
+/// 模擬多場戰鬥：隊員依序攻擊（MP 夠就用最強的攻擊技能），怪物打隨機一位活著的隊員，
+/// 三成機率改用招式。回傳（勝率、平均回合、贏的時候平均損失的 HP）。
+fn simulate(team: &[Stats], foe: &FoeStats, seed: u64) -> (f64, f64, f64) {
     let mut rng = Rng::new(seed);
+    let total_hp: i64 = team.iter().map(|m| m.hp).sum();
     let (mut wins, mut rounds, mut lost) = (0u32, 0u64, 0i64);
     for _ in 0..FIGHTS {
-        let (mut hp, mut ehp) = (me.hp, foe.hp);
+        let mut hp: Vec<i64> = team.iter().map(|m| m.hp).collect();
+        let mut mp: Vec<i64> = team.iter().map(|m| m.mp).collect();
+        let mut ehp = foe.hp;
         let mut r = 0;
-        while r < MAX_ROUNDS {
+        'fight: while r < MAX_ROUNDS {
             r += 1;
-            ehp -= damage(&mut rng, me.atk, 1.0, foe.def);
-            if ehp <= 0 {
-                break;
+            for (i, m) in team.iter().enumerate() {
+                if hp[i] <= 0 {
+                    continue;
+                }
+                let skill = m
+                    .skills
+                    .iter()
+                    .filter(|(cost, _)| *cost <= mp[i])
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .copied();
+                let power = match skill {
+                    Some((cost, power)) if power > 1.0 => {
+                        mp[i] -= cost;
+                        power
+                    }
+                    _ => 1.0,
+                };
+                ehp -= damage(&mut rng, m.atk, power, foe.def);
+                if ehp <= 0 {
+                    break 'fight;
+                }
             }
-            hp -= damage(&mut rng, foe.atk, 1.0, me.def);
-            if hp <= 0 {
+            let alive: Vec<usize> = (0..team.len()).filter(|&i| hp[i] > 0).collect();
+            let (power, all) =
+                if !foe.skills.is_empty() && rng.chance(crate::battle::ENEMY_SKILL_CHANCE) {
+                    let k = ((rng.next_f64() * foe.skills.len() as f64) as usize)
+                        .min(foe.skills.len() - 1);
+                    foe.skills[k]
+                } else {
+                    (1.0, false)
+                };
+            let targets = if all {
+                alive
+            } else {
+                let k = ((rng.next_f64() * alive.len() as f64) as usize).min(alive.len() - 1);
+                vec![alive[k]]
+            };
+            for t in targets {
+                hp[t] -= damage(&mut rng, foe.atk, power, team[t].def);
+            }
+            if hp.iter().all(|h| *h <= 0) {
                 break;
             }
         }
         rounds += r as u64;
         if ehp <= 0 {
             wins += 1;
-            lost += me.hp - hp;
+            lost += total_hp - hp.iter().map(|h| (*h).max(0)).sum::<i64>();
         }
     }
     let win_rate = wins as f64 / FIGHTS as f64;
     let avg_lost = if wins > 0 {
         lost as f64 / wins as f64
     } else {
-        me.hp as f64
+        total_hp as f64
     };
     (win_rate, rounds as f64 / FIGHTS as f64, avg_lost)
 }
@@ -185,38 +271,55 @@ pub fn report(game: &CompiledGame, levels: &[u32]) -> BalanceReport {
     let mut enemies = Vec::new();
     let mut warnings = Vec::new();
     for (i, e) in p.enemies.values().enumerate() {
-        let foe = Stats {
+        let foe = FoeStats {
             hp: e.hp,
             atk: e.attack,
             def: e.defense,
+            skills: e
+                .skills
+                .iter()
+                .filter_map(|id| p.skills.get(id))
+                .filter(|s| s.kind == SkillKind::Attack)
+                .map(|s| (s.power(), s.all))
+                .collect(),
         };
         let seed = 1000 + i as u64;
-        let fight = |level: u32, gear: &'static str| {
+        let fight = |level: u32, gear: &'static str, party: bool| {
             let bonus = if gear == "best" { best_bonus } else { (0, 0) };
             let me = player_at(p, level, bonus);
-            let (w, r, l) = simulate(me, foe, seed + level as u64);
+            let mut team = vec![me.clone()];
+            if party {
+                team.extend(companions_at(p, level));
+            }
+            let total: i64 = team.iter().map(|m| m.hp).sum();
+            let (w, r, l) = simulate(&team, &foe, seed + level as u64);
             Fight {
                 enemy: e.id.clone(),
                 level,
                 gear,
+                party: team.len(),
                 win_rate: round2(w),
                 avg_rounds: round2(r),
                 avg_hp_lost: round2(l),
-                hp_lost_ratio: round2(l / me.hp.max(1) as f64),
+                hp_lost_ratio: round2(l / total.max(1) as f64),
                 player_damage: range(me.atk, foe.def),
                 enemy_damage: range(foe.atk, me.def),
             }
         };
+        let has_party = !p.config.companions.is_empty();
+        let gear = if best_bonus != (0, 0) { "best" } else { "none" };
         let mut fights = Vec::new();
         for &l in &levels {
-            fights.push(fight(l, "none"));
+            fights.push(fight(l, "none", false));
             if best_bonus != (0, 0) {
-                fights.push(fight(l, "best"));
+                fights.push(fight(l, "best", false));
+            }
+            if has_party {
+                fights.push(fight(l, gear, true));
             }
         }
-        let gear = if best_bonus != (0, 0) { "best" } else { "none" };
         let recommended = (1..=20).find(|&l| {
-            let f = fight(l, gear);
+            let f = fight(l, gear, false);
             f.win_rate >= 0.9 && f.hp_lost_ratio <= 0.5
         });
 
@@ -239,7 +342,7 @@ pub fn report(game: &CompiledGame, levels: &[u32]) -> BalanceReport {
                 format!("1 級穿最佳裝備打 {} 只有 1 點傷害，幾乎打不動", e.name),
             ));
         }
-        let f1 = fight(1, gear);
+        let f1 = fight(1, gear, false);
         if f1.avg_rounds > 10.0 && f1.win_rate > 0.0 {
             warnings.push(warn(
                 "too_long",
@@ -320,7 +423,7 @@ pub fn report(game: &CompiledGame, levels: &[u32]) -> BalanceReport {
 
     BalanceReport {
         formula:
-            "傷害 = max(1, round(max(1, 攻擊 − 防禦) × 0.9～1.1))；玩家先攻；不使用道具、不逃跑",
+            "傷害 = max(1, round(max(1, 攻擊 × 倍率 − 防禦) × 0.9～1.1))；玩家先攻；MP 夠就用最強的攻擊技能；怪物三成機率用招式；不使用道具、不逃跑；建議等級以主角單打計算，party 大於 1 的是全隊一起打",
         best_weapon: weapon.map(|w| w.0),
         best_armor: armor.map(|a| a.0),
         exp_to_next: (1..=10).map(|l| (l, exp_per * l as i64)).collect(),

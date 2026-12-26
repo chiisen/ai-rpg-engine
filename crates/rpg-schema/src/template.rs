@@ -39,6 +39,10 @@ const TEMPLATE: &[(&str, &str)] = &[
         "data/encounters.json",
         include_str!("../template/data/encounters.json"),
     ),
+    (
+        "data/skills.json",
+        include_str!("../template/data/skills.json"),
+    ),
 ];
 
 /// 範例專案的原始檔案。

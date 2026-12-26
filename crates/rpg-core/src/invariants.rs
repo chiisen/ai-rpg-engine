@@ -67,6 +67,54 @@ pub fn check(e: &Engine) -> Vec<Violation> {
     if p.hp == 0 && !matches!(e.mode, Mode::Battle(_)) {
         out.push(v("hp_zero_outside_battle", "戰鬥外 HP 是 0".into()));
     }
+    // 隊伍：每位隊員的 HP、MP 範圍，人數上限與重複
+    for i in 0..e.member_count() {
+        let m = e.member(i);
+        if i > 0 && (m.hp < 0 || m.hp > m.max_hp) {
+            out.push(v(
+                "hp_out_of_range",
+                format!("{}的 HP {}／{} 超出範圍", m.name, m.hp, m.max_hp),
+            ));
+        }
+        if i > 0 && m.hp == 0 && !matches!(e.mode, Mode::Battle(_)) {
+            out.push(v(
+                "hp_zero_outside_battle",
+                format!("戰鬥外{}的 HP 是 0", m.name),
+            ));
+        }
+        if m.mp < 0 || m.mp > m.max_mp {
+            out.push(v(
+                "mp_out_of_range",
+                format!("{}的 MP {}／{} 超出範圍", m.name, m.mp, m.max_mp),
+            ));
+        }
+    }
+    if e.member_count() > rpg_schema::model::MAX_PARTY {
+        out.push(v(
+            "party_too_large",
+            format!("隊伍有 {} 人，超過上限", e.member_count()),
+        ));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for m in &s.party {
+        if !seen.insert(m.id.as_str()) {
+            out.push(v("party_duplicate", format!("夥伴 {} 重複加入", m.id)));
+        }
+    }
+    for (id, n) in &s.inventory {
+        let worn = (0..e.member_count())
+            .filter(|&i| {
+                let m = e.member(i);
+                m.weapon.as_deref() == Some(id.as_str()) || m.armor.as_deref() == Some(id.as_str())
+            })
+            .count() as u32;
+        if worn > *n {
+            out.push(v(
+                "equipped_more_than_owned",
+                format!("{id} 有 {n} 件，卻有 {worn} 人裝備"),
+            ));
+        }
+    }
     if p.gold < 0 {
         out.push(v("gold_negative", format!("金錢是 {}", p.gold)));
     }

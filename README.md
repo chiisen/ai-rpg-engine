@@ -26,6 +26,7 @@ There is no editor. You describe the game to an AI agent (for example Claude Cod
 - **Data an AI writes correctly**: JSON with JSON Schema generated from the Rust types, ASCII maps with a legend, tables for items and enemies, string IDs everywhere.
 - **Every write is validated** against the merged result. A broken change is rejected as a whole, with the exact path and a fix hint, so the agent can correct itself.
 - **Tools that replace the editor**: rename with references, undo, map previews as PNG, map generator, balance report.
+- **RPG depth**: skills and MP, enemy skills, and companions who join the party (`join_party`) and fight in turn order. The sample's apprentice mage Lina joins you in the market.
 - **Pick your grid**: `tile_size` 16, 32 or 48 in `project.json`. The sample uses 32×32 art from LPC Revised, with quarter-tile autotiling for shores and grass edges.
 - **The agent can test its own work**: `simulate` plays the game headlessly to the goal, `fuzz` presses random keys to find crashes and broken state, `coverage` lists what was never reached, and `diagnose` runs everything at once and auto-fixes data problems.
 
@@ -36,6 +37,7 @@ There is no editor. You describe the game to an AI agent (for example Claude Cod
 3. Talk to the village elder, open the chest and equip the iron sword, fight three slimes in the forest, then report back.
 4. Walk out of the village's east edge to reach the market seamlessly: buy and sell at the shop, rest at the inn, save at the crystal.
 5. The sample doubles as an engine tour. Take the "Ancient Coin" quest from the traveler in the market and head to the deep forest. The 【引擎導覽】 signs explain the feature shown in each area.
+6. Lina, the apprentice mage in the market, can join your party. Party members take turns in battle: the hero knows Power Strike, Lina knows Fireball and Heal (in the Esc menu, Left/Right switches members).
 
 Controls: arrow keys or WASD to move, Space / Enter / Z to confirm, Esc / X for the menu, F5 save, F9 load, M mute, F2 toggle smooth scaling (Scale2x), F3 performance panel (FPS, frame time, memory), F12 save a debug snapshot. Touch screens get on-screen buttons automatically.
 

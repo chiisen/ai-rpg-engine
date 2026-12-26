@@ -83,6 +83,7 @@ pub const BUILTIN_IMAGES_32: &[(&str, &str)] = &[
     ("sprites", "npc_merchant"),
     ("sprites", "npc_innkeeper"),
     ("sprites", "npc_traveler"),
+    ("sprites", "npc_lina"),
     ("sprites", "chest_closed"),
     ("sprites", "chest_open"),
     ("sprites", "door"),

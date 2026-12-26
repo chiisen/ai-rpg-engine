@@ -54,6 +54,10 @@ const EDGE: Color = Color::new(0.58, 0.69, 0.76, 1.0);
 const GOLD: Color = Color::new(1.0, 0.80, 0.46, 1.0);
 const RED: Color = Color::new(0.85, 0.27, 0.33, 1.0);
 const GREEN: Color = Color::new(0.45, 0.85, 0.45, 1.0);
+const BLUE_MP: Color = Color::new(0.55, 0.75, 1.0, 1.0);
+/// 戰鬥畫面隊伍狀態的第一列與每列高度。
+const PARTY_Y: f32 = 214.0;
+const PARTY_ROW: f32 = 20.0;
 
 impl Ui {
     fn begin(&mut self) {
@@ -616,6 +620,9 @@ struct App {
     project: Option<Project>,
     screen: Screen,
     anim: Option<Anim>,
+    /// 夥伴跟在主角後面：主角走過的格子（最新的在前）與移動前的樣子（補間用）。
+    trail: Vec<(i32, i32)>,
+    trail_prev: Vec<(i32, i32)>,
     move_cooldown: f32,
     /// 補間中按下的方向，補間結束後執行（避免快速點按被吃掉）。
     queued_dir: Option<Input>,
@@ -637,6 +644,8 @@ struct App {
     /// 戰鬥中跳出的數字：(文字, x, y, 經過秒數, 顏色)。
     pops: Vec<(String, f32, f32, f32, Color)>,
     player_flash: f32,
+    /// 剛被打的隊員是第幾列。
+    hurt_row: usize,
     time: f32,
     #[cfg(not(target_arch = "wasm32"))]
     dir: Option<PathBuf>,
@@ -1047,9 +1056,10 @@ impl App {
             );
         }
         for inp in inputs {
+            let party_hp: Vec<i64> = (0..e.member_count()).map(|i| e.member(i).hp).collect();
             let before_flash = match &e.mode {
-                Mode::Battle(b) => (b.enemy.hp, e.state.player.hp),
-                _ => (0, e.state.player.hp),
+                Mode::Battle(b) => (b.enemy.hp, party_hp),
+                _ => (0, party_hp),
             };
             let pos_before = (e.state.x, e.state.y);
             let was_battle = matches!(e.mode, Mode::Battle(_));
@@ -1091,29 +1101,35 @@ impl App {
                         Color::new(1.0, 0.95, 0.6, 1.0),
                     ));
                 }
-                if e.state.player.hp < before_flash.1 {
-                    self.player_flash = 0.35;
-                    self.pops.push((
-                        format!("{}", before_flash.1 - e.state.player.hp),
-                        110.0,
-                        226.0,
-                        0.0,
-                        Color::new(1.0, 0.45, 0.45, 1.0),
-                    ));
-                } else if e.state.player.hp > before_flash.1 {
-                    self.pops.push((
-                        format!("+{}", e.state.player.hp - before_flash.1),
-                        110.0,
-                        226.0,
-                        0.0,
-                        GREEN,
-                    ));
+                // 每位隊員一列：受傷往上飄紅字並震動那一列，回復飄綠字
+                for (i, &hp0) in before_flash.1.iter().enumerate() {
+                    if i >= e.member_count() {
+                        break;
+                    }
+                    let hp = e.member(i).hp;
+                    let y = PARTY_Y + 4.0 + i as f32 * PARTY_ROW;
+                    if hp < hp0 {
+                        self.player_flash = 0.35;
+                        self.hurt_row = i;
+                        self.pops.push((
+                            format!("{}", hp0 - hp),
+                            250.0,
+                            y,
+                            0.0,
+                            Color::new(1.0, 0.45, 0.45, 1.0),
+                        ));
+                    } else if hp > hp0 {
+                        self.pops
+                            .push((format!("+{}", hp - hp0), 250.0, y, 0.0, GREEN));
+                    }
                 }
             }
             if let Some(m) = e.last_move.take() {
                 if m.seamless {
                     // 走出邊緣進到相鄰地圖：短暫淡入，方向鍵按著可以繼續走
                     self.anim = None;
+                    self.trail.clear();
+                    self.trail_prev.clear();
                     self.fade = 0.2;
                     // 沒有補間動畫，用冷卻維持一步的節奏，免得按住方向鍵一落地就多走一格
                     self.move_cooldown = MOVE_SECONDS;
@@ -1128,8 +1144,13 @@ impl App {
                         to: vec2(m.to.0 as f32, m.to.1 as f32),
                         t: 0.0,
                     });
+                    self.trail_prev = self.trail.clone();
+                    self.trail.insert(0, m.from);
+                    self.trail.truncate(e.state.party.len());
                 } else {
                     self.anim = None;
+                    self.trail.clear();
+                    self.trail_prev.clear();
                     self.warp_hold = true;
                     self.queued_dir = None;
                     self.fade = 0.35;
@@ -1492,6 +1513,7 @@ impl App {
         for (i, inst) in m.instances.iter().enumerate() {
             let used = e.state.instances.get(&inst.id).is_some_and(|s| s.used);
             let name = match &inst.kind {
+                InstanceKind::Npc(n) if e.npc_hidden(n) => None,
                 InstanceKind::Npc(n) => {
                     Some(n.sprite.clone().unwrap_or_else(|| format!("npc_{}", n.npc)))
                 }
@@ -1611,6 +1633,71 @@ impl App {
             kind,
         });
 
+        // 夥伴：跟在主角走過的格子上，沒有足跡時站在主角身上（被主角擋住）
+        let here = (e.state.x, e.state.y);
+        let t_anim = self.anim.as_ref().map(|a| a.t.clamp(0.0, 1.0));
+        for (k, member) in e.state.party.iter().enumerate() {
+            let to = self.trail.get(k).copied().unwrap_or(here);
+            let from = self.trail_prev.get(k).copied().unwrap_or(to);
+            let pos = match t_anim {
+                Some(t) => {
+                    vec2(from.0 as f32, from.1 as f32).lerp(vec2(to.0 as f32, to.1 as f32), t)
+                }
+                None => vec2(to.0 as f32, to.1 as f32),
+            };
+            // 面向：從上一格走到這一格的方向；沒動就看主角下一步的方向
+            let next = if k == 0 {
+                here
+            } else {
+                self.trail.get(k - 1).copied().unwrap_or(here)
+            };
+            let (dx, dy) = if from != to {
+                (to.0 - from.0, to.1 - from.1)
+            } else {
+                (next.0 - to.0, next.1 - to.1)
+            };
+            let frow = match (dx.signum(), dy.signum()) {
+                (1, _) => 1,
+                (-1, _) => 3,
+                (_, -1) => 2,
+                (_, 1) => 0,
+                _ => row,
+            };
+            let moving = t_anim.is_some() && from != to;
+            let sp = assets.get(&member.stats.sprite);
+            let kind = match &sp {
+                Sprite::Sheet(..) => DrawKind::Walker {
+                    row: frow,
+                    col: if moving {
+                        ((e.state.steps as usize + k) % 2) * 2 + usize::from(t_anim > Some(0.5))
+                    } else {
+                        0
+                    },
+                    breath: 1.0,
+                },
+                _ => DrawKind::Hopping {
+                    hop: 0.0,
+                    squash: 1.0,
+                    flip: false,
+                },
+            };
+            let (px, py) = (pos.x * T - cam.x, pos.y * T - cam.y);
+            // 站在主角同一格時稍微往上排，讓主角畫在前面
+            let bottom = if to == here && from == here {
+                py + T - 0.5
+            } else {
+                py + T
+            };
+            tall.push(Drawable {
+                bottom,
+                sprite: sp,
+                x: px,
+                w: T,
+                h: T,
+                kind,
+            });
+        }
+
         for (x, y, s) in ground {
             let sp = assets.get(s);
             self.ui.sprite(&sp, x, y, T, T, WHITE);
@@ -1690,7 +1777,21 @@ impl App {
         };
         let u = &self.ui;
         let p = &e.state.player;
-        u.frame(6.0, 6.0, 176.0, 44.0);
+        // 主角的 MP 與夥伴各佔一小列
+        let extra: Vec<String> = std::iter::once(p)
+            .filter(|p| p.max_mp > 0)
+            .map(|p| format!("MP {}/{}", p.mp, p.max_mp))
+            .chain(
+                e.state
+                    .party
+                    .iter()
+                    .map(|m| format!("{} HP {}/{}", m.stats.name, m.stats.hp, m.stats.max_hp)),
+            )
+            .collect();
+        u.frame(6.0, 6.0, 176.0, 44.0 + extra.len() as f32 * 14.0);
+        for (i, line) in extra.iter().enumerate() {
+            u.text(line, 14.0, 42.0 + i as f32 * 14.0, 11.0, DIM);
+        }
         u.text(
             &format!("{}  Lv {}", p.name, p.level),
             14.0,
@@ -1985,8 +2086,19 @@ impl App {
         u.rect(0.0, 0.0, VW, VH, Color::new(0.0, 0.0, 0.0, 0.45));
         // 狀態
         u.frame(20.0, 20.0, 200.0, 190.0);
-        let p = &e.state.player;
+        let count = e.member_count();
+        let who = m.member.min(count - 1);
+        let p = e.member(who);
         u.text(&p.name, 34.0, 28.0, 18.0, GOLD);
+        if count > 1 {
+            u.text(
+                &format!("◀ {}/{} ▶", who + 1, count),
+                150.0,
+                32.0,
+                12.0,
+                DIM,
+            );
+        }
         let weapon = p
             .weapon
             .as_deref()
@@ -1997,23 +2109,30 @@ impl App {
             .as_deref()
             .map(|w| e.game.item_name(w).to_string())
             .unwrap_or_else(|| "（無）".into());
-        let rows = [
+        let exp_next = e.game.project.config.growth.exp_per_level.max(1) * p.level as i64;
+        let mut rows = vec![
             format!("等級　{}", p.level),
             format!("HP　　{}/{}", p.hp, p.max_hp),
-            format!("攻擊　{}", e.total_attack()),
-            format!("防禦　{}", e.total_defense()),
-            format!("經驗　{}/{}", p.exp, e.exp_to_next()),
-            format!("金錢　{}", p.gold),
+        ];
+        if p.max_mp > 0 {
+            rows.push(format!("MP　　{}/{}", p.mp, p.max_mp));
+        }
+        rows.extend([
+            format!("攻擊　{}", e.attack_of(who)),
+            format!("防禦　{}", e.defense_of(who)),
+            format!("經驗　{}/{}", p.exp, exp_next),
+            format!("金錢　{}", e.state.player.gold),
             format!("武器　{weapon}"),
             format!("防具　{armor}"),
-        ];
+        ]);
+        let gap = if rows.len() > 8 { 17.0 } else { 19.0 };
         for (i, r) in rows.iter().enumerate() {
-            u.text(r, 34.0, 54.0 + i as f32 * 19.0, 14.0, INK);
+            u.text(r, 34.0, 54.0 + i as f32 * gap, 14.0, INK);
         }
         // 道具
         u.frame(232.0, 20.0, 388.0, 190.0);
         u.text("道具", 246.0, 26.0, 15.0, GOLD);
-        let list = e.inventory_list();
+        let list = e.inventory_list_of(who);
         if list.is_empty() {
             u.text("（空）", 262.0, 54.0, 14.0, DIM);
         }
@@ -2051,7 +2170,22 @@ impl App {
         if quests.is_empty() {
             u.text("目前沒有任務。和村裡的人說說話吧。", 46.0, 252.0, 13.0, DIM);
         }
-        for (i, (name, st, prog)) in quests.iter().take(3).enumerate() {
+        let skills = e.skills_of(who);
+        let shown = if skills.is_empty() { 3 } else { 2 };
+        if !skills.is_empty() {
+            let names: Vec<String> = skills
+                .iter()
+                .map(|(_, s)| format!("{}（MP {}）", u.tr.t(&s.name), s.mp))
+                .collect();
+            u.text(
+                &format!("{}{}", u.tr.t("技能："), names.join("、")),
+                46.0,
+                300.0,
+                13.0,
+                BLUE_MP,
+            );
+        }
+        for (i, (name, st, prog)) in quests.iter().take(shown).enumerate() {
             let y = 252.0 + i as f32 * 24.0;
             let c = if *st == QuestState::Done { DIM } else { INK };
             u.text(
@@ -2062,13 +2196,12 @@ impl App {
                 c,
             );
         }
-        u.text(
-            "↑↓ 選擇　Enter 使用／裝備　Esc 關閉",
-            24.0,
-            338.0,
-            12.0,
-            DIM,
-        );
+        let hint = if count > 1 {
+            "↑↓ 選擇　←→ 切換隊員　Enter 使用／裝備　Esc 關閉"
+        } else {
+            "↑↓ 選擇　Enter 使用／裝備　Esc 關閉"
+        };
+        u.text(hint, 24.0, 338.0, 12.0, DIM);
     }
 
     fn draw_battle(&mut self) {
@@ -2080,7 +2213,6 @@ impl App {
         };
         let b = b.clone();
         let items = battle_items(e);
-        let player = e.state.player.clone();
         let u = &self.ui;
         // 背景
         for i in 0..18 {
@@ -2137,43 +2269,58 @@ impl App {
             b.enemy.hp as f32 / b.enemy.max_hp.max(1) as f32,
             RED,
         );
-        // 玩家狀態
-        let px = if self.player_flash > 0.0 {
-            (self.time * 60.0).sin() * 4.0
-        } else {
-            0.0
-        };
-        u.frame(16.0 + px, 236.0, 190.0, 64.0);
-        u.text(
-            &format!("{}  Lv {}", player.name, player.level),
-            28.0 + px,
-            242.0,
-            14.0,
-            INK,
-        );
-        u.bar(
-            28.0 + px,
-            266.0,
-            120.0,
-            12.0,
-            player.hp as f32 / player.max_hp.max(1) as f32,
-            GREEN,
-        );
-        u.text(
-            &format!("{}/{}", player.hp, player.max_hp),
-            154.0 + px,
-            264.0,
-            12.0,
-            INK,
-        );
-        u.text(
-            &format!("攻 {}　防 {}", e.total_attack(), e.total_defense()),
-            28.0 + px,
-            282.0,
-            12.0,
-            DIM,
-        );
+        // 隊伍狀態：每位隊員一列（名字、等級、HP 條、MP）
+        let n = e.member_count();
+        u.frame(16.0, PARTY_Y - 8.0, 396.0, 16.0 + n as f32 * PARTY_ROW);
+        let choosing = !matches!(b.phase, BattlePhase::Message);
+        for i in 0..n {
+            let m = e.member(i);
+            let shake = if self.player_flash > 0.0 && self.hurt_row == i {
+                (self.time * 60.0).sin() * 4.0
+            } else {
+                0.0
+            };
+            let y = PARTY_Y + i as f32 * PARTY_ROW;
+            let active = choosing && b.actor == i;
+            if active {
+                u.cursor(22.0 + shake, y + 1.0, 13.0);
+            }
+            let col = if m.hp == 0 {
+                DIM
+            } else if active {
+                GOLD
+            } else {
+                INK
+            };
+            u.text(
+                &format!("{}  Lv {}", m.name, m.level),
+                38.0 + shake,
+                y,
+                13.0,
+                col,
+            );
+            u.bar(
+                160.0 + shake,
+                y + 3.0,
+                110.0,
+                10.0,
+                m.hp as f32 / m.max_hp.max(1) as f32,
+                GREEN,
+            );
+            u.text(
+                &format!("{}/{}", m.hp, m.max_hp),
+                276.0 + shake,
+                y,
+                12.0,
+                INK,
+            );
+            if m.max_mp > 0 {
+                u.text(&format!("MP {}", m.mp), 344.0 + shake, y, 12.0, BLUE_MP);
+            }
+        }
         // 指令或訊息
+        let actor = e.member(b.actor.min(n - 1)).clone();
+        let skills = e.skills_of(b.actor.min(n - 1));
         match b.phase {
             BattlePhase::Message => {
                 u.frame(16.0, 306.0, VW - 32.0, 46.0);
@@ -2185,29 +2332,58 @@ impl App {
                 }
             }
             BattlePhase::Command => {
-                u.frame(420.0, 236.0, 204.0, 116.0);
+                u.frame(420.0, PARTY_Y - 8.0, 204.0, 352.0 - PARTY_Y + 8.0);
                 for (i, c) in COMMANDS.iter().enumerate() {
-                    let y = 248.0 + i as f32 * 32.0;
+                    let y = PARTY_Y + 2.0 + i as f32 * 30.0;
                     let col = if i == b.cursor { GOLD } else { INK };
                     if i == b.cursor {
-                        u.cursor(436.0, y, 18.0);
+                        u.cursor(436.0, y, 17.0);
                     }
-                    u.text(c, 462.0, y, 18.0, col);
+                    u.text(c, 462.0, y, 17.0, col);
                 }
                 u.frame(16.0, 306.0, 396.0, 46.0);
                 u.text(
-                    &format!("要怎麼做？（{}）", b.enemy.name),
+                    &format!("{}要怎麼做？（{}）", actor.name, b.enemy.name),
                     32.0,
                     318.0,
                     15.0,
                     DIM,
                 );
             }
+            BattlePhase::Skills => {
+                u.frame(300.0, 150.0, 324.0, 202.0);
+                u.text(
+                    &format!("{}的技能　MP {}（Esc 返回）", actor.name, actor.mp),
+                    314.0,
+                    156.0,
+                    13.0,
+                    GOLD,
+                );
+                for (i, (_, sk)) in skills.iter().enumerate().take(5) {
+                    let y = 180.0 + i as f32 * 24.0;
+                    let ok = sk.mp <= actor.mp;
+                    let col = if i == b.cursor {
+                        GOLD
+                    } else if ok {
+                        INK
+                    } else {
+                        DIM
+                    };
+                    if i == b.cursor {
+                        u.cursor(312.0, y, 15.0);
+                    }
+                    u.text(&sk.name, 332.0, y, 15.0, col);
+                    u.text(&format!("MP {}", sk.mp), 552.0, y, 13.0, col);
+                }
+                if let Some((_, sk)) = skills.get(b.cursor) {
+                    u.text(sk.description.trim(), 314.0, 326.0, 12.0, DIM);
+                }
+            }
             BattlePhase::Items => {
-                u.frame(300.0, 200.0, 324.0, 152.0);
-                u.text("道具（Esc 返回）", 314.0, 206.0, 13.0, GOLD);
-                for (i, (_, name, n)) in items.iter().enumerate().take(5) {
-                    let y = 230.0 + i as f32 * 24.0;
+                u.frame(300.0, 150.0, 324.0, 202.0);
+                u.text("道具（Esc 返回）", 314.0, 156.0, 13.0, GOLD);
+                for (i, (_, name, n)) in items.iter().enumerate().take(6) {
+                    let y = 180.0 + i as f32 * 24.0;
                     let col = if i == b.cursor { GOLD } else { INK };
                     if i == b.cursor {
                         u.cursor(312.0, y, 15.0);
@@ -2447,6 +2623,8 @@ pub async fn run(source: Source) {
         project,
         screen: Screen::Title { cursor: 0 },
         anim: None,
+        trail: Vec::new(),
+        trail_prev: Vec::new(),
         move_cooldown: 0.0,
         queued_dir: None,
         warp_hold: false,
@@ -2460,6 +2638,7 @@ pub async fn run(source: Source) {
         autoplay: Autoplay::from_env(),
         violation_codes: Default::default(),
         player_flash: 0.0,
+        hurt_row: 0,
         time: 0.0,
         #[cfg(not(target_arch = "wasm32"))]
         dir,

@@ -169,3 +169,6 @@ char("npc_innkeeper", F, HF, "Peach", "Blue", "Medium 04 - Bangs & Bun", "Chestn
 char("npc_traveler", M, HM, "Coffee", "Brown", "Short 03 - Curly", "Black",
      "Shirt 02 - V-neck Longsleeve Shirt", "Teal", "Pants 04 - Cuffed Pants", "Leather",
      "Shoes 02 - Boots", "Black")
+char("npc_lina", F, HF, "Porcelain", "Purple", "Medium 03 - Idol", "Raven",
+     "Shirt 03 - Scoop Longsleeve Shirt", "Purple", "Pants 02 - Leggings", "Black",
+     "Shoes 02 - Boots", "Brown")

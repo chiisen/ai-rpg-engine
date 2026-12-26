@@ -21,6 +21,7 @@ pub const QUESTS_FILE: &str = "quests.json";
 pub const ITEMS_FILE: &str = "data/items.json";
 pub const ENEMIES_FILE: &str = "data/enemies.json";
 pub const ENCOUNTERS_FILE: &str = "data/encounters.json";
+pub const SKILLS_FILE: &str = "data/skills.json";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Project {
@@ -31,6 +32,7 @@ pub struct Project {
     pub items: BTreeMap<String, Item>,
     pub enemies: BTreeMap<String, Enemy>,
     pub encounters: BTreeMap<String, Encounter>,
+    pub skills: BTreeMap<String, Skill>,
     /// 翻譯：語言代碼（例如 en）→ 原文 → 譯文。檔案是 locales/{語言}.json。
     pub locales: BTreeMap<String, BTreeMap<String, String>>,
 }
@@ -170,6 +172,13 @@ impl Project {
                 .map_err(|e| issues.push(e))
                 .unwrap_or_default(),
         };
+        let skills: Vec<Skill> = match files.get(SKILLS_FILE) {
+            None => Vec::new(),
+            Some(t) => parse_rows(SKILLS_FILE, t)
+                .map_err(|e| issues.push(e))
+                .unwrap_or_default(),
+        };
+        let skills = keyed(SKILLS_FILE, skills, |x| x.id.clone(), &mut issues);
         let items = keyed(ITEMS_FILE, items, |x| x.id.clone(), &mut issues);
         let enemies = keyed(ENEMIES_FILE, enemies, |x| x.id.clone(), &mut issues);
         let encounters = keyed(ENCOUNTERS_FILE, encounters, |x| x.id.clone(), &mut issues);
@@ -182,6 +191,7 @@ impl Project {
                 items,
                 enemies,
                 encounters,
+                skills,
                 locales,
             }),
             _ => Err(issues),
@@ -203,6 +213,10 @@ impl Project {
         f.insert(ENEMIES_FILE.into(), pretty(&to_table(&enemies)));
         let enc: Vec<&Encounter> = self.encounters.values().collect();
         f.insert(ENCOUNTERS_FILE.into(), pretty(&to_table(&enc)));
+        if !self.skills.is_empty() {
+            let skills: Vec<&Skill> = self.skills.values().collect();
+            f.insert(SKILLS_FILE.into(), pretty(&to_table(&skills)));
+        }
         for (lang, m) in &self.locales {
             f.insert(format!("locales/{lang}.json"), pretty(m));
         }
@@ -287,6 +301,7 @@ impl Project {
                     Kind::Item => self.items.remove(&id).is_some(),
                     Kind::Enemy => self.enemies.remove(&id).is_some(),
                     Kind::Encounter => self.encounters.remove(&id).is_some(),
+                    Kind::Skill => self.skills.remove(&id).is_some(),
                     Kind::Locale => self.locales.remove(&id).is_some(),
                 };
                 if !removed {
@@ -387,6 +402,9 @@ impl Project {
                     Kind::Encounter => {
                         upsert_rows(&mut self.encounters, data, c.id.as_deref(), kind, &dpath)
                     }
+                    Kind::Skill => {
+                        upsert_rows(&mut self.skills, data, c.id.as_deref(), kind, &dpath)
+                    }
                 }
             }
         }
@@ -407,6 +425,11 @@ impl HasId for Enemy {
     }
 }
 impl HasId for Encounter {
+    fn id(&self) -> &str {
+        &self.id
+    }
+}
+impl HasId for Skill {
     fn id(&self) -> &str {
         &self.id
     }
@@ -539,6 +562,8 @@ pub enum Kind {
     Item,
     Enemy,
     Encounter,
+    /// 技能（data/skills.json）。
+    Skill,
     /// 翻譯表：id 是語言代碼（例如 en），data 是 {原文: 譯文}；upsert 會合併進現有的表。
     Locale,
 }
@@ -553,6 +578,7 @@ impl Kind {
             Kind::Item => "item",
             Kind::Enemy => "enemy",
             Kind::Encounter => "encounter",
+            Kind::Skill => "skill",
             Kind::Locale => "locale",
         }
     }
@@ -582,6 +608,7 @@ pub fn schema_for_kind(kind: Kind) -> Value {
         Kind::Item => schemars::schema_for!(Item),
         Kind::Enemy => schemars::schema_for!(Enemy),
         Kind::Encounter => schemars::schema_for!(Encounter),
+        Kind::Skill => schemars::schema_for!(Skill),
         Kind::Locale => schemars::schema_for!(BTreeMap<String, String>),
     };
     serde_json::to_value(s).unwrap_or(Value::Null)

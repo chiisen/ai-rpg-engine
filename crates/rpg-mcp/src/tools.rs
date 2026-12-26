@@ -242,7 +242,7 @@ pub fn list() -> Vec<Value> {
         }),
         json!({
             "name": "read_entry",
-            "description": "讀單一條目的完整 JSON：project、map、dialogue、quest、item、enemy、encounter。",
+            "description": "讀單一條目的完整 JSON：project、map、dialogue、quest、item、enemy、encounter、skill。",
             "inputSchema": schema::<ReadArgs>(),
         }),
         json!({
@@ -331,7 +331,7 @@ pub fn list() -> Vec<Value> {
         }),
         json!({
             "name": "get_schema",
-            "description": "取得某種條目（project、map、dialogue、quest、item、enemy、encounter）的 JSON Schema，寫錯欄位時用來查。",
+            "description": "取得某種條目（project、map、dialogue、quest、item、enemy、encounter、skill）的 JSON Schema，寫錯欄位時用來查。",
             "inputSchema": schema::<SchemaArgs>(),
         }),
         json!({
@@ -985,6 +985,10 @@ fn read_entry(p: &Project, kind: Kind, id: Option<&str>) -> Result<Value, Value>
         Kind::Encounter => {
             let id = need_id()?;
             serde_json::to_value(p.encounters.get(id).ok_or_else(|| not_found(id))?)
+        }
+        Kind::Skill => {
+            let id = need_id()?;
+            serde_json::to_value(p.skills.get(id).ok_or_else(|| not_found(id))?)
         }
     };
     v.map_err(|e| json!({"error": e.to_string()}))

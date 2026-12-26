@@ -39,8 +39,8 @@
   "dlg_traveler": {
     "speaker": "旅人",
     "lines": [
-      "我的樣子不是畫出來的，是用幾個參數產生的。",
-      "髮型、膚色、衣服和配件都寫在 project.json 的 characters 裡。"
+      "我的樣子是用 LPC Revised 的身體、頭髮和衣服一層一層疊出來的。",
+      "想自己捏角色，也可以在 project.json 的 characters 用參數產生。"
     ]
   },
   "dlg_villager_thanks": {
@@ -68,6 +68,28 @@
     "lines": [
       "就是這枚！謝謝你。",
       "這兩瓶藥水和一點旅費，請收下。"
+    ]
+  },
+  "dlg_lina": {
+    "speaker": "莉娜",
+    "lines": [
+      "我是見習魔法師莉娜，會用火球和治療。",
+      "【引擎導覽】夥伴寫在 project.json 的 companions，用 join_party 指令加入隊伍。",
+      "要讓我一起去冒險嗎？"
+    ],
+    "choices": [
+      {
+        "label": "一起走吧",
+        "do": [
+          {
+            "cmd": "join_party",
+            "member": "lina"
+          }
+        ]
+      },
+      {
+        "label": "下次吧"
+      }
     ]
   }
 }

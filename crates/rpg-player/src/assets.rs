@@ -91,6 +91,7 @@ const BUILTIN32: &[(&str, &[u8])] = builtin32![
     "sprites" / "npc_merchant",
     "sprites" / "npc_innkeeper",
     "sprites" / "npc_traveler",
+    "sprites" / "npc_lina",
     "sprites" / "chest_closed",
     "sprites" / "chest_open",
     "sprites" / "door",
