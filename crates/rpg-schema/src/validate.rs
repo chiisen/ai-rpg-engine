@@ -529,6 +529,28 @@ impl<'a> Validator<'a> {
                     self.check_id(id, &format!("{path}.id"));
                 }
             }
+            Block::Vehicle(b) => {
+                self.check_id(&b.vehicle, &format!("{path}.vehicle"));
+                for (i, t) in b.on.iter().enumerate() {
+                    self.check_tile(t, &format!("{path}.on[{i}]"));
+                }
+                self.check_condition(&b.board_when, &format!("{path}.board_when"));
+                let under = Block::Vehicle(b.clone())
+                    .tile()
+                    .unwrap_or("water")
+                    .to_string();
+                if !b.on_tiles().contains(&under.as_str()) {
+                    self.report.warn(Issue::new(
+                        "vehicle_off_route",
+                        path.to_string(),
+                        format!(
+                            "載具 {} 停在 {under} 上，但只能在 {} 上行駛",
+                            b.vehicle,
+                            b.on_tiles().join("、")
+                        ),
+                    ));
+                }
+            }
             Block::Script(s) => {
                 self.raw_scripts += 1;
                 if let Some(id) = &s.id {

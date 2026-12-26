@@ -24,9 +24,10 @@ rpg MCP 連上時會給一份使用指引（工具說明與 instructions），�
 5. **戰鬥**：`encounter_zone` 指到遇敵組合（可以給陣列，隨機挑一組），組合裡寫怪物 ID，最多 4 隻同時出場；怪物、道具、技能、遇敵都可以用表格式 `{cols, rows}` 一次寫多筆。技能可以用 `inflict` 附加中毒、麻痺、睡眠；有會下毒的怪，記得在商店放解毒的道具（`cures`）。
 6. **商店、旅館、告示牌、存檔點**：`shop`、`inn`、`sign`、`save_point` 積木。
 7. **過場劇情**：地圖檔的 `cutscenes` 在進入地圖時自動播放（預設只播一次），用 `move`（path 寫 U、D、L、R）、`face`、`camera`、`fade`、`wait` 加上 `say` 演出。NPC 走完會留在新位置，要回原位就再走回去。
-8. **介面外觀**：使用者想改顏色、字大小、對話框位置時，用 `apply_changes` 的 `kind=ui`，不用改程式。
-9. **開關與條件**：`gate` 的 `open_when`、NPC 的 `hidden_when`、對話與指令的條件（flag、has_item、quest、in_party）。
-10. 一次把相關的改動放進同一個 `apply_changes`；同一批裡的順序不重要，驗證看的是合併後的結果。
+8. **載具**：legend 寫 `vehicle` 積木（預設是小船，`on` 列出能走的圖塊，預設 water），玩家面向它按確認坐上去，往陸地走就下船。要做只有坐船到得了的地方，就把寶箱或出口放在水中央的小島上；`simulate` 會自己坐船去拿。
+9. **介面外觀**：使用者想改顏色、字大小、對話框位置時，用 `apply_changes` 的 `kind=ui`，不用改程式。
+10. **開關與條件**：`gate` 的 `open_when`、NPC 的 `hidden_when`、對話與指令的條件（flag、has_item、quest、in_party）。
+11. 一次把相關的改動放進同一個 `apply_changes`；同一批裡的順序不重要，驗證看的是合併後的結果。
 
 ## 做完一定要跑的檢查
 

@@ -327,6 +327,26 @@ SIGN = [
     "....kkkkkkkk....",
 ]
 
+BOAT = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "..kkkkkkkkkkkk..",
+    ".knnnnnnnnnnnnk.",
+    ".knyyyyyyyyyynk.",
+    ".knNNNNNNNNNNnk.",
+    "..knnnnnnnnnnk..",
+    "...kNNNNNNNNk...",
+    "....kkkkkkkk....",
+    "................",
+]
+
+
 SAVE_CRYSTAL = [
     "................",
     ".......kk.......",
@@ -377,6 +397,7 @@ def main():
     save(from_art(HERO_DOWN, {"b": "r", "B": "P", "y": "w", "h": "Y"}), SPRITES, "npc_innkeeper")
     save(from_art(SIGN), SPRITES, "sign")
     save(from_art(SAVE_CRYSTAL), SPRITES, "save_crystal")
+    save(from_art(BOAT), SPRITES, "boat")
     print("done")
 
 

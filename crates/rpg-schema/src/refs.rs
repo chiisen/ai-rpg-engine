@@ -140,6 +140,7 @@ pub fn used_images(p: &Project) -> std::collections::BTreeSet<String> {
                         Block::Inn(s) => (s.sprite.as_ref(), vec!["npc_innkeeper".into()]),
                         Block::Sign(s) => (s.sprite.as_ref(), vec!["sign".into()]),
                         Block::SavePoint(s) => (s.sprite.as_ref(), vec!["save_crystal".into()]),
+                        Block::Vehicle(v) => (v.sprite.as_ref(), vec!["boat".into()]),
                         _ => (None, vec![]),
                     };
                     match sprite {

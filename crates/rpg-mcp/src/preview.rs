@@ -58,6 +58,7 @@ const BUILTIN: &[(&str, &[u8])] = builtin![
     "sprites" / "npc_innkeeper",
     "sprites" / "sign",
     "sprites" / "save_crystal",
+    "sprites" / "boat",
 ];
 
 macro_rules! builtin32 {
@@ -448,6 +449,7 @@ pub fn render_map(
             InstanceKind::SavePoint(b) => {
                 Some(b.sprite.clone().unwrap_or_else(|| "save_crystal".into()))
             }
+            InstanceKind::Vehicle(b) => Some(b.sprite.clone().unwrap_or_else(|| "boat".into())),
         };
         let (px, py) = at(inst.x, inst.y);
         match name {

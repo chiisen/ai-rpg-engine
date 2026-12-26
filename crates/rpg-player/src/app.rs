@@ -2212,6 +2212,7 @@ impl App {
                 InstanceKind::SavePoint(b) => {
                     Some(b.sprite.clone().unwrap_or_else(|| "save_crystal".into()))
                 }
+                InstanceKind::Vehicle(b) => Some(b.sprite.clone().unwrap_or_else(|| "boat".into())),
             };
             let alive = matches!(
                 inst.kind,
@@ -2229,6 +2230,9 @@ impl App {
                 }
             };
             let moving = self.cut.walking.as_deref() == Some(inst.id.as_str());
+            // 坐著的載具跟著主角
+            let riding = e.state.riding.as_deref() == Some(inst.id.as_str());
+            let ipos = if riding { pp } else { ipos };
             let (px, py) = (ipos.x * T - cam.x, ipos.y * T - cam.y);
             let sp = assets.get(&n);
             // 呼吸：腳不動，身體上下伸縮一點點
@@ -2248,7 +2252,8 @@ impl App {
                 _ => (T, T),
             };
             tall.push(Drawable {
-                bottom: py + T,
+                // 坐著的載具畫在主角前面，蓋住腳，看起來像坐在船裡
+                bottom: py + T + if riding { 0.5 } else { 0.0 },
                 sprite: sp,
                 x: px + (T - w) / 2.0,
                 w,

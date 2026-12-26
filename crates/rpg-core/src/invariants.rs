@@ -38,7 +38,7 @@ pub fn check(e: &Engine) -> Vec<Violation> {
                         s.map, s.x, s.y, m.width, m.height
                     ),
                 ));
-            } else if !e.cell_walkable_static(s.x, s.y) {
+            } else if !e.cell_walkable_static(s.x, s.y) && !e.ride_tile(s.x, s.y) {
                 out.push(v(
                     "position_not_walkable",
                     format!(

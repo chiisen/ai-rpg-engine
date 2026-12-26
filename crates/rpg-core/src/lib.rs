@@ -295,6 +295,7 @@ impl Engine {
             steps: 0,
             battles_won: 0,
             party: Vec::new(),
+            riding: None,
         };
         let mut e = Engine {
             game,
@@ -486,8 +487,12 @@ impl Engine {
                 self.state.y = y;
             }
         }
+        // 坐的載具不見了（熱重載後）就下船
+        if self.state.riding.is_some() && self.vehicle().is_none() {
+            self.state.riding = None;
+        }
         let (x, y) = (self.state.x, self.state.y);
-        if !self.passable(x, y) {
+        if !self.passable(x, y) && !self.ride_tile(x, y) {
             if let Some((nx, ny)) = self.nearest_walkable(x, y) {
                 self.state.x = nx;
                 self.state.y = ny;
@@ -1069,7 +1074,8 @@ impl Engine {
 
     /// 這格現在能不能走（含實例）。
     pub fn passable(&self, x: i32, y: i32) -> bool {
-        self.cell_walkable_static(x, y) && self.blocked_by_instance(x, y).is_none()
+        (self.cell_walkable_static(x, y) || self.ride_tile(x, y))
+            && self.blocked_by_instance(x, y).is_none()
     }
 
     /// 任一張地圖的某格現在能不能走（含實例）。
@@ -1077,7 +1083,8 @@ impl Engine {
         let Some(m) = self.game.maps.get(map) else {
             return false;
         };
-        Self::tile_walkable(&self.game, m, x, y) && self.blocked_on(m, x, y).is_none()
+        let ride = map == self.state.map && self.ride_tile(x, y);
+        (Self::tile_walkable(&self.game, m, x, y) || ride) && self.blocked_on(m, x, y).is_none()
     }
 
     /// 從某張地圖走出 (x, y)（在地圖外）時會到哪裡；沒有相鄰地圖或對面不能走時回傳 None。
@@ -1110,7 +1117,91 @@ impl Engine {
             .then_some((target, nx, ny))
     }
 
+    /// 正在坐的載具（目前地圖上的實例）。
+    pub fn vehicle(&self) -> Option<(rpg_schema::Instance, VehicleBlock)> {
+        let id = self.state.riding.as_ref()?;
+        self.map().instances.iter().find_map(|i| match &i.kind {
+            InstanceKind::Vehicle(v) if &i.id == id => Some((i.clone(), v.clone())),
+            _ => None,
+        })
+    }
+
+    /// 坐著載具時，這格是不是載具能走的圖塊（例如水）。
+    pub fn ride_tile(&self, x: i32, y: i32) -> bool {
+        let Some((_, v)) = self.vehicle() else {
+            return false;
+        };
+        self.map()
+            .tile(x, y)
+            .is_some_and(|t| v.on_tiles().contains(&t))
+    }
+
+    /// 坐著載具移動：在水上走，往陸地走就下船，載具停在原地。
+    fn ride_move(&mut self, x: i32, y: i32) {
+        let Some((inst, v)) = self.vehicle() else {
+            self.state.riding = None;
+            return;
+        };
+        if !self.map().in_bounds(x, y) {
+            self.toast(format!("{}不能離開這張地圖。", v.display_name()));
+            return;
+        }
+        let blocked = self.instances_at(self.map(), x, y).iter().any(|i| {
+            i.id != inst.id && !matches!(i.kind, InstanceKind::Npc(ref n) if self.npc_hidden(n))
+        });
+        if self.ride_tile(x, y) && !blocked {
+            let from = (self.state.x, self.state.y);
+            self.state.x = x;
+            self.state.y = y;
+            self.state.steps += 1;
+            self.state.instances.entry(inst.id.clone()).or_default().pos = Some((x, y));
+            self.last_move = Some(Move {
+                from,
+                to: (x, y),
+                warped: false,
+                seamless: false,
+            });
+            return;
+        }
+        if self.cell_walkable_static(x, y) && self.blocked_by_instance(x, y).is_none() {
+            // 下船：載具留在現在這格
+            let here = (self.state.x, self.state.y);
+            self.state.instances.entry(inst.id.clone()).or_default().pos = Some(here);
+            self.state.riding = None;
+            self.toast(format!("離開了{}。", v.display_name()));
+            self.try_move(x, y);
+        }
+    }
+
+    /// 面向載具按確認：條件成立就坐上去。
+    fn board(&mut self, inst: &rpg_schema::Instance, v: &VehicleBlock) {
+        if !self.check(&v.board_when) {
+            let msg = v
+                .blocked_text
+                .clone()
+                .unwrap_or_else(|| format!("現在還不能使用{}。", v.display_name()));
+            self.toast(msg);
+            return;
+        }
+        let (x, y) = self.inst_pos(inst);
+        let from = (self.state.x, self.state.y);
+        self.state.riding = Some(inst.id.clone());
+        self.state.x = x;
+        self.state.y = y;
+        self.last_move = Some(Move {
+            from,
+            to: (x, y),
+            warped: false,
+            seamless: false,
+        });
+        self.toast(format!("坐上了{}。", v.display_name()));
+    }
+
     fn try_move(&mut self, x: i32, y: i32) {
+        if self.state.riding.is_some() {
+            self.ride_move(x, y);
+            return;
+        }
         let (w, h) = (self.map().width, self.map().height);
         if x < 0 || y < 0 || x >= w || y >= h {
             self.try_neighbor(x, y);
@@ -1213,6 +1304,11 @@ impl Engine {
             .collect();
         for inst in insts {
             match &inst.kind {
+                InstanceKind::Vehicle(v) if self.state.riding.is_none() => {
+                    let v = v.clone();
+                    self.board(&inst, &v);
+                    return;
+                }
                 InstanceKind::Npc(n) if !self.npc_hidden(n) => {
                     self.talk_to(n);
                     return;
@@ -1806,6 +1902,8 @@ impl Engine {
             return;
         };
         let from = (self.state.x, self.state.y);
+        // 被傳送走：載具留在原地
+        self.state.riding = None;
         self.state.map = map.to_string();
         self.state.x = x;
         self.state.y = y;
@@ -2426,6 +2524,14 @@ impl Engine {
                     continue;
                 }
                 if !self.passable(nx.0, nx.1) {
+                    continue;
+                }
+                // 坐船時下了船就不能再回到水上
+                if self.state.riding.is_some()
+                    && self.cell_walkable_static(cur.0, cur.1)
+                    && !self.cell_walkable_static(nx.0, nx.1)
+                    && cur != start
+                {
                     continue;
                 }
                 prev.insert(nx, (cur, inp));

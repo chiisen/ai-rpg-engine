@@ -48,6 +48,7 @@ pub const BUILTIN_IMAGES: &[(&str, &str)] = &[
     ("sprites", "npc_innkeeper"),
     ("sprites", "sign"),
     ("sprites", "save_crystal"),
+    ("sprites", "boat"),
 ];
 
 /// tile_size 是 32 或 48 時改用的內建圖（LPC Revised，32×32 一格；敵人是 CraftPix.net 的 OGA-BY 素材）。

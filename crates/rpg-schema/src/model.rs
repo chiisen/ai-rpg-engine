@@ -806,6 +806,7 @@ pub const BLOCK_KEYS: &[&str] = &[
     "inn",
     "sign",
     "save_point",
+    "vehicle",
 ];
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
@@ -822,6 +823,7 @@ pub enum Block {
     Inn(InnBlock),
     Sign(SignBlock),
     SavePoint(SavePointBlock),
+    Vehicle(VehicleBlock),
 }
 
 impl<'de> Deserialize<'de> for Block {
@@ -856,6 +858,7 @@ impl<'de> Deserialize<'de> for Block {
             "inn" => serde_json::from_value(v).map(Block::Inn),
             "sign" => serde_json::from_value(v).map(Block::Sign),
             "save_point" => serde_json::from_value(v).map(Block::SavePoint),
+            "vehicle" => serde_json::from_value(v).map(Block::Vehicle),
             _ => serde_json::from_value(v).map(Block::Script),
         };
         r.map_err(|e| D::Error::custom(format!("{} 積木：{e}", found[0])))
@@ -876,6 +879,7 @@ impl Block {
             Block::Inn(_) => "inn",
             Block::Sign(_) => "sign",
             Block::SavePoint(_) => "save_point",
+            Block::Vehicle(_) => "vehicle",
         }
     }
     /// 單一實例積木的字母在 grid 只能出現一次。
@@ -896,6 +900,8 @@ impl Block {
             Block::Inn(b) => b.tile.as_deref(),
             Block::Sign(b) => b.tile.as_deref(),
             Block::SavePoint(b) => b.tile.as_deref(),
+            // 載具停在水上：預設底下是 on 的第一種圖塊
+            Block::Vehicle(b) => b.tile.as_deref().or(Some(b.on_tiles()[0])),
         }
     }
 }
@@ -1140,6 +1146,46 @@ pub struct SavePointBlock {
     pub id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile: Option<String>,
+}
+
+/// 載具（v0.8.8，issue #42）：面向它按確認坐上去，坐著時只能在 on 列出的圖塊（預設水）上移動，
+/// 往能走的陸地走就下船，載具停在原地。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct VehicleBlock {
+    /// 載具的全域 ID（存檔記它停在哪裡）。
+    pub vehicle: String,
+    /// 顯示名稱，預設「小船」。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// 圖片，預設 boat。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite: Option<String>,
+    /// 可以行駛的圖塊，預設 ["water"]。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on: Vec<String>,
+    /// 這個條件成立才能上船（例如拿到船票）。
+    #[serde(default, skip_serializing_if = "Condition::is_empty")]
+    pub board_when: Condition,
+    /// 條件不成立時的提示。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile: Option<String>,
+}
+
+impl VehicleBlock {
+    pub fn on_tiles(&self) -> Vec<&str> {
+        if self.on.is_empty() {
+            vec!["water"]
+        } else {
+            self.on.iter().map(String::as_str).collect()
+        }
+    }
+
+    pub fn display_name(&self) -> &str {
+        self.name.as_deref().unwrap_or("小船")
+    }
 }
 
 // ───────────────────────── 對話 ─────────────────────────

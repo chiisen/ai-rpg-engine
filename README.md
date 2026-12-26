@@ -87,6 +87,7 @@ Every write hot-reloads the open game window. A write with errors is not saved, 
 | Inn | `{ "inn": 10 }` |
 | Sign | `{ "sign": "West to the village" }` |
 | Save point | `{ "save_point": true }` |
+| Vehicle (boat) | `{ "vehicle": "boat_1", "on": ["water"] }` |
 | Script (escape hatch) | `{ "script": [{ "cmd": "toast", "text": "..." }] }` |
 
 A map can also set `"neighbors": { "east": "meadow_01" }` to walk straight into the next map without a door. Water (`~`) and walls (`#`) draw their edges automatically.

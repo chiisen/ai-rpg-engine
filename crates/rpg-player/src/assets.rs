@@ -53,6 +53,7 @@ const BUILTIN: &[(&str, &[u8])] = builtin![
     "sprites" / "npc_innkeeper",
     "sprites" / "sign",
     "sprites" / "save_crystal",
+    "sprites" / "boat",
 ];
 
 macro_rules! builtin32 {

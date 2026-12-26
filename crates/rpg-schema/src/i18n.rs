@@ -137,6 +137,11 @@ pub const ENGINE_EN: &[(&str, &str)] = &[
     ("{}使用了{}，{}解除了。", "{} used {}. Cured {}."),
     ("{}使用了{}，回復 {}，{}解除了。", "{} used {}. Restored {}, cured {}."),
     ("{}使用了{}。", "{} used {}."),
+    // 載具（v0.8.8，issue #42）
+    ("{}不能離開這張地圖。", "The {} can't leave this map."),
+    ("離開了{}。", "Got off the {}."),
+    ("現在還不能使用{}。", "You can't use the {} yet."),
+    ("坐上了{}。", "Got on the {}."),
     // 一次對多隻怪（v0.8.8，issue #38）
     ("{}要怎麼做？", "What will {} do?"),
     ("要打哪一隻？　{}", "Which target?  {}"),

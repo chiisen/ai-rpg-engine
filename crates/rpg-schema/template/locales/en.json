@@ -71,5 +71,7 @@
   "【引擎導覽】高草叢是遇敵區，走進去會遇到史萊姆，有時一次兩隻：攻擊前用左右鍵選目標。\n往東的門通往森林深處。": "[Engine Tour] Tall grass is an encounter zone: walk in and slimes appear, sometimes two at once. Pick a target with Left/Right before attacking.\nThe east door leads to the deep forest.",
   "喔，新面孔！歡迎來到東邊的小市集。": "Oh, a new face! Welcome to the little east market.",
   "【引擎導覽】這是過場劇情：第一次進到地圖時自動播放，人物會走位、鏡頭會移動，按任意鍵可以快轉。": "[Engine Tour] This is a cutscene: it plays the first time you enter a map. Characters move and the camera pans. Press any key to fast-forward.",
-  "【引擎導覽】夥伴寫在 project.json 的 companions，用 join_party 指令加入隊伍。\n對話框旁的頭像會自動從角色圖裁出頭部；對話寫 bust 就會顯示大張立繪，每句換圖就是換表情。": "[Engine Tour] Companions live in project.json's companions and join with the join_party command.\nThe portrait beside the dialogue box is cropped from the character sprite automatically. Add \"bust\" to a dialogue for a large standing picture; a different picture per line changes the expression."
+  "【引擎導覽】夥伴寫在 project.json 的 companions，用 join_party 指令加入隊伍。\n對話框旁的頭像會自動從角色圖裁出頭部；對話寫 bust 就會顯示大張立繪，每句換圖就是換表情。": "[Engine Tour] Companions live in project.json's companions and join with the join_party command.\nThe portrait beside the dialogue box is cropped from the character sprite automatically. Add \"bust\" to a dialogue for a large standing picture; a different picture per line changes the expression.",
+  "【引擎導覽】湖上的小島有寶箱：面向小船按確認坐上去，在水上移動，往岸邊走就會下船。": "[Engine Tour] The island in the lake has a chest. Face the boat and press Confirm to get in, move on the water, and walk toward the shore to get off.",
+  "小船": "Boat"
 }

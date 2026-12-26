@@ -1023,6 +1023,7 @@ fn describe_block(b: &Block) -> String {
         Block::Inn(b) => format!("inn {} 金幣", b.inn),
         Block::Sign(b) => format!("sign 「{}」", b.sign.replace('\n', " ")),
         Block::SavePoint(_) => "save_point".to_string(),
+        Block::Vehicle(v) => format!("vehicle {}（{}）", v.vehicle, v.on_tiles().join("、")),
     }
 }
 

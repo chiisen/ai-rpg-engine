@@ -368,6 +368,23 @@ impl Bot {
         if let Some(i) = self.go(e, &here, &primary, &sig) {
             return Some(i);
         }
+        // 走不到的目標：坐載具到得了的話就坐上去
+        if !primary.is_empty() && e.state.riding.is_none() {
+            let goals: BTreeSet<(i32, i32)> = primary
+                .iter()
+                .flat_map(|t| t.stand.iter())
+                .filter(|n| n.0 == e.state.map)
+                .map(|n| (n.1, n.2))
+                .collect();
+            let boats: Vec<Target> = vehicle_targets(e)
+                .into_iter()
+                .filter(|(_, from, on)| boat_reaches(e, *from, on, |c| goals.contains(&c)))
+                .map(|(t, _, _)| t)
+                .collect();
+            if let Some(i) = self.go(e, &here, &boats, &sig) {
+                return Some(i);
+            }
+        }
         // 刷怪：任務要打的怪
         let grind = grind_cells(e);
         if !grind.is_empty() {
@@ -384,7 +401,20 @@ impl Bot {
             }
         }
         // 狀態變了以後，再去聽聽 NPC 有沒有新的話
-        self.go(e, &here, &later, &sig)
+        if let Some(i) = self.go(e, &here, &later, &sig) {
+            return Some(i);
+        }
+        // 困在島上之類：坐載具去走不到的陸地
+        if e.state.riding.is_none() {
+            let region = land_region(e, &here);
+            let boats: Vec<Target> = vehicle_targets(e)
+                .into_iter()
+                .filter(|(_, from, on)| boat_reaches(e, *from, on, |c| !region.contains(&c)))
+                .map(|(t, _, _)| t)
+                .collect();
+            return self.go(e, &here, &boats, &sig);
+        }
+        None
     }
 
     /// 走向第一個走得到的目標；已經站在前面就轉向並按確認。
@@ -656,6 +686,89 @@ fn signature(e: &Engine) -> String {
 }
 
 /// 實例四周可以站的格子。
+/// 目前地圖上能坐的載具：（面向它按確認的目標、載具位置、能走的圖塊）。
+fn vehicle_targets(e: &Engine) -> Vec<(Target, (i32, i32), Vec<String>)> {
+    let mid = e.state.map.clone();
+    e.map()
+        .instances
+        .iter()
+        .filter_map(|i| match &i.kind {
+            InstanceKind::Vehicle(v) if e.check(&v.board_when) => {
+                let (x, y) = e.inst_pos(i);
+                let on = v.on_tiles().iter().map(|t| t.to_string()).collect();
+                Some((
+                    Target {
+                        stand: stand_cells(e, &mid, x, y),
+                        face: Some((x, y)),
+                        key: None,
+                    },
+                    (x, y),
+                    on,
+                ))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// 不坐載具，在目前地圖上走得到的格子。
+fn land_region(e: &Engine, here: &Node) -> BTreeSet<(i32, i32)> {
+    let m = e.map();
+    let mut seen = BTreeSet::from([(here.1, here.2)]);
+    let mut q = VecDeque::from([(here.1, here.2)]);
+    while let Some((x, y)) = q.pop_front() {
+        for (dx, dy) in [(0, 1), (0, -1), (1, 0), (-1, 0)] {
+            let n = (x + dx, y + dy);
+            if m.in_bounds(n.0, n.1)
+                && !seen.contains(&n)
+                && e.cell_walkable_static(n.0, n.1)
+                && walkable_node(e, &e.state.map, n.0, n.1)
+            {
+                seen.insert(n);
+                q.push_back(n);
+            }
+        }
+    }
+    seen
+}
+
+/// 從載具出發（水上隨便開、上岸後只能走陸地），到不到得了符合 is_goal 的陸地格子。
+fn boat_reaches(
+    e: &Engine,
+    from: (i32, i32),
+    on: &[String],
+    is_goal: impl Fn((i32, i32)) -> bool,
+) -> bool {
+    let m = e.map();
+    let mid = &e.state.map;
+    let water = |x: i32, y: i32| m.tile(x, y).is_some_and(|t| on.iter().any(|o| o == t));
+    let mut seen = BTreeSet::from([from]);
+    let mut q = VecDeque::from([from]);
+    while let Some((x, y)) = q.pop_front() {
+        let on_water = water(x, y);
+        for (dx, dy) in [(0, 1), (0, -1), (1, 0), (-1, 0)] {
+            let n = (x + dx, y + dy);
+            if !m.in_bounds(n.0, n.1) || seen.contains(&n) {
+                continue;
+            }
+            let ok = if water(n.0, n.1) {
+                on_water && e.instances_at(m, n.0, n.1).is_empty()
+            } else {
+                walkable_node(e, mid, n.0, n.1)
+            };
+            if !ok {
+                continue;
+            }
+            if !water(n.0, n.1) && is_goal(n) {
+                return true;
+            }
+            seen.insert(n);
+            q.push_back(n);
+        }
+    }
+    false
+}
+
 fn stand_cells(e: &Engine, map: &str, x: i32, y: i32) -> Vec<Node> {
     [(0, 1), (0, -1), (1, 0), (-1, 0)]
         .iter()
@@ -744,6 +857,14 @@ fn route_set(e: &Engine, start: &Node, is_goal: impl Fn(&Node) -> bool) -> Optio
         let m = &e.game.maps[&cur.0];
         for (inp, dx, dy) in dirs {
             let (nx, ny) = (cur.1 + dx, cur.2 + dy);
+            let riding = e.state.riding.is_some();
+            // 坐船時：不能開出地圖，下了船也不能再回到水上
+            if riding
+                && (!m.in_bounds(nx, ny)
+                    || (e.cell_walkable_static(cur.1, cur.2) && !e.cell_walkable_static(nx, ny)))
+            {
+                continue;
+            }
             let next: Option<Node> = if !m.in_bounds(nx, ny) {
                 e.neighbor_target(&cur.0, nx, ny)
             } else if e.passable_on(&cur.0, nx, ny) {

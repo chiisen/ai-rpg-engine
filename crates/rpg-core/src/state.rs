@@ -112,6 +112,9 @@ pub struct SaveState {
     /// 主角以外的隊員（v2）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub party: Vec<Member>,
+    /// 正在坐的載具 ID（v0.8.8）；坐著時載具跟著主角。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub riding: Option<String>,
 }
 
 impl SaveState {

@@ -35,6 +35,7 @@ pub const INSTRUCTIONS: &str = "\
 - 對話：dialogues.json {speaker, lines, choices}；對話框旁自動顯示說話者頭像（從同名角色的圖裁出），portrait 指定圖片或 \"none\"，bust 顯示大張立繪；lines 的物件 {speaker, text, portrait, bust} 每句可換圖（換表情）。
 - 介面外觀：apply_changes 的 kind=ui（project.json 的 ui），可設 colors {text, dim, accent, hp, mp, enemy_hp, exp, panel}（\"#RRGGBB\"）、font_scale（0.8～1.3）、dialogue {position: top／bottom, font_size}、hud {show, position, quest, hints}；不用改程式。
 - 過場劇情：地圖檔的 cutscenes 陣列 [{id, when, once, steps}]，進入地圖時自動播放；指令 move {who, path: \"UUR\"}、face {who, dir}、camera {to: [x, y] 或 who}、fade {to: out／in}、wait {seconds}，加上 say 等一般指令。
+- 載具：legend 寫 {\"vehicle\": ID, \"name\", \"on\": [\"water\"], \"board_when\", \"blocked_text\", \"sprite\"}，玩家面向它按確認坐上去，只能在 on 列的圖塊上移動，往陸地走就下船、船留在原地；字元底下的圖塊預設是 on 的第一個（通常 water）。用來做只有坐船到得了的小島。
 - 隊伍：project.json 的 companions 定義夥伴，指令 join_party／leave_party 加入或離開（最多 4 人）。
 - 同一批 changes 裡的順序不重要，引擎驗證的是合併後的結果。
 - 不確定欄位時用 get_schema 取得該種類的 JSON Schema。";

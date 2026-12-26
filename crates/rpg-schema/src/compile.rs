@@ -27,6 +27,7 @@ pub enum InstanceKind {
     Inn(InnBlock),
     Sign(SignBlock),
     SavePoint(SavePointBlock),
+    Vehicle(VehicleBlock),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -208,6 +209,9 @@ fn compile_map(m: &MapDef) -> CompiledMap {
                             b.id.clone().unwrap_or(auto_id),
                             InstanceKind::SavePoint(b.clone()),
                         )),
+                        Block::Vehicle(b) => {
+                            Some((b.vehicle.clone(), InstanceKind::Vehicle(b.clone())))
+                        }
                     };
                     if let Some((id, kind)) = kind {
                         instances.push(Instance { id, x, y, kind });
