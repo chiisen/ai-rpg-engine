@@ -1,6 +1,6 @@
 # 專案規格書：AI 優先的 2D RPG 引擎與 MCP Server（Rust 版）
 
-> 版本：v0.3（2026-12-26，對齊 v0.1 實作）
+> 版本：v0.4（2026-12-26，對齊 v0.2 實作：無縫相鄰、自動圖塊、商店／旅館／告示牌／存檔點、反向引用）
 > 本文件給 AI Coding Agent（Claude Code、OpenCode、Codex、Cursor 等）與開發者閱讀。請依「第 10 節 開發階段」逐階段實作，每階段通過驗收再進下一階段。
 
 ---
@@ -140,7 +140,7 @@ game_data/
 | `player.level` | 1 | |
 | `growth.exp_per_level` | 20 | 升到下一級需要 `exp_per_level × 目前等級` |
 | `growth.hp` / `attack` / `defense` | 10 / 2 / 1 | 每升一級增加的數值，升級時補滿 HP |
-| `tiles` | `{}` | 自訂圖塊：`{"lava": {"walkable": false, "sprite": "lava"}}` |
+| `tiles` | `{}` | 自訂圖塊：`{"lava": {"walkable": false, "sprite": "lava", "autotile": true}}`；`autotile` 見 4.4 |
 
 ### 4.4 地圖：`maps/{id}.json`
 
@@ -179,6 +179,13 @@ game_data/
 - `legend` 的值是字串時代表圖塊名稱；是物件時代表積木，物件裡必須剛好有一個積木鍵（`npc`、`chest`、`door`…），其值是該積木的主參數。
 - 積木格子底下的地面用積木的 `tile` 欄位，預設為地圖的 `floor`（預設 `grass`）。
 - 移動是上下左右四方向，不能斜走。
+- `neighbors`（選填）：無縫相鄰，`{"north": 地圖, "south": 地圖, "east": 地圖, "west": 地圖}`。玩家走出某一邊，就進到相鄰地圖對面邊緣的同一列（或同一欄，超出對方大小時取最近的一格）；對面那格不能走時不移動。邊緣要留出可通行的格子當出入口。對方沒有接回來時給 `neighbor_one_way` 警告。
+
+```json
+"neighbors": { "east": "meadow_01" }
+```
+
+- 自動圖塊（Autotile）：`water`、`wall` 和自訂圖塊裡寫 `"autotile": true` 的圖塊，播放器會在它與不同圖塊交界的邊畫出接合邊緣（水是淺色水岸，牆是深色輪廓），凹角也會補上；地圖外緣視為同一種圖塊。AI 只要照常寫 `~`、`#`，不用分邊角圖塊。
 
 內建圖塊：
 
@@ -365,14 +372,28 @@ not_started ──(接受)──▶ active ──(目標全部達成)──▶ r
 | `can_escape` | true | |
 | `on_win` | `[]` | 勝利後的指令 |
 
-### 5.2 第二版之後的積木
+### 5.2 v0.2 新增的 4 個積木（已實作）
+
+```json
+"M": { "shop": ["potion_hp", "leather_armor"], "name": "道具店老闆" },
+"I": { "inn": 10, "name": "旅館老闆娘" },
+"s": { "sign": "東邊的小市集\n往西走回新手村" },
+"V": { "save_point": true }
+```
+
+| 積木 | 主參數 | 其他欄位（選填） | 行為 |
+|---|---|---|---|
+| `shop` | 販賣的道具 ID 陣列 | `name`（預設「商人」）、`sprite`（預設 `npc_merchant`）、`buys`（預設 true） | 面對按確認開商店畫面；價格取道具 `price`，賣出價是一半，價格 0 的道具不能賣；裝備中的最後一件不能賣 |
+| `inn` | 住一晚的價格 | `name`（預設「旅館老闆」）、`sprite`（預設 `npc_innkeeper`） | 詢問「住一晚／不用了」，付錢補滿 HP，錢不夠只提示 |
+| `sign` | 文字，可用 `\n` 換行，可用 `{player}`、`{gold}` | `sprite`（預設 `sign`） | 面對按確認顯示文字 |
+| `save_point` | 固定 `true` | `heal`（預設 true）、`sprite`（預設 `save_crystal`） | 詢問「記錄冒險／離開」，記錄時存檔（桌面版寫 `save_1.json`，可從標題畫面繼續），並補滿 HP |
+
+四個積木都擋路、都可以重複出現、都可加 `id` 與 `tile`。驗證：`shop` 引用的道具要存在且不能是空陣列、`inn` 價格不能是負數、`sign` 不能是空字串（皆為 `unknown_reference` 或 `invalid_value`）。`shop` 販賣的道具算是「拿得到的來源」，不會觸發 `item_no_source`。
+
+### 5.2.1 之後的積木
 
 | 積木 | 說明 |
 |---|---|
-| `shop` | 商店：主參數是道具 ID 陣列，價格取道具 `price` |
-| `inn` | 旅館：主參數是價格，付錢補滿 HP |
-| `sign` | 告示牌：主參數是文字 |
-| `save_point` | 存檔點 |
 | `cutscene` | 演出：依序執行的指令，觸發條件 `on_enter_map` + `when` + `once` |
 | `skill` | 技能：`mp_cost`、`power`、`element` |
 | `party` | 隊伍成員 |
@@ -400,6 +421,8 @@ not_started ──(接受)──▶ active ──(目標全部達成)──▶ r
 | npc | interact 實例；依任務狀態與 `talk` 選對話 |
 | encounter_zone | 每步擲骰，命中則 battle |
 | quest | 在 giver 身上插入任務頁；戰鬥勝利時累計擊倒數 |
+| shop、inn、sign、save_point | interact 實例，各自打開商店畫面或訊息框 |
+| neighbors | 存在編譯後地圖的 `neighbors`，移動超出邊界時查詢 |
 
 ---
 
@@ -463,6 +486,7 @@ not_started ──(接受)──▶ active ──(目標全部達成)──▶ r
 - `item_no_source`：條件或任務需要的道具，在任何寶箱、任務獎勵、掉落、指令裡都拿不到。
 - `enemy_not_encountered`：任務要打倒的怪物不在任何遇敵組合裡。
 - `raw_script_used`：使用了萬用後門。
+- `neighbor_one_way`：A 的 `neighbors` 指向 B，B 對面那一邊沒有接回 A。
 
 缺少圖片素材**永遠不是錯誤**，由播放器產生佔位圖。
 
@@ -510,6 +534,8 @@ pub struct SaveState {
 - **Dialogue**：底部對話框，逐句推進，顯示選項。
 - **Battle**：簡潔回合制畫面。
 - **Menu**：Esc 開啟，顯示狀態、道具（使用消耗品、裝備武器防具）、任務列表。
+- **Message**：告示牌、旅館、存檔點的訊息框，可帶選項。
+- **Shop**：買／賣兩個分頁，左右鍵切換，顯示價格、持有數與道具說明。
 
 ### 9.2 畫面與輸入
 
@@ -547,13 +573,14 @@ rpg-player pack <game_data> -o game.json # 驗證後打包成單一 JSON
 
 ## 10. MCP Server（rpg-mcp）
 
-stdio 傳輸（v0.1 自行實作最小 JSON-RPC 2.0：`initialize`、`tools/list`、`tools/call`、`ping`）。只暴露 7 個高階工具：
+stdio 傳輸（自行實作最小 JSON-RPC 2.0：`initialize`、`tools/list`、`tools/call`、`ping`）。只暴露 8 個高階工具：
 
 | 工具 | 輸入 | 說明 |
 |---|---|---|
 | `init_project` | `project_dir`、`title`（選填） | 建立可玩的範例專案（村長任務、森林、史萊姆），已通過驗證 |
 | `get_summary` | `project_dir` | 回傳精簡索引：每張地圖的大小、legend 字母與積木、所有 ID 清單、任務目標、驗證錯誤與警告數、萬用後門使用次數 |
 | `read_entry` | `project_dir`、`kind`、`id` | 讀單一條目（一張地圖、一段對話、一個任務、一筆道具），回傳精簡 JSON |
+| `find_references` | `project_dir`、`id` | 反向引用：列出這個 ID 被哪些地方用到（例如 `maps.village_01.legend.C.chest`、`quests.q_slime.on_accept[0].item`），以及它定義成什麼（`defined_as`）；改名或刪除前先查。條目自己的 `id` 欄位不算引用 |
 | `apply_changes` | `project_dir`、`changes`、`dry_run`（預設 false） | 批次新增／修改／刪除。先合併全部變更再整體驗證；有錯誤就全部不寫入，回傳錯誤清單；成功時原子寫入（先寫暫存檔再改名） |
 | `validate` | `project_dir` | 全專案驗證，回傳錯誤與警告 |
 | `get_schema` | `kind` | 回傳某種條目的 JSON Schema，AI 寫錯欄位時查 |
@@ -599,6 +626,7 @@ claude mcp add rpg -- rpg-mcp
 3. 村子出口的關卡因為持有鐵劍而打開，走出門進入森林。
 4. 在森林的高草叢遇到綠史萊姆，打倒 3 隻。
 5. 回村跟村長回報，拿到經驗、金錢與藥水，任務完成。
+6. （v0.2）從村子東緣走出去，直接進到「東邊的小市集」：看告示牌、在道具店買賣、住旅館、在存檔點記錄冒險，再往西走回村子。
 
 `rpg-core` 必須有一個無頭測試，用固定亂數種子與模擬輸入跑完上面整條流程。
 
@@ -639,9 +667,10 @@ cargo test --workspace
 | 一 rpg-schema | 完成，19 個測試 |
 | 二 rpg-core | 完成，含整條範例流程的無頭測試 |
 | 三 rpg-player 桌面版 | 完成，Linux 實測；Windows 執行檔為交叉編譯 |
-| 四 WASM | 可編譯，`tools/build_web.sh` 打包；尚未在瀏覽器實測 |
-| 五 rpg-mcp | 完成，含協定與工具測試 |
-| 六 第二版積木 | 未開始 |
+| 四 WASM | 可編譯，`tools/build_web.sh` 打包；Sam 已在瀏覽器實測可玩 |
+| 五 rpg-mcp | 完成，8 個工具，含協定與工具測試 |
+| 六 第二版積木 | shop、inn、sign、save_point 完成（v0.2）；cutscene、skill、party 未開始 |
+| v0.2 追加 | 無縫相鄰 `neighbors`、自動圖塊、`find_references`；範例專案加上東邊的小市集 |
 
 ## 14. 不做的事（第一版）
 

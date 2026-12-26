@@ -205,3 +205,89 @@ fn losing_sends_you_home() {
     assert_eq!(e.state.player.gold, 20);
     assert_eq!(e.state.player.hp, e.state.player.max_hp);
 }
+
+#[test]
+fn market_neighbor_shop_inn_sign_save() {
+    let mut e = engine(7);
+    // 出生點 (7,5)，往東走出村子邊緣
+    walk(&mut e, 13, 5);
+    e.press(Input::Right);
+    assert_eq!(e.state.map, "meadow_01");
+    assert_eq!((e.state.x, e.state.y), (0, 5));
+    assert!(e.last_move.is_some_and(|m| m.seamless));
+    // 往西走回去
+    e.press(Input::Left);
+    assert_eq!(e.state.map, "village_01");
+    assert_eq!((e.state.x, e.state.y), (13, 5));
+    e.press(Input::Right);
+
+    // 告示牌在 (1,4)：站在 (1,5) 面朝上
+    walk(&mut e, 1, 5);
+    e.press(Input::Up);
+    e.press(Input::Confirm);
+    let Mode::Message(m) = &e.mode else {
+        panic!("告示牌沒有打開：{:?}", e.mode)
+    };
+    assert!(m.text.contains("小市集"));
+    e.press(Input::Confirm);
+    assert!(matches!(e.mode, Mode::Explore));
+
+    // 商店在 (4,1)：站 (4,2) 面朝上，買一瓶藥水
+    let gold = e.state.player.gold;
+    walk(&mut e, 4, 2);
+    e.press(Input::Up);
+    e.press(Input::Confirm);
+    assert!(matches!(e.mode, Mode::Shop(_)));
+    let potions = e.item_count("potion_hp");
+    e.press(Input::Confirm);
+    assert_eq!(e.item_count("potion_hp"), potions + 1);
+    let price = e.price_of("potion_hp");
+    assert_eq!(e.state.player.gold, gold - price);
+    // 切到賣出分頁，賣掉一瓶
+    e.press(Input::Right);
+    let list = e.shop_list();
+    let idx = list.iter().position(|r| r.0 == "potion_hp").unwrap();
+    for _ in 0..idx {
+        e.press(Input::Down);
+    }
+    e.press(Input::Confirm);
+    assert_eq!(e.item_count("potion_hp"), potions);
+    assert_eq!(e.state.player.gold, gold - price + price / 2);
+    e.press(Input::Cancel);
+    assert!(matches!(e.mode, Mode::Explore));
+
+    // 旅館在 (9,1)：受傷後住一晚
+    e.state.player.hp = 1;
+    let gold = e.state.player.gold;
+    walk(&mut e, 9, 2);
+    e.press(Input::Up);
+    e.press(Input::Confirm);
+    assert!(matches!(e.mode, Mode::Message(_)));
+    e.press(Input::Confirm);
+    assert_eq!(e.state.player.hp, e.state.player.max_hp);
+    assert_eq!(e.state.player.gold, gold - 10);
+
+    // 存檔點在 (5,6)
+    e.state.player.hp = 1;
+    walk(&mut e, 5, 5);
+    e.press(Input::Down);
+    e.press(Input::Confirm);
+    e.press(Input::Confirm);
+    assert!(e.save_requested);
+    assert_eq!(e.state.player.hp, e.state.player.max_hp);
+}
+
+#[test]
+fn inn_without_gold() {
+    let mut e = engine(1);
+    walk(&mut e, 13, 5);
+    e.press(Input::Right);
+    e.state.player.gold = 3;
+    e.state.player.hp = 1;
+    walk(&mut e, 9, 2);
+    e.press(Input::Up);
+    e.press(Input::Confirm);
+    e.press(Input::Confirm);
+    assert_eq!(e.state.player.hp, 1);
+    assert_eq!(e.state.player.gold, 3);
+}

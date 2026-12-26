@@ -308,6 +308,45 @@ def save(img, folder, name):
     img.save(os.path.join(folder, name + ".png"))
 
 
+SIGN = [
+    "................",
+    "................",
+    "..kkkkkkkkkkkk..",
+    ".knnnnnnnnnnnnk.",
+    ".knyyyyyyyyyynk.",
+    ".knnNNNNNNNNnnk.",
+    ".knyyyyyyyyyynk.",
+    ".knnNNNNNnnnnnk.",
+    ".knnnnnnnnnnnnk.",
+    "..kkkkknnkkkkk..",
+    "......knNk......",
+    "......knNk......",
+    "......knNk......",
+    "......knNk......",
+    ".....kknNkk.....",
+    "....kkkkkkkk....",
+]
+
+SAVE_CRYSTAL = [
+    "................",
+    ".......kk.......",
+    "......kwbk......",
+    ".....kwwbBk.....",
+    "....kwwbbbBk....",
+    "...kwwbbbbbBk...",
+    "...kwbbbbbbBk...",
+    "....kbbbbbBk....",
+    ".....kbbbBk.....",
+    "......kbBk......",
+    ".......kk.......",
+    "................",
+    "....kkkkkkkk....",
+    "...kGGGGGGGGk...",
+    "..kggggggggggk..",
+    "...kkkkkkkkkk...",
+]
+
+
 def main():
     save(grass(), TILES, "grass")
     save(grass_tall(), TILES, "grass_tall")
@@ -334,6 +373,10 @@ def main():
     save(from_art(CHEST_OPEN), SPRITES, "chest_open")
     save(door(), SPRITES, "door")
     save(gate_closed(), SPRITES, "gate_closed")
+    save(from_art(HERO_DOWN, {"b": "n", "B": "N", "y": "y", "h": "k"}), SPRITES, "npc_merchant")
+    save(from_art(HERO_DOWN, {"b": "r", "B": "P", "y": "w", "h": "Y"}), SPRITES, "npc_innkeeper")
+    save(from_art(SIGN), SPRITES, "sign")
+    save(from_art(SAVE_CRYSTAL), SPRITES, "save_crystal")
     print("done")
 
 

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use macroquad::prelude::*;
 use rpg_core::battle::{battle_items, COMMANDS};
-use rpg_core::{BattlePhase, Engine, Facing, Input, Mode};
+use rpg_core::{BattlePhase, Engine, Facing, Input, Mode, ShopTab};
 use rpg_schema::model::QuestState;
 use rpg_schema::{compile, template_project, validate, InstanceKind, Project};
 
@@ -551,7 +551,18 @@ impl App {
                 }
             }
             if let Some(m) = e.last_move.take() {
-                if !m.warped {
+                if m.seamless {
+                    // 走出邊緣進到相鄰地圖：短暫淡入，方向鍵按著可以繼續走
+                    self.anim = None;
+                    self.fade = 0.2;
+                    // 沒有補間動畫，用冷卻維持一步的節奏，免得按住方向鍵一落地就多走一格
+                    self.move_cooldown = MOVE_SECONDS;
+                    crate::log::line(&format!(
+                        "走到相鄰地圖：{} ({}, {})",
+                        e.state.map, e.state.x, e.state.y
+                    ));
+                    break;
+                } else if !m.warped {
                     self.anim = Some(Anim {
                         from: vec2(m.from.0 as f32, m.from.1 as f32),
                         to: vec2(m.to.0 as f32, m.to.1 as f32),
@@ -575,6 +586,30 @@ impl App {
                 self.move_cooldown = 0.12;
             }
         }
+        self.handle_save_point();
+    }
+
+    /// 存檔點要求存檔時寫檔。
+    fn handle_save_point(&mut self) {
+        let Some(e) = &mut self.engine else {
+            return;
+        };
+        if !e.save_requested {
+            return;
+        }
+        e.save_requested = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            match std::fs::write(&self.save_path, e.state.to_json()) {
+                Ok(_) => {
+                    e.toast("冒險已記錄（下次可從標題畫面繼續）");
+                    crate::log::line(&format!("存檔點存檔：{}", self.save_path.display()));
+                }
+                Err(err) => e.toast(format!("存檔失敗：{err}")),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        e.toast("網頁版不能存檔，請用 Windows 版");
     }
 
     // ───────────────────────── 繪圖 ─────────────────────────
@@ -596,6 +631,8 @@ impl App {
                         self.draw_world();
                         self.draw_hud();
                         self.draw_dialogue();
+                        self.draw_message();
+                        self.draw_shop();
                         self.draw_menu();
                     }
                     self.draw_toasts();
@@ -709,6 +746,7 @@ impl App {
         let tiles = e.game.tiles.clone();
         // 圖塊
         let mut draws: Vec<(f32, f32, String, Color)> = Vec::new();
+        let mut edges: Vec<(f32, f32, f32, f32, Color)> = Vec::new();
         for y in 0..m.height {
             for x in 0..m.width {
                 let px = x as f32 * T - cam.x;
@@ -717,7 +755,11 @@ impl App {
                     continue;
                 }
                 let name = m.cells[m.index(x, y)].clone();
-                let sprite = tiles.get(&name).map(|t| t.sprite.clone()).unwrap_or(name);
+                let info = tiles.get(&name);
+                if info.is_some_and(|t| t.autotile) {
+                    edges.extend(autotile_edges(&m, x, y, &name, px, py));
+                }
+                let sprite = info.map(|t| t.sprite.clone()).unwrap_or(name);
                 draws.push((px, py, sprite, WHITE));
             }
         }
@@ -749,6 +791,16 @@ impl App {
                         s.sprite.clone()
                     }
                 }
+                InstanceKind::Shop(b) => {
+                    Some(b.sprite.clone().unwrap_or_else(|| "npc_merchant".into()))
+                }
+                InstanceKind::Inn(b) => {
+                    Some(b.sprite.clone().unwrap_or_else(|| "npc_innkeeper".into()))
+                }
+                InstanceKind::Sign(b) => Some(b.sprite.clone().unwrap_or_else(|| "sign".into())),
+                InstanceKind::SavePoint(b) => {
+                    Some(b.sprite.clone().unwrap_or_else(|| "save_crystal".into()))
+                }
             };
             if let Some(n) = name {
                 actors.push((inst.x as f32 * T - cam.x, inst.y as f32 * T - cam.y, n));
@@ -767,6 +819,9 @@ impl App {
         for (x, y, s, c) in draws {
             let sp = self.assets.get(&s);
             self.ui.sprite(&sp, x, y, T, T, c);
+        }
+        for (x, y, w, h, c) in edges {
+            self.ui.rect(x, y, w, h, c);
         }
         for (x, y, s) in actors {
             let sp = self.assets.get(&s);
@@ -845,7 +900,10 @@ impl App {
         let Some(e) = &self.engine else {
             return;
         };
-        if matches!(e.mode, Mode::Battle(_) | Mode::Dialogue(_)) {
+        if matches!(
+            e.mode,
+            Mode::Battle(_) | Mode::Dialogue(_) | Mode::Message(_)
+        ) {
             return;
         }
         let u = &self.ui;
@@ -914,6 +972,149 @@ impl App {
         }
     }
 
+    fn draw_message(&self) {
+        let Some(e) = &self.engine else {
+            return;
+        };
+        let Mode::Message(v) = &e.mode else {
+            return;
+        };
+        let u = &self.ui;
+        let (x, y, w, h) = (16.0, 254.0, VW - 32.0, 96.0);
+        u.frame(x, y, w, h);
+        if let Some(s) = &v.speaker {
+            let sw = u.measure(s, 15.0) + 20.0;
+            u.frame(x + 10.0, y - 22.0, sw, 24.0);
+            u.text(s, x + 20.0, y - 19.0, 15.0, GOLD);
+        }
+        let mut lines = Vec::new();
+        for part in v.text.split('\n') {
+            lines.extend(u.wrap(part, 17.0, w - 32.0));
+        }
+        for (i, line) in lines.iter().take(3).enumerate() {
+            u.text(line, x + 16.0, y + 14.0 + i as f32 * 25.0, 17.0, INK);
+        }
+        if v.choices.is_empty() {
+            if (self.time * 3.0).sin() > 0.0 {
+                u.text("▼", x + w - 24.0, y + h - 22.0, 13.0, DIM);
+            }
+            return;
+        }
+        let cw = v
+            .choices
+            .iter()
+            .map(|c| u.measure(c, 16.0))
+            .fold(0.0, f32::max)
+            + 48.0;
+        let ch = v.choices.len() as f32 * 26.0 + 14.0;
+        let (cx, cy) = (VW - cw - 20.0, y - ch - 8.0);
+        u.frame(cx, cy, cw, ch);
+        for (i, c) in v.choices.iter().enumerate() {
+            let col = if i == v.cursor { GOLD } else { INK };
+            if i == v.cursor {
+                u.text("▶", cx + 10.0, cy + 8.0 + i as f32 * 26.0, 16.0, GOLD);
+            }
+            u.text(c, cx + 30.0, cy + 8.0 + i as f32 * 26.0, 16.0, col);
+        }
+    }
+
+    fn draw_shop(&self) {
+        let Some(e) = &self.engine else {
+            return;
+        };
+        let Mode::Shop(v) = &e.mode else {
+            return;
+        };
+        let u = &self.ui;
+        u.rect(0.0, 0.0, VW, VH, Color::new(0.0, 0.0, 0.0, 0.45));
+        let (x, y, w, h) = (60.0, 40.0, VW - 120.0, 270.0);
+        u.frame(x, y, w, h);
+        u.text(&v.name, x + 16.0, y + 10.0, 16.0, GOLD);
+        u.text(
+            &format!("金 {}", e.state.player.gold),
+            x + w - 110.0,
+            y + 10.0,
+            15.0,
+            GOLD,
+        );
+        // 分頁
+        let tabs: &[(&str, ShopTab)] = if v.buys {
+            &[("買", ShopTab::Buy), ("賣", ShopTab::Sell)]
+        } else {
+            &[("買", ShopTab::Buy)]
+        };
+        for (i, (label, tab)) in tabs.iter().enumerate() {
+            let tx = x + 140.0 + i as f32 * 60.0;
+            let on = *tab == v.tab;
+            if on {
+                u.rect(
+                    tx - 6.0,
+                    y + 8.0,
+                    40.0,
+                    24.0,
+                    Color::new(1.0, 0.85, 0.4, 0.25),
+                );
+            }
+            u.text(label, tx + 6.0, y + 10.0, 16.0, if on { GOLD } else { DIM });
+        }
+        let list = e.shop_list();
+        if list.is_empty() {
+            let msg = if v.tab == ShopTab::Sell {
+                "沒有可以賣的東西。"
+            } else {
+                "今天沒有東西可賣。"
+            };
+            u.text(msg, x + 40.0, y + 52.0, 14.0, DIM);
+        }
+        let start = v.cursor.saturating_sub(6);
+        for (row, (i, (id, name, price, owned))) in
+            list.iter().enumerate().skip(start).take(7).enumerate()
+        {
+            let ry = y + 48.0 + row as f32 * 26.0;
+            let affordable = v.tab == ShopTab::Sell || e.state.player.gold >= *price;
+            let c = if i == v.cursor {
+                GOLD
+            } else if affordable {
+                INK
+            } else {
+                DIM
+            };
+            if i == v.cursor {
+                u.text("▶", x + 18.0, ry, 15.0, GOLD);
+            }
+            u.text(name, x + 40.0, ry, 15.0, c);
+            u.text(&format!("{price} 金"), x + w - 200.0, ry, 15.0, c);
+            u.text(&format!("持有 {owned}"), x + w - 100.0, ry, 13.0, DIM);
+            let _ = id;
+        }
+        if let Some((id, _, _, _)) = list.get(v.cursor) {
+            if let Some(item) = e.game.project.items.get(id) {
+                // 道具自己有說明就直接用，沒有才用數值組一句
+                let mut desc = item.description.clone();
+                if desc.is_empty() {
+                    let mut parts = Vec::new();
+                    if item.heal > 0 {
+                        parts.push(format!("回復 {} HP", item.heal));
+                    }
+                    if item.attack > 0 {
+                        parts.push(format!("攻擊 +{}", item.attack));
+                    }
+                    if item.defense > 0 {
+                        parts.push(format!("防禦 +{}", item.defense));
+                    }
+                    desc = parts.join("　");
+                }
+                u.text(desc.trim(), x + 16.0, y + h - 28.0, 13.0, DIM);
+            }
+        }
+        let hint = if v.buys {
+            "↑↓ 選擇　←→ 切換買／賣　Enter 確定　Esc 離開"
+        } else {
+            "↑↓ 選擇　Enter 購買　Esc 離開"
+        };
+        u.text(hint, x + 16.0, y + h + 8.0, 12.0, DIM);
+    }
+
     fn draw_menu(&self) {
         let Some(e) = &self.engine else {
             return;
@@ -932,6 +1133,11 @@ impl App {
             .as_deref()
             .map(|w| e.game.item_name(w).to_string())
             .unwrap_or_else(|| "（無）".into());
+        let armor = p
+            .armor
+            .as_deref()
+            .map(|w| e.game.item_name(w).to_string())
+            .unwrap_or_else(|| "（無）".into());
         let rows = [
             format!("等級　{}", p.level),
             format!("HP　　{}/{}", p.hp, p.max_hp),
@@ -940,9 +1146,10 @@ impl App {
             format!("經驗　{}/{}", p.exp, e.exp_to_next()),
             format!("金錢　{}", p.gold),
             format!("武器　{weapon}"),
+            format!("防具　{armor}"),
         ];
         for (i, r) in rows.iter().enumerate() {
-            u.text(r, 34.0, 56.0 + i as f32 * 21.0, 14.0, INK);
+            u.text(r, 34.0, 54.0 + i as f32 * 19.0, 14.0, INK);
         }
         // 道具
         u.frame(232.0, 20.0, 388.0, 190.0);
@@ -1166,6 +1373,58 @@ impl App {
             u.text(&shown, 16.0, 22.0 + i as f32 * 18.0, 12.0, WHITE);
         }
     }
+}
+
+/// 自動圖塊：和不同圖塊相鄰的邊畫一條邊緣，凹角補一點。地圖外當作同一種圖塊。
+fn autotile_edges(
+    m: &rpg_schema::CompiledMap,
+    x: i32,
+    y: i32,
+    name: &str,
+    px: f32,
+    py: f32,
+) -> Vec<(f32, f32, f32, f32, Color)> {
+    let differs = |dx: i32, dy: i32| m.tile(x + dx, y + dy).is_some_and(|t| t != name);
+    let (rim, shade) = if name.contains("water") {
+        (
+            Color::new(0.86, 0.95, 1.0, 0.85),
+            Color::new(0.55, 0.78, 0.92, 0.55),
+        )
+    } else {
+        (
+            Color::new(0.08, 0.08, 0.12, 0.7),
+            Color::new(1.0, 1.0, 1.0, 0.18),
+        )
+    };
+    let b = 3.0;
+    let (up, down, left, right) = (differs(0, -1), differs(0, 1), differs(-1, 0), differs(1, 0));
+    let mut v = Vec::new();
+    if up {
+        v.push((px, py, T, b, rim));
+        v.push((px, py + b, T, 2.0, shade));
+    }
+    if down {
+        v.push((px, py + T - b, T, b, rim));
+    }
+    if left {
+        v.push((px, py, b, T, rim));
+        v.push((px + b, py, 2.0, T, shade));
+    }
+    if right {
+        v.push((px + T - b, py, b, T, rim));
+    }
+    // 凹角：兩邊同種、斜角不同
+    for (dx, dy, cx, cy) in [
+        (-1, -1, px, py),
+        (1, -1, px + T - b, py),
+        (-1, 1, px, py + T - b),
+        (1, 1, px + T - b, py + T - b),
+    ] {
+        if !differs(dx, 0) && !differs(0, dy) && differs(dx, dy) {
+            v.push((cx, cy, b, b, rim));
+        }
+    }
+    v
 }
 
 fn issues_to_lines(issues: &[rpg_schema::Issue]) -> Vec<String> {

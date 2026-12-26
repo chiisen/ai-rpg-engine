@@ -39,6 +39,10 @@ const BUILTIN: &[(&str, &[u8])] = builtin![
     "sprites" / "chest_open",
     "sprites" / "door",
     "sprites" / "gate_closed",
+    "sprites" / "npc_merchant",
+    "sprites" / "npc_innkeeper",
+    "sprites" / "sign",
+    "sprites" / "save_crystal",
 ];
 
 #[derive(Clone)]

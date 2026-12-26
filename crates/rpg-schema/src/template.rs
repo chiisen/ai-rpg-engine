@@ -12,6 +12,10 @@ const TEMPLATE: &[(&str, &str)] = &[
         "maps/forest_01.json",
         include_str!("../template/maps/forest_01.json"),
     ),
+    (
+        "maps/meadow_01.json",
+        include_str!("../template/maps/meadow_01.json"),
+    ),
     ("dialogues.json", include_str!("../template/dialogues.json")),
     ("quests.json", include_str!("../template/quests.json")),
     (

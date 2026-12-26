@@ -9,7 +9,7 @@
     "#T..........T#",
     "#...~~~~.....#",
     "#...~~~~..S..#",
-    "#......@f....#",
+    "#......@f.....",
     "#T.....G....T#",
     "#######D######"
   ],
@@ -25,5 +25,6 @@
     "C": { "chest": "sword_iron" },
     "G": { "gate": "village_exit", "open_when": { "has_item": "sword_iron" }, "blocked_text": "村外很危險，先找把武器吧。（寶箱裡好像有東西）" },
     "D": { "door": "forest_01", "spawn": "from_village" }
-  }
+  },
+  "neighbors": { "east": "meadow_01" }
 }

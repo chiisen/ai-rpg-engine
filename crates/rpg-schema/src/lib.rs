@@ -11,6 +11,7 @@ pub mod compile;
 pub mod issue;
 pub mod model;
 pub mod project;
+pub mod refs;
 pub mod table;
 pub mod template;
 pub mod validate;
@@ -18,6 +19,7 @@ pub mod validate;
 pub use compile::{compile, CompiledGame, CompiledMap, Instance, InstanceKind};
 pub use issue::{Issue, Report};
 pub use project::{Change, Files, Kind, Op, Project};
+pub use refs::find_references;
 pub use template::{template_files, template_project};
 pub use validate::validate;
 

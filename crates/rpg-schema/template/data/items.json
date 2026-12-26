@@ -3,6 +3,7 @@
   "rows": [
     ["potion_hp", "治療藥水", "consumable", 20, 40, null, null, "回復 40 HP"],
     ["sword_iron", "鐵劍", "weapon", 120, null, 8, null, "攻擊 +8"],
-    ["slime_jelly", "史萊姆凝膠", "material", 5, null, null, null, "黏黏的"]
+    ["slime_jelly", "史萊姆凝膠", "material", 5, null, null, null, "黏黏的"],
+    ["leather_armor", "皮甲", "armor", 60, null, null, 3, "防禦 +3"]
   ]
 }

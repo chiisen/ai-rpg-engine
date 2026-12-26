@@ -18,7 +18,10 @@ pub const INSTRUCTIONS: &str = "\
 建議流程：init_project 建立範例 → get_summary 看全貌 → read_entry 讀要改的條目 → apply_changes 批次修改 → launch_preview 開視窗試玩。
 重點：
 - 地圖用 ASCII grid，每個字母在 legend 定義：字串是圖塊（grass、grass_tall、dirt、sand、floor_wood、floor_stone、bridge、wall、water、tree、rock），物件是積木。
-- 地圖積木（物件剛好一個積木鍵）：{\"npc\": id, \"name\", \"talk\": 對話ID}、{\"chest\": 道具ID}、{\"door\": 目標地圖, \"spawn\": 出生點}、{\"spawn\": 名稱}、{\"encounter_zone\": 遇敵ID, \"rate\": 0.1}、{\"gate\": id, \"open_when\": 條件, \"blocked_text\"}、{\"script\": [指令]}。
+- 地圖積木（物件剛好一個積木鍵）：{\"npc\": id, \"name\", \"talk\": 對話ID}、{\"chest\": 道具ID}、{\"door\": 目標地圖, \"spawn\": 出生點}、{\"spawn\": 名稱}、{\"encounter_zone\": 遇敵ID, \"rate\": 0.1}、{\"gate\": id, \"open_when\": 條件, \"blocked_text\"}、{\"script\": [指令]}、{\"shop\": [道具ID], \"name\"}、{\"inn\": 價格}、{\"sign\": 文字}、{\"save_point\": true}。
+- 無縫相鄰：地圖加 \"neighbors\": {\"east\": 地圖ID}，走出東緣就進到那張地圖西緣同一列；對方也要寫 west 接回來。
+- water 和 wall 會自動畫出與鄰格交界的邊緣（autotile），自訂圖塊在 project.json 的 tiles 裡寫 \"autotile\": true 也有同樣效果。
+- 改名或刪除前用 find_references 查有哪些地方用到。
 - 任務（kind=quest）：giver、offer、in_progress、turn_in、objectives [{defeat|collect|talk, count}]、rewards。offer 對話不要有 choices，引擎會自動加接受／拒絕。
 - item、enemy、encounter 可用表格式 {cols, rows} 一次寫多筆。
 - 同一批 changes 裡的順序不重要，引擎驗證的是合併後的結果。
@@ -155,7 +158,7 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         )
         .unwrap();
-        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 7);
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 8);
         let r = handle(&mut s, json!({"jsonrpc": "2.0", "id": 3, "method": "nope"})).unwrap();
         assert_eq!(r["error"]["code"], -32601);
     }
@@ -205,6 +208,25 @@ mod tests {
             .unwrap()
             .iter()
             .any(|d| d == "dlg_y"));
+        // 反向引用
+        let (err, v) = call(
+            &mut s,
+            "find_references",
+            json!({"project_dir": pd, "id": "dlg_y"}),
+        );
+        assert!(!err, "{v}");
+        assert_eq!(v["defined_as"][0], "dialogue");
+        assert_eq!(v["references"][0], "dialogues.dlg_x.choices[0].next");
+        let (_, v) = call(
+            &mut s,
+            "find_references",
+            json!({"project_dir": pd, "id": "potion_hp"}),
+        );
+        let refs = v["references"].as_array().unwrap();
+        assert!(
+            refs.iter().any(|r| r == "maps.meadow_01.legend.M.shop[0]"),
+            "{v}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -181,6 +181,49 @@ impl<'a> Validator<'a> {
         let base = format!("maps/{mid}");
         self.check_id(mid, &base);
         self.check_tile(m.floor(), &format!("{base}.floor"));
+        if let Some(nb) = &m.neighbors {
+            for (side, target) in nb.all() {
+                let np = format!("{base}.neighbors.{side}");
+                self.map_targets.insert(target.clone());
+                match self.p.maps.get(target) {
+                    None => {
+                        let hint = suggest(target, self.p.maps.keys().map(String::as_str));
+                        self.report.error(
+                            Issue::new(
+                                "unknown_reference",
+                                np,
+                                format!("相鄰地圖 {target} 不存在"),
+                            )
+                            .hint(hint),
+                        );
+                    }
+                    Some(t) => {
+                        let back = match side {
+                            "north" => "south",
+                            "south" => "north",
+                            "east" => "west",
+                            _ => "east",
+                        };
+                        let returns = t.neighbors.as_ref().and_then(|n| {
+                            n.all()
+                                .into_iter()
+                                .find(|(s, _)| *s == back)
+                                .map(|(_, m)| m.clone())
+                        });
+                        if returns.as_deref() != Some(mid) {
+                            self.report.warn(
+                                Issue::new(
+                                    "neighbor_one_way",
+                                    np,
+                                    format!("地圖 {target} 的 {back} 沒有接回 {mid}，玩家走過去會回不來"),
+                                )
+                                .hint(format!("在 {target} 加上 \"neighbors\": {{\"{back}\": \"{mid}\"}}")),
+                            );
+                        }
+                    }
+                }
+            }
+        }
         if m.grid.is_empty() {
             self.err("grid_empty", format!("{base}.grid"), "grid 不能是空的");
             return;
@@ -375,6 +418,54 @@ impl<'a> Validator<'a> {
                         )
                         .hint("給 spawn 積木加上可通行的 tile，或改地圖的 floor"),
                     );
+                }
+            }
+            Block::Shop(b) => {
+                if b.shop.is_empty() {
+                    self.err(
+                        "invalid_value",
+                        format!("{path}.shop"),
+                        "商店至少要賣一樣道具",
+                    );
+                }
+                for (i, it) in b.shop.iter().enumerate() {
+                    self.item_sources.insert(it.clone());
+                    self.check_item_ref(it, &format!("{path}.shop[{i}]"));
+                }
+                if let Some(id) = &b.id {
+                    self.check_id(id, &format!("{path}.id"));
+                }
+            }
+            Block::Inn(b) => {
+                if b.inn < 0 {
+                    self.err("invalid_value", format!("{path}.inn"), "旅館價格不能是負數");
+                }
+                if let Some(id) = &b.id {
+                    self.check_id(id, &format!("{path}.id"));
+                }
+            }
+            Block::Sign(b) => {
+                if b.sign.trim().is_empty() {
+                    self.err(
+                        "invalid_value",
+                        format!("{path}.sign"),
+                        "告示牌文字不能是空的",
+                    );
+                }
+                if let Some(id) = &b.id {
+                    self.check_id(id, &format!("{path}.id"));
+                }
+            }
+            Block::SavePoint(b) => {
+                if !b.save_point {
+                    self.report.warn(Issue::new(
+                        "invalid_value",
+                        format!("{path}.save_point"),
+                        "save_point 寫 false 沒有意義；不要存檔點就把這個積木拿掉",
+                    ));
+                }
+                if let Some(id) = &b.id {
+                    self.check_id(id, &format!("{path}.id"));
                 }
             }
             Block::Script(s) => {

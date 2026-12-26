@@ -277,3 +277,43 @@ fn compile_template() {
     assert_eq!(f.zones.len(), 1);
     assert!(f.zone_at.iter().filter(|z| z.is_some()).count() > 20);
 }
+
+#[test]
+fn neighbors_checked() {
+    let mut p = base();
+    p.maps.get_mut("village_01").unwrap().neighbors = Some(Neighbors {
+        east: Some("nowhere".into()),
+        ..Default::default()
+    });
+    assert!(has(&p, "unknown_reference"));
+    let mut p = base();
+    p.maps.get_mut("meadow_01").unwrap().neighbors = None;
+    let r = validate(&p);
+    assert!(r.errors.is_empty(), "{:#?}", r.errors);
+    assert!(r.warnings.iter().any(|w| w.code == "neighbor_one_way"));
+}
+
+#[test]
+fn new_blocks_checked() {
+    let mut p = base();
+    if let Some(LegendEntry::Block(Block::Shop(s))) =
+        p.maps.get_mut("meadow_01").unwrap().legend.get_mut("M")
+    {
+        s.shop.push("magic_wand".into());
+    }
+    assert!(has(&p, "unknown_reference"));
+    let mut p = base();
+    if let Some(LegendEntry::Block(Block::Sign(s))) =
+        p.maps.get_mut("meadow_01").unwrap().legend.get_mut("s")
+    {
+        s.sign = " ".into();
+    }
+    assert!(has(&p, "invalid_value"));
+    let mut p = base();
+    if let Some(LegendEntry::Block(Block::Inn(s))) =
+        p.maps.get_mut("meadow_01").unwrap().legend.get_mut("I")
+    {
+        s.inn = -1;
+    }
+    assert!(has(&p, "invalid_value"));
+}

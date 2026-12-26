@@ -70,12 +70,49 @@ pub struct MenuState {
     pub cursor: usize,
 }
 
+/// 簡單訊息框（告示牌、旅館、存檔點）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct MessageView {
+    pub speaker: Option<String>,
+    pub text: String,
+    /// 空的就是單純訊息，按確認關閉。
+    pub choices: Vec<String>,
+    pub cursor: usize,
+    pub on_yes: MessageAction,
+}
+
+/// 訊息框選第一個選項時要做的事。
+#[derive(Debug, Clone, PartialEq)]
+pub enum MessageAction {
+    None,
+    Inn { price: i64 },
+    Save { heal: bool },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShopTab {
+    Buy,
+    Sell,
+}
+
+/// 商店畫面。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShopView {
+    pub name: String,
+    pub goods: Vec<String>,
+    pub buys: bool,
+    pub tab: ShopTab,
+    pub cursor: usize,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mode {
     Explore,
     Dialogue(DialogueView),
     Battle(Box<Battle>),
     Menu(MenuState),
+    Message(MessageView),
+    Shop(ShopView),
 }
 
 /// 佇列裡的動作：一般指令或引擎內部動作。
@@ -93,6 +130,8 @@ pub struct Move {
     pub to: (i32, i32),
     /// 移動後換了地圖。
     pub warped: bool,
+    /// 走出地圖邊緣進到相鄰地圖（不是傳送）。
+    pub seamless: bool,
 }
 
 pub struct Engine {
@@ -102,6 +141,8 @@ pub struct Engine {
     pub toasts: Vec<Toast>,
     /// 最近一次移動，播放器讀取後可清掉。
     pub last_move: Option<Move>,
+    /// 玩家在存檔點選了記錄；播放器寫檔後清掉。
+    pub save_requested: bool,
     queue: VecDeque<Action>,
     rng: Rng,
 }
@@ -154,6 +195,7 @@ impl Engine {
             mode: Mode::Explore,
             toasts: Vec::new(),
             last_move: None,
+            save_requested: false,
             queue: VecDeque::new(),
             rng: Rng::new(seed),
         }
@@ -437,6 +479,8 @@ impl Engine {
             Mode::Dialogue(_) => self.dialogue_input(input),
             Mode::Battle(_) => self.battle_input(input),
             Mode::Menu(_) => self.menu_input(input),
+            Mode::Message(_) => self.message_input(input),
+            Mode::Shop(_) => self.shop_input(input),
         }
         self.pump();
     }
@@ -478,7 +522,11 @@ impl Engine {
         for inst in self.map().instance_at(x, y) {
             match &inst.kind {
                 InstanceKind::Npc(n) if n.solid => return Some(None),
-                InstanceKind::Chest(_) => return Some(None),
+                InstanceKind::Chest(_)
+                | InstanceKind::Shop(_)
+                | InstanceKind::Inn(_)
+                | InstanceKind::Sign(_)
+                | InstanceKind::SavePoint(_) => return Some(None),
                 InstanceKind::Gate(g) if !self.check(&g.open_when) => {
                     return Some(Some(
                         g.blocked_text
@@ -513,6 +561,11 @@ impl Engine {
     }
 
     fn try_move(&mut self, x: i32, y: i32) {
+        let (w, h) = (self.map().width, self.map().height);
+        if x < 0 || y < 0 || x >= w || y >= h {
+            self.try_neighbor(x, y);
+            return;
+        }
         if !self.cell_walkable_static(x, y) {
             return;
         }
@@ -530,8 +583,58 @@ impl Engine {
             from,
             to: (x, y),
             warped: false,
+            seamless: false,
         });
         self.on_enter(x, y);
+    }
+
+    /// 走出地圖邊緣：有相鄰地圖就進去，出現在對面邊緣的同一列（或同一欄）。
+    fn try_neighbor(&mut self, x: i32, y: i32) {
+        let m = self.map();
+        let nb = &m.neighbors;
+        let target = if x < 0 {
+            nb.west.clone()
+        } else if x >= m.width {
+            nb.east.clone()
+        } else if y < 0 {
+            nb.north.clone()
+        } else {
+            nb.south.clone()
+        };
+        let Some(target) = target else {
+            return;
+        };
+        let Some(t) = self.game.maps.get(&target) else {
+            return;
+        };
+        let (tw, th) = (t.width, t.height);
+        let (nx, ny) = if x < 0 {
+            (tw - 1, y.min(th - 1))
+        } else if x >= m.width {
+            (0, y.min(th - 1))
+        } else if y < 0 {
+            (x.min(tw - 1), th - 1)
+        } else {
+            (x.min(tw - 1), 0)
+        };
+        let from = (self.state.x, self.state.y);
+        let old_map = std::mem::replace(&mut self.state.map, target);
+        if !self.passable(nx, ny) {
+            self.state.map = old_map;
+            return;
+        }
+        self.state.x = nx;
+        self.state.y = ny;
+        self.state.steps += 1;
+        self.last_move = Some(Move {
+            from,
+            to: (nx, ny),
+            warped: true,
+            seamless: true,
+        });
+        let name = self.map().name.clone();
+        self.toast(name);
+        self.on_enter(nx, ny);
     }
 
     fn on_enter(&mut self, x: i32, y: i32) {
@@ -602,6 +705,55 @@ impl Engine {
                         self.toast(msg);
                         self.refresh_quests(true);
                     }
+                    return;
+                }
+                InstanceKind::Shop(b) => {
+                    self.mode = Mode::Shop(ShopView {
+                        name: b.name.clone().unwrap_or_else(|| "商人".into()),
+                        goods: b.shop.clone(),
+                        buys: b.buys,
+                        tab: ShopTab::Buy,
+                        cursor: 0,
+                    });
+                    return;
+                }
+                InstanceKind::Inn(b) => {
+                    let text = format!(
+                        "歡迎光臨！住一晚 {} 金幣，HP 會全部恢復。要休息嗎？（你有 {} 金幣）",
+                        b.inn, self.state.player.gold
+                    );
+                    self.mode = Mode::Message(MessageView {
+                        speaker: Some(b.name.clone().unwrap_or_else(|| "旅館老闆".into())),
+                        text,
+                        choices: vec!["住一晚".into(), "不用了".into()],
+                        cursor: 0,
+                        on_yes: MessageAction::Inn { price: b.inn },
+                    });
+                    return;
+                }
+                InstanceKind::Sign(b) => {
+                    self.mode = Mode::Message(MessageView {
+                        speaker: None,
+                        text: self.format(&b.sign),
+                        choices: Vec::new(),
+                        cursor: 0,
+                        on_yes: MessageAction::None,
+                    });
+                    return;
+                }
+                InstanceKind::SavePoint(b) => {
+                    let text = if b.heal {
+                        "藍色的水晶發出溫暖的光。要記錄冒險嗎？（HP 也會恢復）"
+                    } else {
+                        "藍色的水晶發出溫暖的光。要記錄冒險嗎？"
+                    };
+                    self.mode = Mode::Message(MessageView {
+                        speaker: None,
+                        text: text.into(),
+                        choices: vec!["記錄冒險".into(), "離開".into()],
+                        cursor: 0,
+                        on_yes: MessageAction::Save { heal: b.heal },
+                    });
                     return;
                 }
                 InstanceKind::Gate(g) if !self.check(&g.open_when) => {
@@ -998,6 +1150,7 @@ impl Engine {
             from,
             to: (x, y),
             warped: true,
+            seamless: false,
         });
         let name = self.map().name.clone();
         self.toast(name);
@@ -1023,6 +1176,154 @@ impl Engine {
             msgs.push(format!("{}升到了 {} 級！", p.name, p.level));
         }
         msgs
+    }
+
+    // ───────────────────────── 訊息框 ─────────────────────────
+
+    fn message_input(&mut self, input: Input) {
+        let Mode::Message(m) = &mut self.mode else {
+            return;
+        };
+        let n = m.choices.len();
+        match input {
+            Input::Up | Input::Left if n > 0 => m.cursor = (m.cursor + n - 1) % n,
+            Input::Down | Input::Right if n > 0 => m.cursor = (m.cursor + 1) % n,
+            Input::Cancel => self.mode = Mode::Explore,
+            Input::Confirm => {
+                let yes = n > 0 && m.cursor == 0;
+                let action = m.on_yes.clone();
+                self.mode = Mode::Explore;
+                if yes {
+                    self.message_yes(action);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn message_yes(&mut self, action: MessageAction) {
+        match action {
+            MessageAction::None => {}
+            MessageAction::Inn { price } => {
+                if self.state.player.gold < price {
+                    self.toast("金幣不夠。");
+                    return;
+                }
+                self.state.player.gold -= price;
+                self.state.player.hp = self.state.player.max_hp;
+                self.toast("好好睡了一覺，HP 全部恢復了！");
+            }
+            MessageAction::Save { heal } => {
+                if heal {
+                    self.state.player.hp = self.state.player.max_hp;
+                }
+                self.save_requested = true;
+            }
+        }
+    }
+
+    // ───────────────────────── 商店 ─────────────────────────
+
+    /// 道具的售價（買價）。
+    pub fn price_of(&self, id: &str) -> i64 {
+        self.game.project.items.get(id).map_or(0, |i| i.price)
+    }
+
+    /// 賣給商店的價格：買價的一半。
+    pub fn sell_price_of(&self, id: &str) -> i64 {
+        self.price_of(id) / 2
+    }
+
+    /// 商店目前分頁的清單：(道具 ID, 名稱, 價格, 持有數)。
+    pub fn shop_list(&self) -> Vec<(String, String, i64, u32)> {
+        let Mode::Shop(v) = &self.mode else {
+            return Vec::new();
+        };
+        match v.tab {
+            ShopTab::Buy => v
+                .goods
+                .iter()
+                .map(|id| {
+                    (
+                        id.clone(),
+                        self.game.item_name(id).to_string(),
+                        self.price_of(id),
+                        self.item_count(id),
+                    )
+                })
+                .collect(),
+            ShopTab::Sell => self
+                .state
+                .inventory
+                .iter()
+                .filter(|(id, n)| **n > 0 && self.sell_price_of(id) > 0)
+                .map(|(id, n)| {
+                    (
+                        id.clone(),
+                        self.game.item_name(id).to_string(),
+                        self.sell_price_of(id),
+                        *n,
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    fn shop_input(&mut self, input: Input) {
+        let list = self.shop_list();
+        let Mode::Shop(v) = &mut self.mode else {
+            return;
+        };
+        let n = list.len();
+        match input {
+            Input::Cancel => self.mode = Mode::Explore,
+            Input::Up if n > 0 => v.cursor = (v.cursor + n - 1) % n,
+            Input::Down if n > 0 => v.cursor = (v.cursor + 1) % n,
+            Input::Left | Input::Right if v.buys => {
+                v.tab = match v.tab {
+                    ShopTab::Buy => ShopTab::Sell,
+                    ShopTab::Sell => ShopTab::Buy,
+                };
+                v.cursor = 0;
+            }
+            Input::Confirm => {
+                let tab = v.tab;
+                let Some((id, name, price, _)) = list.get(v.cursor).cloned() else {
+                    return;
+                };
+                match tab {
+                    ShopTab::Buy => {
+                        if self.state.player.gold < price {
+                            self.toast("金幣不夠。");
+                            return;
+                        }
+                        self.state.player.gold -= price;
+                        self.add_item(&id, 1);
+                        self.toast(format!("買了【{name}】。"));
+                        self.refresh_quests(true);
+                    }
+                    ShopTab::Sell => {
+                        let p = &mut self.state.player;
+                        let equipped = p.weapon.as_deref() == Some(id.as_str())
+                            || p.armor.as_deref() == Some(id.as_str());
+                        if equipped && self.item_count(&id) <= 1 {
+                            self.toast("裝備中的東西不能賣。");
+                            return;
+                        }
+                        self.remove_item(&id, 1);
+                        self.state.player.gold += price;
+                        self.toast(format!("賣掉了【{name}】，得到 {price} 金幣。"));
+                        let len = self.shop_list().len();
+                        if let Mode::Shop(v) = &mut self.mode {
+                            if v.cursor >= len {
+                                v.cursor = len.saturating_sub(1);
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     // ───────────────────────── 選單 ─────────────────────────

@@ -1,4 +1,4 @@
-//! MCP 工具：init_project、get_summary、read_entry、apply_changes、validate、get_schema、launch_preview。
+//! MCP 工具：init_project、get_summary、read_entry、find_references、apply_changes、validate、get_schema、launch_preview。
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -32,6 +32,14 @@ struct InitArgs {
     /// 遊戲標題（選填）。
     #[serde(default)]
     title: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RefArgs {
+    project_dir: String,
+    /// 要查的 ID：道具、NPC、對話、任務、地圖、怪物、遇敵、出生點、旗標都可以。
+    id: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -88,6 +96,11 @@ pub fn list() -> Vec<Value> {
             "inputSchema": schema::<ReadArgs>(),
         }),
         json!({
+            "name": "find_references",
+            "description": "反向引用：列出某個 ID 在專案裡被哪些地方用到（地圖積木、任務、對話、條件、指令等），改名或刪除前先查。回傳 defined_as（這個 ID 定義成什麼）和 references（引用位置路徑）。",
+            "inputSchema": schema::<RefArgs>(),
+        }),
+        json!({
             "name": "apply_changes",
             "description": "批次新增／修改／刪除。先合併所有變更再整體驗證，有錯就全部不寫並回傳錯誤（含位置與修正提示）；成功只回傳改了什麼和警告。\
         範例：{\"op\":\"upsert\",\"kind\":\"map\",\"data\":{\"id\":\"cave_01\",\"grid\":[\"#v#\",\"#D#\"],\"legend\":{\"#\":\"rock\",\"v\":{\"spawn\":\"default\",\"tile\":\"floor_stone\"},\"D\":{\"door\":\"forest_01\",\"spawn\":\"from_village\",\"tile\":\"floor_stone\"}}}}；\
@@ -133,6 +146,22 @@ pub fn call(state: &mut State, name: &str, args: Value) -> Result<Value, Value> 
             let a: ReadArgs = parse(args)?;
             let (_, p) = load(&a.project_dir)?;
             read_entry(&p, a.kind, a.id.as_deref())
+        }
+        "find_references" => {
+            let a: RefArgs = parse(args)?;
+            let (_, p) = load(&a.project_dir)?;
+            let refs = rpg_schema::find_references(&p, &a.id);
+            let defined = rpg_schema::refs::defined_as(&p, &a.id);
+            let note = if refs.is_empty() && defined.is_empty() {
+                Some("專案裡找不到這個 ID")
+            } else if refs.is_empty() {
+                Some("沒有任何地方引用它，可以安全刪除")
+            } else {
+                None
+            };
+            Ok(
+                json!({"id": a.id, "defined_as": defined, "count": refs.len(), "references": refs, "note": note}),
+            )
         }
         "apply_changes" => {
             let a: ApplyArgs = parse(args)?;
@@ -276,6 +305,10 @@ fn describe_block(b: &Block) -> String {
         Block::Gate(g) => format!("gate {}", g.gate),
         Block::Spawn(s) => format!("spawn {}", s.spawn),
         Block::Script(s) => format!("script（{} 個指令）", s.script.len()),
+        Block::Shop(b) => format!("shop {}", b.shop.join("、")),
+        Block::Inn(b) => format!("inn {} 金幣", b.inn),
+        Block::Sign(b) => format!("sign 「{}」", b.sign.replace('\n', " ")),
+        Block::SavePoint(_) => "save_point".to_string(),
     }
 }
 
@@ -302,6 +335,7 @@ pub fn summary(p: &Project) -> Value {
                 "id": m.id,
                 "name": m.name,
                 "size": format!("{w}x{}", m.grid.len()),
+                "neighbors": m.neighbors,
                 "tiles": tiles,
                 "blocks": blocks,
             })

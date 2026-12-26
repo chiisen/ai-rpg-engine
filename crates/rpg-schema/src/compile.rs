@@ -12,6 +12,8 @@ use crate::project::Project;
 pub struct TileInfo {
     pub walkable: bool,
     pub sprite: String,
+    /// 與不同圖塊交界處自動畫邊緣。
+    pub autotile: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -21,6 +23,10 @@ pub enum InstanceKind {
     Door(DoorBlock),
     Gate(GateBlock),
     Script(ScriptBlock),
+    Shop(ShopBlock),
+    Inn(InnBlock),
+    Sign(SignBlock),
+    SavePoint(SavePointBlock),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -51,6 +57,8 @@ pub struct CompiledMap {
     /// 每格屬於哪個遇敵區。
     pub zone_at: Vec<Option<usize>>,
     pub zones: Vec<Zone>,
+    /// 無縫相鄰的地圖。
+    pub neighbors: Neighbors,
 }
 
 impl CompiledMap {
@@ -102,6 +110,7 @@ pub fn compile(p: &Project) -> CompiledGame {
                 TileInfo {
                     walkable: *w,
                     sprite: n.to_string(),
+                    autotile: BUILTIN_AUTOTILES.contains(n),
                 },
             )
         })
@@ -112,6 +121,7 @@ pub fn compile(p: &Project) -> CompiledGame {
             TileInfo {
                 walkable: t.walkable,
                 sprite: t.sprite.clone().unwrap_or_else(|| n.clone()),
+                autotile: t.autotile,
             },
         );
     }
@@ -182,6 +192,22 @@ fn compile_map(m: &MapDef) -> CompiledMap {
                             s.id.clone().unwrap_or(auto_id),
                             InstanceKind::Script(s.clone()),
                         )),
+                        Block::Shop(b) => Some((
+                            b.id.clone().unwrap_or(auto_id),
+                            InstanceKind::Shop(b.clone()),
+                        )),
+                        Block::Inn(b) => Some((
+                            b.id.clone().unwrap_or(auto_id),
+                            InstanceKind::Inn(b.clone()),
+                        )),
+                        Block::Sign(b) => Some((
+                            b.id.clone().unwrap_or(auto_id),
+                            InstanceKind::Sign(b.clone()),
+                        )),
+                        Block::SavePoint(b) => Some((
+                            b.id.clone().unwrap_or(auto_id),
+                            InstanceKind::SavePoint(b.clone()),
+                        )),
                     };
                     if let Some((id, kind)) = kind {
                         instances.push(Instance { id, x, y, kind });
@@ -200,5 +226,6 @@ fn compile_map(m: &MapDef) -> CompiledMap {
         instances,
         zone_at,
         zones,
+        neighbors: m.neighbors.clone().unwrap_or_default(),
     }
 }

@@ -9,12 +9,15 @@ AI 透過 MCP 工具用「積木」（NPC、寶箱、門、遇敵區、關卡、
 | ![標題](docs/screenshots/title.png) | ![村莊](docs/screenshots/village.png) | ![戰鬥](docs/screenshots/battle.png) |
 | **對話** | **選單** | **AI 透過 MCP 加 NPC，視窗自動熱重載** |
 | ![對話](docs/screenshots/dialogue.png) | ![選單](docs/screenshots/menu.png) | ![熱重載](docs/screenshots/hot_reload.png) |
+| **小市集（無縫相鄰、自動圖塊）** | **商店** | **存檔點** |
+| ![小市集](docs/screenshots/market.png) | ![商店](docs/screenshots/shop.png) | ![存檔點](docs/screenshots/save_point.png) |
 
 ## 三步開始玩（Windows）
 
 1. 取得 `ai-rpg-engine-windows-x64.zip`（或照下方「從原始碼編譯」自己編），解壓縮到任何資料夾，例如 `D:\tools\ai-rpg-engine`。
 2. 雙擊 `rpg-player.exe`，就會開啟內建範例遊戲「史萊姆討伐」。
 3. 跟村長說話接任務 → 開寶箱拿鐵劍並在選單裝備 → 出村到森林打 3 隻史萊姆 → 回村回報。
+4. 從村子東邊的缺口走出去，會直接走進「東邊的小市集」：道具店可以買賣、旅館可以補血、藍色水晶可以存檔。
 
 操作：方向鍵／WASD 移動，Space／Enter／Z 調查與確認，Esc／X 選單與取消，F5 存檔，F9 讀檔。手機或觸控螢幕會自動出現虛擬按鍵。
 
@@ -43,6 +46,24 @@ claude mcp add rpg -- D:\tools\ai-rpg-engine\rpg-mcp.exe
 
 AI 每次寫入，開著的遊戲視窗會自動熱重載；有錯誤時不會寫入，AI 會拿到錯誤位置與修正提示。
 
+### 積木一覽
+
+| 積木 | 寫法 |
+|---|---|
+| NPC | `{ "npc": "elder", "name": "村長", "talk": "dlg_elder" }` |
+| 寶箱 | `{ "chest": "sword_iron" }` |
+| 門 | `{ "door": "forest_01", "spawn": "from_village" }` |
+| 出生點 | `{ "spawn": "default" }` |
+| 遇敵區 | `{ "encounter_zone": "enc_forest_slime", "rate": 0.15 }` |
+| 關卡 | `{ "gate": "village_exit", "open_when": { "has_item": "sword_iron" } }` |
+| 商店 | `{ "shop": ["potion_hp", "leather_armor"], "name": "道具店老闆" }` |
+| 旅館 | `{ "inn": 10 }` |
+| 告示牌 | `{ "sign": "往西走回新手村" }` |
+| 存檔點 | `{ "save_point": true }` |
+| 萬用後門 | `{ "script": [{ "cmd": "toast", "text": "……" }] }` |
+
+地圖還可以寫 `"neighbors": { "east": "meadow_01" }`，走出地圖邊緣就直接進到隔壁地圖，不用放門。水（`~`）和牆（`#`）的邊緣會自動畫出接合的樣子。
+
 ### MCP 工具
 
 | 工具 | 用途 |
@@ -50,6 +71,7 @@ AI 每次寫入，開著的遊戲視窗會自動熱重載；有錯誤時不會�
 | `init_project` | 建立可玩的範例專案 |
 | `get_summary` | 精簡索引：地圖、積木、ID 清單、任務、錯誤數 |
 | `read_entry` | 讀單一條目（地圖、對話、任務、道具……） |
+| `find_references` | 反向引用：某個 ID 被哪些地方用到，改名或刪除前先查 |
 | `apply_changes` | 批次新增／修改／刪除；合併後整體驗證，有錯全部不寫 |
 | `validate` | 全專案驗證 |
 | `get_schema` | 取得某種條目的 JSON Schema |

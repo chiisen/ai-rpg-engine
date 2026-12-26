@@ -1,0 +1,132 @@
+//! 反向引用：找出專案裡哪些地方用到某個 ID。
+
+use serde_json::{Map, Value};
+
+use crate::project::Project;
+
+/// 把專案攤成一棵 JSON 樹（表格資料轉成以 ID 為鍵的物件），方便搜尋。
+fn tree(p: &Project) -> Value {
+    let mut m = Map::new();
+    let to = |v: &dyn erased::Ser| v.value();
+    m.insert("project".into(), to(&p.config));
+    m.insert("maps".into(), to(&p.maps));
+    m.insert("dialogues".into(), to(&p.dialogues));
+    m.insert("quests".into(), to(&p.quests));
+    m.insert("items".into(), to(&p.items));
+    m.insert("enemies".into(), to(&p.enemies));
+    m.insert("encounters".into(), to(&p.encounters));
+    Value::Object(m)
+}
+
+mod erased {
+    pub trait Ser {
+        fn value(&self) -> serde_json::Value;
+    }
+    impl<T: serde::Serialize> Ser for T {
+        fn value(&self) -> serde_json::Value {
+            serde_json::to_value(self).unwrap_or(serde_json::Value::Null)
+        }
+    }
+}
+
+fn walk(v: &Value, path: &mut Vec<String>, id: &str, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) if s == id => {
+            // 條目自己的 id 欄位是定義，不算引用
+            let is_definition = path.len() == 3 && path[2] == "id" && path[1] == id;
+            if !is_definition {
+                out.push(path.join("."));
+            }
+        }
+        Value::Array(a) => {
+            for (i, x) in a.iter().enumerate() {
+                if let Some(last) = path.last_mut() {
+                    let base = last.clone();
+                    *last = format!("{base}[{i}]");
+                    walk(x, path, id, out);
+                    *path.last_mut().expect("剛設定過") = base;
+                }
+            }
+        }
+        Value::Object(o) => {
+            for (k, x) in o {
+                path.push(k.clone());
+                walk(x, path, id, out);
+                path.pop();
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 回傳引用位置，例如 maps.village_01.legend.C.chest。
+pub fn find_references(p: &Project, id: &str) -> Vec<String> {
+    let t = tree(p);
+    let mut out = Vec::new();
+    walk(&t, &mut Vec::new(), id, &mut out);
+    out
+}
+
+/// 這個 ID 定義在哪些種類裡（同一個 ID 可能同時是道具和對話）。
+pub fn defined_as(p: &Project, id: &str) -> Vec<&'static str> {
+    let mut v = Vec::new();
+    if p.maps.contains_key(id) {
+        v.push("map");
+    }
+    if p.dialogues.contains_key(id) {
+        v.push("dialogue");
+    }
+    if p.quests.contains_key(id) {
+        v.push("quest");
+    }
+    if p.items.contains_key(id) {
+        v.push("item");
+    }
+    if p.enemies.contains_key(id) {
+        v.push("enemy");
+    }
+    if p.encounters.contains_key(id) {
+        v.push("encounter");
+    }
+    let npc_or_gate = p.maps.values().any(|m| {
+        m.legend.values().any(|e| match e {
+            crate::model::LegendEntry::Block(crate::model::Block::Npc(n)) => n.npc == id,
+            crate::model::LegendEntry::Block(crate::model::Block::Gate(g)) => g.gate == id,
+            _ => false,
+        })
+    });
+    if npc_or_gate {
+        v.push("npc_or_gate");
+    }
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::template_project;
+
+    #[test]
+    fn finds_item_and_dialogue_refs() {
+        let p = template_project(None);
+        let r = find_references(&p, "sword_iron");
+        assert!(
+            r.iter().any(|x| x == "maps.village_01.legend.C.chest"),
+            "{r:?}"
+        );
+        assert!(r.iter().any(|x| x.contains("open_when.has_item")), "{r:?}");
+        assert!(
+            !r.iter().any(|x| x == "items.sword_iron.id"),
+            "定義不算引用"
+        );
+        let r = find_references(&p, "dlg_q_slime_offer");
+        assert_eq!(r, vec!["quests.q_slime.offer".to_string()]);
+        let r = find_references(&p, "potion_hp");
+        assert!(
+            r.iter()
+                .any(|x| x.starts_with("quests.q_slime.on_accept[0]")),
+            "{r:?}"
+        );
+        assert_eq!(defined_as(&p, "elder"), vec!["npc_or_gate"]);
+    }
+}

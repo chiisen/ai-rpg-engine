@@ -120,6 +120,9 @@ pub struct TileDef {
     /// 圖片名稱，預設與圖塊同名。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sprite: Option<String>,
+    /// 自動圖塊：與相鄰的不同圖塊交界處自動畫出邊緣。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub autotile: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -129,6 +132,9 @@ pub struct ItemStack {
     #[serde(default = "default_one", skip_serializing_if = "is_one")]
     pub count: u32,
 }
+
+/// 內建的自動圖塊（邊緣自動接合）。
+pub const BUILTIN_AUTOTILES: &[&str] = &["water", "wall"];
 
 /// 內建圖塊與是否可通行。
 pub const BUILTIN_TILES: &[(&str, bool)] = &[
@@ -304,6 +310,40 @@ pub struct MapDef {
     pub grid: Vec<String>,
     /// 字母 → 圖塊名稱（字串）或積木（物件，剛好一個積木鍵）。
     pub legend: BTreeMap<String, LegendEntry>,
+    /// 無縫相鄰：走出地圖邊緣時進入的地圖。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neighbors: Option<Neighbors>,
+}
+
+/// 地圖四個邊各自相鄰的地圖 ID。從東邊走出去，會出現在東鄰地圖西緣的同一列。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Neighbors {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub north: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub south: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub east: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub west: Option<String>,
+}
+
+impl Neighbors {
+    pub fn all(&self) -> Vec<(&'static str, &String)> {
+        let mut v = Vec::new();
+        for (name, m) in [
+            ("north", &self.north),
+            ("south", &self.south),
+            ("east", &self.east),
+            ("west", &self.west),
+        ] {
+            if let Some(m) = m {
+                v.push((name, m));
+            }
+        }
+        v
+    }
 }
 
 impl MapDef {
@@ -347,6 +387,10 @@ pub const BLOCK_KEYS: &[&str] = &[
     "gate",
     "spawn",
     "script",
+    "shop",
+    "inn",
+    "sign",
+    "save_point",
 ];
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
@@ -359,6 +403,10 @@ pub enum Block {
     Gate(GateBlock),
     Spawn(SpawnBlock),
     Script(ScriptBlock),
+    Shop(ShopBlock),
+    Inn(InnBlock),
+    Sign(SignBlock),
+    SavePoint(SavePointBlock),
 }
 
 impl<'de> Deserialize<'de> for Block {
@@ -389,6 +437,10 @@ impl<'de> Deserialize<'de> for Block {
             "encounter_zone" => serde_json::from_value(v).map(Block::EncounterZone),
             "gate" => serde_json::from_value(v).map(Block::Gate),
             "spawn" => serde_json::from_value(v).map(Block::Spawn),
+            "shop" => serde_json::from_value(v).map(Block::Shop),
+            "inn" => serde_json::from_value(v).map(Block::Inn),
+            "sign" => serde_json::from_value(v).map(Block::Sign),
+            "save_point" => serde_json::from_value(v).map(Block::SavePoint),
             _ => serde_json::from_value(v).map(Block::Script),
         };
         r.map_err(|e| D::Error::custom(format!("{} 積木：{e}", found[0])))
@@ -405,6 +457,10 @@ impl Block {
             Block::Gate(_) => "gate",
             Block::Spawn(_) => "spawn",
             Block::Script(_) => "script",
+            Block::Shop(_) => "shop",
+            Block::Inn(_) => "inn",
+            Block::Sign(_) => "sign",
+            Block::SavePoint(_) => "save_point",
         }
     }
     /// 單一實例積木的字母在 grid 只能出現一次。
@@ -421,6 +477,10 @@ impl Block {
             Block::Gate(b) => b.tile.as_deref(),
             Block::Spawn(b) => b.tile.as_deref(),
             Block::Script(b) => b.tile.as_deref(),
+            Block::Shop(b) => b.tile.as_deref(),
+            Block::Inn(b) => b.tile.as_deref(),
+            Block::Sign(b) => b.tile.as_deref(),
+            Block::SavePoint(b) => b.tile.as_deref(),
         }
     }
 }
@@ -589,6 +649,75 @@ pub struct ScriptBlock {
     /// 只執行一次，之後消失。
     #[serde(default, skip_serializing_if = "is_false")]
     pub once: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile: Option<String>,
+}
+
+/// 商店：主參數是販賣的道具 ID 陣列，價格取道具的 price，賣出價為一半。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ShopBlock {
+    pub shop: Vec<String>,
+    /// 店員名稱，預設「商人」。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// 圖片，預設 npc_merchant。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite: Option<String>,
+    /// 能不能把道具賣給商店，預設可以。
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub buys: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile: Option<String>,
+}
+
+/// 旅館：主參數是住一晚的價格，付錢補滿 HP。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InnBlock {
+    pub inn: i64,
+    /// 老闆名稱，預設「旅館老闆」。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// 圖片，預設 npc_innkeeper。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile: Option<String>,
+}
+
+/// 告示牌：主參數是文字，可用 \n 換行。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SignBlock {
+    pub sign: String,
+    /// 圖片，預設 sign。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile: Option<String>,
+}
+
+/// 存檔點：調查時可以記錄冒險，並補滿 HP。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SavePointBlock {
+    /// 固定寫 true。
+    pub save_point: bool,
+    /// 存檔時是否補滿 HP，預設是。
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub heal: bool,
+    /// 圖片，預設 save_crystal。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
