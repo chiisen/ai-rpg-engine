@@ -1873,7 +1873,10 @@ impl Engine {
             battle::Outcome::Continue => self.mode = Mode::Battle(Box::new(b)),
             battle::Outcome::Won => self.finish_win(&b),
             battle::Outcome::Lost => self.finish_loss(),
-            battle::Outcome::Escaped => self.mode = Mode::Explore,
+            battle::Outcome::Escaped => {
+                self.revive_downed();
+                self.mode = Mode::Explore;
+            }
         }
     }
 
@@ -1893,16 +1896,20 @@ impl Engine {
                 *p.counters.entry(b.enemy.id.clone()).or_insert(0) += 1;
             }
         }
-        // 倒下的隊員戰後以 1 HP 爬起來
-        for i in 0..self.member_count() {
-            let m = self.member_mut(i);
-            m.hp = m.hp.max(1);
-        }
+        self.revive_downed();
         self.refresh_quests(true);
         for st in b.on_win.iter().rev() {
             self.queue.push_front(Action::Step(st.clone()));
         }
         self.mode = Mode::Explore;
+    }
+
+    /// 倒下的隊員戰後（打贏或逃走）以 1 HP 爬起來。
+    fn revive_downed(&mut self) {
+        for i in 0..self.member_count() {
+            let m = self.member_mut(i);
+            m.hp = m.hp.max(1);
+        }
     }
 
     fn finish_loss(&mut self) {

@@ -173,3 +173,31 @@ fn party_survives_save_round_trip() {
     assert_eq!(back.party[0].id, "lina");
     assert_eq!(back.party[0].stats.max_mp, 20);
 }
+
+#[test]
+fn escaping_revives_downed_members() {
+    // 亂按測試找到的：夥伴倒下後逃走，戰鬥外 HP 還是 0
+    let mut e = engine();
+    e.join_party("lina");
+    fight(&mut e);
+    e.member_mut(1).hp = 0;
+    e.state.player.max_hp = 9999;
+    e.state.player.hp = 9999;
+    for _ in 0..40 {
+        until_command(&mut e);
+        if !matches!(e.mode, Mode::Battle(_)) {
+            break;
+        }
+        for _ in 0..3 {
+            e.press(Input::Down);
+        }
+        e.press(Input::Confirm);
+    }
+    until_command(&mut e);
+    assert!(
+        matches!(e.mode, Mode::Explore),
+        "應該已經逃走：{:?}",
+        e.mode
+    );
+    assert_eq!(e.member(1).hp, 1, "倒下的莉娜逃走後以 1 HP 爬起來");
+}
