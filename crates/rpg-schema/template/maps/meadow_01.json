@@ -26,5 +26,19 @@
     "V": { "save_point": true },
     "R": { "npc": "traveler", "name": "旅人", "sprite": "npc_traveler", "talk": "dlg_traveler" }
   },
-  "neighbors": { "west": "village_01" }
+  "neighbors": { "west": "village_01" },
+  "cutscenes": [
+    {
+      "id": "market_welcome",
+      "steps": [
+        { "cmd": "camera", "who": "traveler" },
+        { "cmd": "move", "who": "traveler", "path": "DD" },
+        { "cmd": "face", "who": "traveler", "dir": "left" },
+        { "cmd": "say", "dialogue": "dlg_market_welcome" },
+        { "cmd": "move", "who": "traveler", "path": "UU" },
+        { "cmd": "face", "who": "traveler", "dir": "down" },
+        { "cmd": "camera" }
+      ]
+    }
+  ]
 }

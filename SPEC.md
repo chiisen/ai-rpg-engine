@@ -268,6 +268,11 @@ AI 沒有美術與音檔也能做出完整的遊戲：在 project.json 寫參數
 | `heal` | 無 | 補滿 HP |
 | `sound` | `name` | 播放音效（project.json 的 `sounds` 或內建事件音效） |
 | `if` | `when`、`then`、`else` | 條件分支 |
+| `move` | `who`（預設 `player`）、`path` | 過場走位（v0.8.8）：`path` 是方向字母 U、D、L、R，例如 `"UUR"` |
+| `face` | `who`（預設 `player`）、`dir` | 轉向：`up`、`down`、`left`、`right` |
+| `camera` | `to: [x, y]` 或 `who` | 鏡頭移到格子或某個 NPC；都不寫就回到主角 |
+| `fade` | `to`（`out`／`in`）、`seconds`（預設 0.6） | 畫面淡出變黑或淡入 |
+| `wait` | `seconds` | 停頓（0～10 秒） |
 
 AI 自訂的旗標可以任意命名；引擎自己的狀態（寶箱、任務進度）另外存，不佔旗標命名空間。
 
@@ -481,9 +486,36 @@ not_started ──(接受)──▶ active ──(目標全部達成)──▶ r
 
 | 積木 | 說明 |
 |---|---|
-| `cutscene` | 演出：依序執行的指令，觸發條件 `on_enter_map` + `when` + `once` |
-
 技能與隊伍已在 v0.8 完成，見 4.7。
+
+### 5.2.2 過場劇情（v0.8.8，issue #39）
+
+寫在地圖檔的 `cutscenes` 陣列（不是 legend 積木），進入這張地圖時自動播放：
+
+```json
+"cutscenes": [
+  {
+    "id": "market_welcome",
+    "when": { "not_flag": "met_traveler" },
+    "once": true,
+    "steps": [
+      { "cmd": "camera", "who": "traveler" },
+      { "cmd": "move", "who": "traveler", "path": "DD" },
+      { "cmd": "face", "who": "traveler", "dir": "left" },
+      { "cmd": "say", "dialogue": "dlg_market_welcome" },
+      { "cmd": "move", "who": "traveler", "path": "UU" },
+      { "cmd": "camera" }
+    ]
+  }
+]
+```
+
+- 觸發：走進、被傳送進這張地圖，或新遊戲開始時的起始地圖。`when` 可省略；`once` 預設 true，播過就記在存檔裡（`cutscene:{地圖}:{ID}`），不會再播。同一張地圖有多段成立時依序播放。
+- 過場只是一串指令，所有指令都能用；`move`、`face`、`camera`、`fade`、`wait` 也能用在對話選項或 script 積木裡。
+- 引擎立刻把位置改好，播放器再照順序演出：走位一格 0.22 秒、鏡頭移動 0.5 秒、淡入淡出與停頓照 `seconds`。播放中不能操作，按任意鍵或點一下就快轉到下一段對話或結束。對話會等前面的演出播完才出現。
+- `who` 是 `player` 或 NPC ID（只對目前地圖上的 NPC 有效）。主角走位會被牆和擋路的東西擋住（不會卡進牆裡）；NPC 走位不看地形，只停在地圖範圍內，走完的位置與面向記在存檔裡，之後就在新位置對話、擋路。
+- 過場結束時畫面還是黑的會自動淡入，鏡頭自動回到主角。
+- 驗證：`id` 不重複、`steps` 不可空、`path` 只能用 U、D、L、R、`who` 必須是 `player` 或存在的 NPC、`camera` 的 `to` 和 `who` 擇一、`seconds` 在 0～10。
 
 ### 5.3 萬用後門：script 積木
 

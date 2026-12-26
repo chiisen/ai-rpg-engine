@@ -210,11 +210,40 @@ pub struct Engine {
     pub recorder: debug::Recorder,
     /// 給 Some 就把每個按鍵和直接使用道具記下來（黃金破關紀錄用）。
     pub trace: Option<Vec<String>>,
+    /// 過場的畫面事件（走位、轉向、鏡頭、淡入淡出、停頓），播放器依序播放後清掉；
+    /// 引擎在執行指令時就已經把位置改好，無頭模式不理它。
+    pub cut_events: Vec<CutEvent>,
     queue: VecDeque<Action>,
     rng: Rng,
 }
 
 const TOAST_SECONDS: f32 = 2.6;
+
+/// 過場的畫面事件（v0.8.8，issue #39）。
+#[derive(Debug, Clone, PartialEq)]
+pub enum CutEvent {
+    /// who 是 player 或 NPC ID；path 含起點，一格一格。
+    Move {
+        who: String,
+        path: Vec<(i32, i32)>,
+    },
+    Face {
+        who: String,
+        face: Facing,
+    },
+    /// 鏡頭移到格子；None 是回到主角。
+    Camera {
+        to: Option<(i32, i32)>,
+    },
+    /// dark：淡出變黑（true）或淡入（false）。
+    Fade {
+        dark: bool,
+        seconds: f32,
+    },
+    Wait {
+        seconds: f32,
+    },
+}
 
 impl Engine {
     /// 新遊戲。
@@ -271,9 +300,13 @@ impl Engine {
             celebration: None,
             recorder: debug::Recorder::default(),
             trace: None,
+            cut_events: Vec::new(),
             queue: VecDeque::new(),
             rng: Rng::new(seed),
         };
+        // 起始地圖的過場
+        e.queue_cutscenes();
+        e.pump();
         e.recorder.reset(&e.state, e.rng.state());
         e
     }
@@ -736,6 +769,7 @@ impl Engine {
     fn press_inner(&mut self, input: Input) {
         self.last_move = None;
         let before = self.snapshot();
+        let map_before = self.state.map.clone();
         match &self.mode {
             Mode::Explore => self.explore_input(input),
             Mode::Dialogue(_) => self.dialogue_input(input),
@@ -745,6 +779,16 @@ impl Engine {
             Mode::Shop(_) => self.shop_input(input),
         }
         self.pump();
+        // 進到新地圖：播放這張地圖的過場（過場裡又換地圖就再檢查，最多 4 次）
+        let mut last = map_before;
+        for _ in 0..4 {
+            if self.state.map == last || !matches!(self.mode, Mode::Explore) {
+                break;
+            }
+            last = self.state.map.clone();
+            self.queue_cutscenes();
+            self.pump();
+        }
         let after = self.snapshot();
         self.emit_sounds(input, &before, &after);
     }
@@ -909,7 +953,7 @@ impl Engine {
     }
 
     fn blocked_on(&self, m: &rpg_schema::CompiledMap, x: i32, y: i32) -> Option<Option<String>> {
-        for inst in m.instance_at(x, y) {
+        for inst in self.instances_at(m, x, y) {
             match &inst.kind {
                 InstanceKind::Npc(n) if n.solid && !self.npc_hidden(n) => return Some(None),
                 InstanceKind::Chest(_)
@@ -943,6 +987,33 @@ impl Engine {
             }
         }
         None
+    }
+
+    /// 實例現在的位置（過場走位過就用新位置）。
+    pub fn inst_pos(&self, inst: &rpg_schema::Instance) -> (i32, i32) {
+        self.state
+            .instances
+            .get(&inst.id)
+            .and_then(|s| s.pos)
+            .unwrap_or((inst.x, inst.y))
+    }
+
+    /// 實例過場轉向後面向的方向。
+    pub fn inst_face(&self, id: &str) -> Option<Facing> {
+        self.state.instances.get(id).and_then(|s| s.face)
+    }
+
+    /// 某張地圖某格上的實例（含走位過的）。
+    pub fn instances_at<'a>(
+        &self,
+        m: &'a rpg_schema::CompiledMap,
+        x: i32,
+        y: i32,
+    ) -> Vec<&'a rpg_schema::Instance> {
+        m.instances
+            .iter()
+            .filter(|i| self.inst_pos(i) == (x, y))
+            .collect()
     }
 
     /// 這格現在能不能走（含實例）。
@@ -1038,7 +1109,11 @@ impl Engine {
     }
 
     fn on_enter(&mut self, x: i32, y: i32) {
-        let insts: Vec<_> = self.map().instance_at(x, y).cloned().collect();
+        let insts: Vec<_> = self
+            .instances_at(self.map(), x, y)
+            .into_iter()
+            .cloned()
+            .collect();
         for inst in insts {
             match &inst.kind {
                 InstanceKind::Door(d) => {
@@ -1080,7 +1155,11 @@ impl Engine {
     }
 
     fn interact(&mut self, x: i32, y: i32) {
-        let insts: Vec<_> = self.map().instance_at(x, y).cloned().collect();
+        let insts: Vec<_> = self
+            .instances_at(self.map(), x, y)
+            .into_iter()
+            .cloned()
+            .collect();
         for inst in insts {
             match &inst.kind {
                 InstanceKind::Npc(n) if !self.npc_hidden(n) => {
@@ -1304,8 +1383,116 @@ impl Engine {
         }
     }
 
+    /// 把目前地圖上條件成立、還沒播過的過場排進佇列。
+    fn queue_cutscenes(&mut self) {
+        let Some(m) = self.game.project.maps.get(&self.state.map) else {
+            return;
+        };
+        let list = m.cutscenes.clone();
+        let map = self.state.map.clone();
+        let mut steps = Vec::new();
+        for c in list {
+            let key = format!("cutscene:{map}:{}", c.id);
+            if c.once && self.used(&key) {
+                continue;
+            }
+            if let Some(w) = &c.when {
+                if !self.check(w) {
+                    continue;
+                }
+            }
+            if c.once {
+                self.mark_used(&key);
+            }
+            steps.extend(c.steps);
+        }
+        for st in steps.into_iter().rev() {
+            self.queue.push_front(Action::Step(st));
+        }
+    }
+
+    /// 過場指令的對象在目前地圖上的實例（NPC）。
+    fn actor_instance(&self, who: &str) -> Option<rpg_schema::Instance> {
+        self.map()
+            .instances
+            .iter()
+            .find(|i| i.id == who && matches!(i.kind, InstanceKind::Npc(_)))
+            .cloned()
+    }
+
     fn run_step(&mut self, s: Step) {
         match s {
+            Step::Move { who, path } => {
+                let dirs: Vec<Dir> = path.chars().filter_map(Dir::from_letter).collect();
+                if who == "player" {
+                    let mut pts = vec![(self.state.x, self.state.y)];
+                    for d in dirs {
+                        self.state.facing = Facing::from_dir(d);
+                        let (dx, dy) = d.delta();
+                        let (nx, ny) = (self.state.x + dx, self.state.y + dy);
+                        // 主角走位會被牆擋住，免得卡進牆裡
+                        if !self.passable(nx, ny) {
+                            break;
+                        }
+                        self.state.x = nx;
+                        self.state.y = ny;
+                        pts.push((nx, ny));
+                    }
+                    if pts.len() > 1 {
+                        self.cut_events.push(CutEvent::Move { who, path: pts });
+                    }
+                } else if let Some(inst) = self.actor_instance(&who) {
+                    let (mut x, mut y) = self.inst_pos(&inst);
+                    let mut pts = vec![(x, y)];
+                    let mut face = None;
+                    for d in dirs {
+                        face = Some(Facing::from_dir(d));
+                        let (dx, dy) = d.delta();
+                        if !self.map().in_bounds(x + dx, y + dy) {
+                            break;
+                        }
+                        x += dx;
+                        y += dy;
+                        pts.push((x, y));
+                    }
+                    let st = self.state.instances.entry(inst.id.clone()).or_default();
+                    st.pos = Some((x, y));
+                    if face.is_some() {
+                        st.face = face;
+                    }
+                    if pts.len() > 1 {
+                        self.cut_events.push(CutEvent::Move { who, path: pts });
+                    }
+                }
+            }
+            Step::Face { who, dir } => {
+                let face = Facing::from_dir(dir);
+                if who == "player" {
+                    self.state.facing = face;
+                } else if let Some(inst) = self.actor_instance(&who) {
+                    self.state.instances.entry(inst.id).or_default().face = Some(face);
+                } else {
+                    return;
+                }
+                self.cut_events.push(CutEvent::Face { who, face });
+            }
+            Step::Camera { to, who } => {
+                let to = match (to, who) {
+                    (Some([x, y]), _) => Some((x, y)),
+                    (None, Some(w)) if w != "player" => {
+                        self.actor_instance(&w).map(|i| self.inst_pos(&i))
+                    }
+                    _ => None,
+                };
+                self.cut_events.push(CutEvent::Camera { to });
+            }
+            Step::Fade { to, seconds } => self.cut_events.push(CutEvent::Fade {
+                dark: to == FadeTo::Out,
+                seconds: seconds.unwrap_or(0.6).clamp(0.0, 10.0),
+            }),
+            Step::Wait { seconds } => self.cut_events.push(CutEvent::Wait {
+                seconds: seconds.clamp(0.0, 10.0),
+            }),
             Step::Say { dialogue } => {
                 let choices = self
                     .game

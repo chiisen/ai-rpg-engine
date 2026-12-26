@@ -91,6 +91,7 @@ impl<'a> Validator<'a> {
         let map_ids: Vec<String> = self.p.maps.keys().cloned().collect();
         for id in &map_ids {
             self.check_map(id);
+            self.check_cutscenes(id);
         }
         self.check_dialogues();
         self.check_quests();
@@ -587,6 +588,46 @@ impl<'a> Validator<'a> {
         }
     }
 
+    /// 過場劇情（v0.8.8）：ID 不重複、條件與指令正確。
+    fn check_cutscenes(&mut self, mid: &str) {
+        let list = self.p.maps[mid].cutscenes.clone();
+        let mut ids = BTreeSet::new();
+        for (i, c) in list.iter().enumerate() {
+            let base = format!("maps/{mid}.cutscenes[{i}]");
+            self.check_id(&c.id, &base);
+            if !ids.insert(c.id.clone()) {
+                self.err(
+                    "duplicate_id",
+                    base.clone(),
+                    format!("地圖 {mid} 的過場 {} 重複", c.id),
+                );
+            }
+            if c.steps.is_empty() {
+                self.err(
+                    "invalid_value",
+                    format!("{base}.steps"),
+                    "過場至少要有一個指令",
+                );
+            }
+            if let Some(w) = &c.when {
+                self.check_condition(w, &format!("{base}.when"));
+            }
+            self.check_steps(&c.steps, &format!("{base}.steps"));
+        }
+    }
+
+    /// 過場指令的 who：player 或存在的 NPC ID。
+    fn check_who(&mut self, who: &str, path: &str) {
+        if who != "player" && !self.npcs.contains_key(who) {
+            let mut all: Vec<&str> = vec!["player"];
+            all.extend(self.npcs.keys().map(String::as_str));
+            let hint = suggest(who, all);
+            self.report.error(
+                Issue::new("unknown_reference", path, format!("NPC {who} 不存在")).hint(hint),
+            );
+        }
+    }
+
     fn check_steps(&mut self, steps: &[Step], path: &str) {
         for (i, s) in steps.iter().enumerate() {
             let sp = format!("{path}[{i}]");
@@ -645,6 +686,46 @@ impl<'a> Validator<'a> {
                             member,
                             &sp,
                             self.p.config.companions.keys().map(String::as_str),
+                        );
+                    }
+                }
+                Step::Move { who, path } => {
+                    self.check_who(who, &format!("{sp}.who"));
+                    if path.is_empty() || !path.chars().all(|c| Dir::from_letter(c).is_some()) {
+                        self.report.error(
+                            Issue::new(
+                                "invalid_value",
+                                format!("{sp}.path"),
+                                format!("path「{path}」只能用 U、D、L、R"),
+                            )
+                            .hint("例如 \"UUR\"：往上兩格再往右一格"),
+                        );
+                    }
+                }
+                Step::Face { who, .. } => self.check_who(who, &format!("{sp}.who")),
+                Step::Camera { to, who } => {
+                    if let Some(w) = who {
+                        self.check_who(w, &format!("{sp}.who"));
+                    }
+                    if to.is_some() && who.is_some() {
+                        self.err("invalid_value", sp, "camera 的 to 和 who 只能擇一");
+                    }
+                }
+                Step::Fade { seconds, .. } => {
+                    if seconds.is_some_and(|s| !(0.0..=10.0).contains(&s)) {
+                        self.err(
+                            "invalid_value",
+                            format!("{sp}.seconds"),
+                            "seconds 要在 0 到 10 之間",
+                        );
+                    }
+                }
+                Step::Wait { seconds } => {
+                    if !(0.0..=10.0).contains(seconds) {
+                        self.err(
+                            "invalid_value",
+                            format!("{sp}.seconds"),
+                            "seconds 要在 0 到 10 之間",
                         );
                     }
                 }

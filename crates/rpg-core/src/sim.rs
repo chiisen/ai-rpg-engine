@@ -441,11 +441,12 @@ impl Bot {
             .collect();
         for (mid, m) in &e.game.maps {
             for inst in &m.instances {
-                let stand = stand_cells(e, mid, inst.x, inst.y);
+                let (ix, iy) = e.inst_pos(inst);
+                let stand = stand_cells(e, mid, ix, iy);
                 if stand.is_empty() {
                     continue;
                 }
-                let face = Some((inst.x, inst.y));
+                let face = Some((ix, iy));
                 let used = e.state.instances.get(&inst.id).is_some_and(|s| s.used);
                 match &inst.kind {
                     InstanceKind::Npc(n) if !e.npc_hidden(n) => {
@@ -670,7 +671,8 @@ fn walkable_node(e: &Engine, map: &str, x: i32, y: i32) -> bool {
         return false;
     }
     let m = &e.game.maps[map];
-    !m.instance_at(x, y)
+    !e.instances_at(m, x, y)
+        .iter()
         .any(|i| matches!(i.kind, InstanceKind::Door(_)))
 }
 
@@ -745,10 +747,13 @@ fn route_set(e: &Engine, start: &Node, is_goal: impl Fn(&Node) -> bool) -> Optio
             let next: Option<Node> = if !m.in_bounds(nx, ny) {
                 e.neighbor_target(&cur.0, nx, ny)
             } else if e.passable_on(&cur.0, nx, ny) {
-                let door = m.instance_at(nx, ny).find_map(|i| match &i.kind {
-                    InstanceKind::Door(d) => Some(d.clone()),
-                    _ => None,
-                });
+                let door = e
+                    .instances_at(m, nx, ny)
+                    .into_iter()
+                    .find_map(|i| match &i.kind {
+                        InstanceKind::Door(d) => Some(d.clone()),
+                        _ => None,
+                    });
                 match door {
                     Some(d) => e.game.maps.get(&d.door).and_then(|t| {
                         t.spawns

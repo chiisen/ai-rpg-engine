@@ -223,6 +223,11 @@ fn market_neighbor_shop_inn_sign_save() {
     assert_eq!(e.state.map, "meadow_01");
     assert_eq!((e.state.x, e.state.y), (0, 5));
     assert!(e.last_move.is_some_and(|m| m.seamless));
+    // 第一次進市集會播過場：旅人走過來打招呼
+    assert!(matches!(e.mode, Mode::Dialogue(_)), "應該在播過場對話");
+    assert!(!e.cut_events.is_empty(), "過場有畫面事件");
+    finish_dialogue(&mut e);
+    assert!(matches!(e.mode, Mode::Explore));
     // 往西走回去
     e.press(Input::Left);
     assert_eq!(e.state.map, "village_01");
@@ -303,6 +308,7 @@ fn inn_without_gold() {
     let mut e = engine(1);
     walk(&mut e, 13, 5);
     e.press(Input::Right);
+    finish_dialogue(&mut e);
     e.state.player.gold = 3;
     e.state.player.hp = 1;
     walk(&mut e, 9, 2);

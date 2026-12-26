@@ -662,7 +662,7 @@ impl WalkTarget {
             });
         }
         // 擋路的東西：只有實例（NPC、寶箱、告示牌、商店……）才走過去調查，牆和水不理
-        m.instance_at(tx, ty).next()?;
+        e.instances_at(m, tx, ty).first()?;
         let dest = [(0, -1), (0, 1), (-1, 0), (1, 0)]
             .iter()
             .map(|(dx, dy)| (tx + dx, ty + dy))
@@ -815,6 +815,8 @@ struct App {
     images_loaded: usize,
     /// 任務完成演出與開始時間。
     celebrate: Option<(rpg_core::Celebration, f32)>,
+    /// 過場播放（走位、鏡頭、淡入淡出）。
+    cut: CutPlay,
     /// 剛換地圖，等方向鍵全部放開才能再走。
     warp_hold: bool,
     /// 換地圖的淡入（秒）。
@@ -1312,6 +1314,21 @@ impl App {
             return;
         }
 
+        // 過場：播放畫面事件，按任意鍵或點一下就快轉
+        if let Some(e) = self.engine.as_mut() {
+            self.cut.pull(e);
+        }
+        if let Some(e) = &self.engine {
+            let player = vec2(e.state.x as f32, e.state.y as f32);
+            let skip = self.cut.playing() && (!pressed.is_empty() || click.is_some());
+            let was = self.cut.playing();
+            self.cut.advance(dt, e, player, skip);
+            if was {
+                self.walk = None;
+                return;
+            }
+        }
+
         // 系統選單與按鍵說明：吃掉這一幀的按鍵
         if self.help {
             if pressed.contains(&Input::Confirm)
@@ -1761,8 +1778,24 @@ impl App {
                     } else {
                         self.draw_world();
                         self.perf.mark(1);
-                        self.draw_hud();
-                        self.draw_dialogue();
+                        if self.cut.dark > 0.0 {
+                            self.ui.rect(
+                                0.0,
+                                0.0,
+                                VW,
+                                VH,
+                                Color::new(0.0, 0.0, 0.0, self.cut.dark.min(1.0)),
+                            );
+                        }
+                        let cut = self.cut.playing()
+                            || self
+                                .engine
+                                .as_ref()
+                                .is_some_and(|e| !e.cut_events.is_empty());
+                        if !cut {
+                            self.draw_hud();
+                            self.draw_dialogue();
+                        }
                         self.draw_message();
                         self.draw_shop();
                         self.draw_menu();
@@ -1905,7 +1938,7 @@ impl App {
 
     fn camera(&self, e: &Engine) -> Vec2 {
         let m = e.map();
-        let p = self.player_pos(e);
+        let p = self.cut.cam.unwrap_or_else(|| self.player_pos(e));
         let (mw, mh) = (m.width as f32 * T, m.height as f32 * T);
         let cx = if mw <= VW {
             -(VW - mw) / 2.0
@@ -1921,6 +1954,9 @@ impl App {
     }
 
     fn player_pos(&self, e: &Engine) -> Vec2 {
+        if let Some((p, _)) = self.cut.vis.get("player") {
+            return *p;
+        }
         match &self.anim {
             Some(a) => a.from.lerp(a.to, a.t.clamp(0.0, 1.0)),
             None => vec2(e.state.x as f32, e.state.y as f32),
@@ -1957,7 +1993,7 @@ impl App {
         // 依「腳底的 y」排序後再畫的東西，前面的會被後面的擋住
         let mut tall: Vec<Drawable> = Vec::new();
         let occupied: std::collections::HashSet<(i32, i32)> =
-            m.instances.iter().map(|i| (i.x, i.y)).collect();
+            m.instances.iter().map(|i| e.inst_pos(i)).collect();
         for y in 0..m.height {
             for x in 0..m.width {
                 let px = x as f32 * T - cam.x;
@@ -2085,15 +2121,26 @@ impl App {
                 InstanceKind::Npc(_) | InstanceKind::Shop(_) | InstanceKind::Inn(_)
             );
             let Some(n) = name else { continue };
-            let (px, py) = (inst.x as f32 * T - cam.x, inst.y as f32 * T - cam.y);
+            let (ipos, iface) = match self.cut.vis.get(&inst.id) {
+                Some(v) => *v,
+                None => {
+                    let (x, y) = e.inst_pos(inst);
+                    (
+                        vec2(x as f32, y as f32),
+                        e.inst_face(&inst.id).unwrap_or(Facing::Down),
+                    )
+                }
+            };
+            let moving = self.cut.walking.as_deref() == Some(inst.id.as_str());
+            let (px, py) = (ipos.x * T - cam.x, ipos.y * T - cam.y);
             let sp = assets.get(&n);
             // 呼吸：腳不動，身體上下伸縮一點點
             let breath = 1.0 + 0.03 * (t * 2.4 + i as f32 * 1.7).sin();
             let kind = match &sp {
                 Sprite::Sheet(..) => DrawKind::Walker {
-                    row: 0,
-                    col: 0,
-                    breath,
+                    row: facing_row(iface),
+                    col: if moving { ((t * 8.0) as usize) % 4 } else { 0 },
+                    breath: if moving { 1.0 } else { breath },
                 },
                 _ if alive => DrawKind::Breathing { breath },
                 _ => DrawKind::Plain,
@@ -2113,7 +2160,8 @@ impl App {
             });
         }
         // 主角
-        let (row, facing) = match e.state.facing {
+        let pface = self.cut.face_of("player", e);
+        let (row, facing) = match pface {
             Facing::Down => (0, "down"),
             Facing::Right => (1, "right"),
             Facing::Up => (2, "up"),
@@ -3597,6 +3645,184 @@ fn issues_to_lines(issues: &[rpg_schema::Issue]) -> Vec<String> {
         .collect()
 }
 
+/// 走路圖的列：下、右、上、左。
+fn facing_row(f: Facing) -> usize {
+    match f {
+        Facing::Down => 0,
+        Facing::Right => 1,
+        Facing::Up => 2,
+        Facing::Left => 3,
+    }
+}
+
+/// 過場一格走多久（秒）。
+const CUT_STEP: f32 = 0.22;
+/// 鏡頭移動多久。
+const CUT_PAN: f32 = 0.5;
+
+/// 播放引擎送來的過場事件（issue #39）。引擎已經把位置改好，這裡只負責畫面：
+/// 走位中的角色先畫在舊位置，一格一格走過去；全部播完就照引擎的位置畫。
+#[derive(Default)]
+struct CutPlay {
+    queue: std::collections::VecDeque<rpg_core::CutEvent>,
+    cur: Option<(rpg_core::CutEvent, f32)>,
+    /// 播放中暫時的位置（格子座標）與面向；鍵是 player 或 NPC ID。
+    vis: std::collections::HashMap<String, (Vec2, Facing)>,
+    /// 正在走的角色（畫走路動作）。
+    walking: Option<String>,
+    /// 鏡頭中心（格子座標）；None 跟著主角。
+    cam: Option<Vec2>,
+    cam_from: Vec2,
+    /// 畫面變黑的程度（0～1）。
+    dark: f32,
+    dark_from: f32,
+}
+
+impl CutPlay {
+    fn playing(&self) -> bool {
+        self.cur.is_some() || !self.queue.is_empty()
+    }
+
+    /// 取走引擎的事件；走位的角色先記下起點。
+    fn pull(&mut self, e: &mut Engine) {
+        let events = std::mem::take(&mut e.cut_events);
+        for ev in events {
+            if let rpg_core::CutEvent::Move { who, path } = &ev {
+                if let Some(&(x, y)) = path.first() {
+                    let face = if who == "player" {
+                        e.state.facing
+                    } else {
+                        e.inst_face(who).unwrap_or(Facing::Down)
+                    };
+                    self.vis
+                        .entry(who.clone())
+                        .or_insert((vec2(x as f32, y as f32), face));
+                }
+            }
+            self.queue.push_back(ev);
+        }
+    }
+
+    fn face_of(&self, who: &str, e: &Engine) -> Facing {
+        self.vis
+            .get(who)
+            .map(|v| v.1)
+            .unwrap_or(if who == "player" {
+                e.state.facing
+            } else {
+                e.inst_face(who).unwrap_or(Facing::Down)
+            })
+    }
+
+    /// 播放 dt 秒；skip 為 true 時一口氣播完。
+    fn advance(&mut self, dt: f32, e: &Engine, player: Vec2, skip: bool) {
+        use rpg_core::CutEvent;
+        let mut budget = if skip { f32::INFINITY } else { dt };
+        loop {
+            if self.cur.is_none() {
+                let Some(ev) = self.queue.pop_front() else {
+                    break;
+                };
+                if let CutEvent::Camera { .. } = ev {
+                    self.cam_from = self.cam.unwrap_or(player);
+                }
+                if let CutEvent::Fade { .. } = ev {
+                    self.dark_from = self.dark;
+                }
+                self.cur = Some((ev, 0.0));
+            }
+            let Some((ev, t)) = &mut self.cur else {
+                break;
+            };
+            let dur = match ev {
+                CutEvent::Move { path, .. } => CUT_STEP * path.len().saturating_sub(1) as f32,
+                CutEvent::Face { .. } => 0.0,
+                CutEvent::Camera { .. } => CUT_PAN,
+                CutEvent::Fade { seconds, .. } | CutEvent::Wait { seconds } => *seconds,
+            };
+            let step = budget.min(dur - *t).max(0.0);
+            *t += step;
+            budget -= step;
+            let k = if dur <= 0.0 { 1.0 } else { (*t / dur).min(1.0) };
+            match ev {
+                CutEvent::Move { who, path } => {
+                    let seg = (k * (path.len() - 1) as f32).min((path.len() - 1) as f32 - 1e-4);
+                    let i = seg.max(0.0) as usize;
+                    let a = vec2(path[i].0 as f32, path[i].1 as f32);
+                    let b = path
+                        .get(i + 1)
+                        .map(|p| vec2(p.0 as f32, p.1 as f32))
+                        .unwrap_or(a);
+                    let face = match (b.x - a.x, b.y - a.y) {
+                        (x, _) if x > 0.0 => Facing::Right,
+                        (x, _) if x < 0.0 => Facing::Left,
+                        (_, y) if y < 0.0 => Facing::Up,
+                        _ => Facing::Down,
+                    };
+                    let pos = if k >= 1.0 {
+                        let l = path[path.len() - 1];
+                        vec2(l.0 as f32, l.1 as f32)
+                    } else {
+                        a.lerp(b, seg - i as f32)
+                    };
+                    self.vis.insert(who.clone(), (pos, face));
+                    self.walking = (k < 1.0).then(|| who.clone());
+                }
+                CutEvent::Face { who, face } => {
+                    let pos = self
+                        .vis
+                        .get(who.as_str())
+                        .map(|v| v.0)
+                        .unwrap_or_else(|| actor_pos(e, who));
+                    self.vis.insert(who.clone(), (pos, *face));
+                }
+                CutEvent::Camera { to } => {
+                    let target = to.map(|(x, y)| vec2(x as f32, y as f32)).unwrap_or(player);
+                    self.cam = Some(self.cam_from.lerp(target, k));
+                    if k >= 1.0 && to.is_none() {
+                        self.cam = None;
+                    }
+                }
+                CutEvent::Fade { dark, .. } => {
+                    let target = if *dark { 1.0 } else { 0.0 };
+                    self.dark = self.dark_from + (target - self.dark_from) * k;
+                }
+                CutEvent::Wait { .. } => {}
+            }
+            if k >= 1.0 {
+                self.cur = None;
+                self.walking = None;
+            } else {
+                break;
+            }
+        }
+        if !self.playing() {
+            self.vis.clear();
+            // 過場結束：還是黑的就淡入，鏡頭回到主角
+            if e.is_idle() {
+                self.dark = (self.dark - dt / 0.4).max(0.0);
+                self.cam = None;
+            }
+        }
+    }
+}
+
+/// 角色在引擎裡的位置（格子座標）。
+fn actor_pos(e: &Engine, who: &str) -> Vec2 {
+    if who == "player" {
+        return vec2(e.state.x as f32, e.state.y as f32);
+    }
+    e.map()
+        .instances
+        .iter()
+        .find(|i| i.id == who)
+        .map(|i| {
+            let (x, y) = e.inst_pos(i);
+            vec2(x as f32, y as f32)
+        })
+        .unwrap_or_default()
+}
+
 /// 第 k 隻怪（共 n 隻）在戰鬥畫面的中心 x 與圖的大小。
 fn foe_slot(n: usize, k: usize) -> (f32, f32) {
     let size = match n {
@@ -3782,6 +4008,7 @@ pub async fn run(source: Source) {
         system: None,
         help: false,
         celebrate: None,
+        cut: CutPlay::default(),
         #[cfg(target_arch = "wasm32")]
         image_inbox: None,
         #[cfg(target_arch = "wasm32")]

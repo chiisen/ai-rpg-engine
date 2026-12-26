@@ -16,6 +16,16 @@ pub enum Facing {
 }
 
 impl Facing {
+    pub fn from_dir(d: rpg_schema::model::Dir) -> Facing {
+        use rpg_schema::model::Dir;
+        match d {
+            Dir::Up => Facing::Up,
+            Dir::Down => Facing::Down,
+            Dir::Left => Facing::Left,
+            Dir::Right => Facing::Right,
+        }
+    }
+
     pub fn delta(self) -> (i32, i32) {
         match self {
             Facing::Up => (0, -1),
@@ -65,6 +75,12 @@ pub struct Member {
 pub struct InstanceState {
     /// 寶箱已開、門已解鎖、一次性腳本已執行。
     pub used: bool,
+    /// 過場走位後的新位置（v0.8.8）；沒有就在地圖原本的位置。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pos: Option<(i32, i32)>,
+    /// 過場轉向後面向的方向。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<Facing>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

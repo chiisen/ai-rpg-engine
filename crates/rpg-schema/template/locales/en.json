@@ -69,5 +69,7 @@
   "撒出毒粉，攻擊全隊，一半機率中毒": "Scatters poison over the whole party; half the time it poisons",
   "解毒草": "Antidote",
   "讓敵人睡著，被打就會醒": "Puts the enemy to sleep until it is hit",
-  "【引擎導覽】高草叢是遇敵區，走進去會遇到史萊姆，有時一次兩隻：攻擊前用左右鍵選目標。\n往東的門通往森林深處。": "[Engine Tour] Tall grass is an encounter zone: walk in and slimes appear, sometimes two at once. Pick a target with Left/Right before attacking.\nThe east door leads to the deep forest."
+  "【引擎導覽】高草叢是遇敵區，走進去會遇到史萊姆，有時一次兩隻：攻擊前用左右鍵選目標。\n往東的門通往森林深處。": "[Engine Tour] Tall grass is an encounter zone: walk in and slimes appear, sometimes two at once. Pick a target with Left/Right before attacking.\nThe east door leads to the deep forest.",
+  "喔，新面孔！歡迎來到東邊的小市集。": "Oh, a new face! Welcome to the little east market.",
+  "【引擎導覽】這是過場劇情：第一次進到地圖時自動播放，人物會走位、鏡頭會移動，按任意鍵可以快轉。": "[Engine Tour] This is a cutscene: it plays the first time you enter a map. Characters move and the camera pans. Press any key to fast-forward."
 }

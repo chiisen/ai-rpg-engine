@@ -475,6 +475,95 @@ pub enum Step {
         #[serde(default, rename = "else", skip_serializing_if = "Vec::is_empty")]
         otherwise: Vec<Step>,
     },
+    /// 過場走位（v0.8.8，issue #39）：who 是 player 或 NPC ID，path 是方向字母 U、D、L、R（例如 "UUR"）。
+    /// 走位不看地形；NPC 走完就留在新位置（會存檔）。
+    Move {
+        #[serde(default = "default_player", skip_serializing_if = "is_player")]
+        who: String,
+        path: String,
+    },
+    /// 轉向：who 是 player 或 NPC ID。
+    Face {
+        #[serde(default = "default_player", skip_serializing_if = "is_player")]
+        who: String,
+        dir: Dir,
+    },
+    /// 鏡頭移到格子 [x, y]，或跟著某個 NPC；都不寫就回到主角身上。過場結束自動回到主角。
+    Camera {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<[i32; 2]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        who: Option<String>,
+    },
+    /// 畫面淡出（to: out，變黑）或淡入（to: in）；seconds 預設 0.6。過場結束時還是黑的會自動淡入。
+    Fade {
+        to: FadeTo,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seconds: Option<f32>,
+    },
+    /// 停頓幾秒（只影響畫面，按鍵可以快轉）。
+    Wait {
+        seconds: f32,
+    },
+}
+
+fn default_player() -> String {
+    "player".into()
+}
+
+fn is_player(s: &String) -> bool {
+    s == "player"
+}
+
+/// 方向。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Dir {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl Dir {
+    /// 方向字母 U、D、L、R。
+    pub fn from_letter(c: char) -> Option<Dir> {
+        match c.to_ascii_uppercase() {
+            'U' => Some(Dir::Up),
+            'D' => Some(Dir::Down),
+            'L' => Some(Dir::Left),
+            'R' => Some(Dir::Right),
+            _ => None,
+        }
+    }
+
+    pub fn delta(self) -> (i32, i32) {
+        match self {
+            Dir::Up => (0, -1),
+            Dir::Down => (0, 1),
+            Dir::Left => (-1, 0),
+            Dir::Right => (1, 0),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FadeTo {
+    Out,
+    In,
+}
+
+/// 過場劇情（v0.8.8，issue #39）：進入這張地圖時，when 成立就自動播放 steps；once 預設 true（只播一次）。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Cutscene {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<Condition>,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub once: bool,
+    pub steps: Vec<Step>,
 }
 
 // ───────────────────────── 地圖與地圖積木 ─────────────────────────
@@ -500,6 +589,9 @@ pub struct MapDef {
     /// 無縫相鄰：走出地圖邊緣時進入的地圖。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub neighbors: Option<Neighbors>,
+    /// 進入地圖時自動播放的過場劇情（v0.8.8）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cutscenes: Vec<Cutscene>,
 }
 
 /// 地圖四個邊各自相鄰的地圖 ID。從東邊走出去，會出現在東鄰地圖西緣的同一列。
