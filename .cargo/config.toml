@@ -1,0 +1,3 @@
+# 網頁版：quad-snd（音效）的 JS 匯入沒有標模組名稱，連結時要允許未定義符號，執行時由 mq_js_bundle.js 提供。
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=--allow-undefined"]

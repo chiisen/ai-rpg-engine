@@ -276,6 +276,7 @@ enum Screen {
 }
 
 struct App {
+    audio: crate::audio::Audio,
     ui: Ui,
     assets: Assets,
     engine: Option<Engine>,
@@ -589,6 +590,41 @@ impl App {
             }
         }
         self.handle_save_point();
+    }
+
+    /// 取走引擎這一格要播的音效，決定背景音樂。
+    async fn sync_audio(&mut self) {
+        if is_key_pressed(KeyCode::M) {
+            self.audio.muted = !self.audio.muted;
+            if let Some(e) = &mut self.engine {
+                e.toast(if self.audio.muted {
+                    "已靜音（M 恢復）"
+                } else {
+                    "已開啟聲音"
+                });
+            }
+        }
+        if let Some(p) = &self.project {
+            self.audio.set_project(p);
+        }
+        let (sounds, want) = match (&self.screen, &mut self.engine) {
+            (Screen::Playing, Some(e)) => {
+                let want = if matches!(e.mode, Mode::Battle(_)) {
+                    Some("battle".to_string())
+                } else {
+                    self.project
+                        .as_ref()
+                        .and_then(|p| p.maps.get(&e.state.map))
+                        .and_then(|m| m.music.clone())
+                };
+                (std::mem::take(&mut e.sounds), want)
+            }
+            _ => (
+                Vec::new(),
+                self.audio.has_music("title").then(|| "title".to_string()),
+            ),
+        };
+        self.audio.sync(sounds, want).await;
     }
 
     /// 存檔點要求存檔時寫檔。
@@ -1517,6 +1553,7 @@ pub async fn run(source: Source) {
         .join("save_1.json");
 
     let mut app = App {
+        audio: crate::audio::Audio::new(),
         ui,
         assets,
         engine: None,
@@ -1541,6 +1578,11 @@ pub async fn run(source: Source) {
         #[cfg(not(target_arch = "wasm32"))]
         save_path,
     };
+
+    if let Some(p) = &app.project {
+        app.audio.set_project(p);
+    }
+    app.audio.preload().await;
 
     // 預先把常用字放進字型快取，避免第一次顯示時卡頓
     let mut warm = String::from("0123456789/：，。！？▶▼▲◀");
@@ -1580,6 +1622,7 @@ pub async fn run(source: Source) {
         }
         app.update();
         app.draw();
+        app.sync_audio().await;
         next_frame().await;
     }
 }

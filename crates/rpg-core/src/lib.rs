@@ -124,6 +124,22 @@ enum Action {
     CompleteQuest(String),
 }
 
+/// 用來比較按鍵前後狀態、決定音效的摘要。
+struct Snap {
+    kind: u8,
+    cursor: usize,
+    line: usize,
+    enemy_hp: i64,
+    battles_won: u32,
+    level: u32,
+    gold: i64,
+    hp: i64,
+    items: u64,
+    quests: u64,
+    map: String,
+    save: bool,
+}
+
 /// 一次移動（播放器用來做平滑補間）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Move {
@@ -144,6 +160,8 @@ pub struct Engine {
     pub last_move: Option<Move>,
     /// 玩家在存檔點選了記錄；播放器寫檔後清掉。
     pub save_requested: bool,
+    /// 這次按鍵要播的音效名稱，播放器取走後清掉。
+    pub sounds: Vec<String>,
     queue: VecDeque<Action>,
     rng: Rng,
 }
@@ -197,6 +215,7 @@ impl Engine {
             toasts: Vec::new(),
             last_move: None,
             save_requested: false,
+            sounds: Vec::new(),
             queue: VecDeque::new(),
             rng: Rng::new(seed),
         }
@@ -475,6 +494,7 @@ impl Engine {
 
     pub fn press(&mut self, input: Input) {
         self.last_move = None;
+        let before = self.snapshot();
         match &self.mode {
             Mode::Explore => self.explore_input(input),
             Mode::Dialogue(_) => self.dialogue_input(input),
@@ -484,6 +504,105 @@ impl Engine {
             Mode::Shop(_) => self.shop_input(input),
         }
         self.pump();
+        let after = self.snapshot();
+        self.emit_sounds(input, &before, &after);
+    }
+
+    /// 要播的音效（事件名稱或 project.json 的 sounds 名稱）。
+    pub fn sound(&mut self, name: impl Into<String>) {
+        self.sounds.push(name.into());
+    }
+
+    fn snapshot(&self) -> Snap {
+        let (kind, cursor, line, enemy_hp) = match &self.mode {
+            Mode::Explore => (0, 0, 0, 0),
+            Mode::Dialogue(v) => (1, v.cursor, v.line, 0),
+            Mode::Battle(b) => (
+                2,
+                b.cursor + 10 * (b.phase != BattlePhase::Command) as usize,
+                b.messages.len(),
+                b.enemy.hp,
+            ),
+            Mode::Menu(m) => (3, m.cursor, 0, 0),
+            Mode::Message(m) => (4, m.cursor, 0, 0),
+            Mode::Shop(v) => (5, v.cursor + 100 * (v.tab == ShopTab::Sell) as usize, 0, 0),
+        };
+        Snap {
+            kind,
+            cursor,
+            line,
+            enemy_hp,
+            battles_won: self.state.battles_won,
+            level: self.state.player.level,
+            gold: self.state.player.gold,
+            hp: self.state.player.hp,
+            items: self.state.inventory.values().map(|n| *n as u64).sum(),
+            quests: self
+                .state
+                .quests
+                .values()
+                .map(|q| q.state as u8 as u64 + 1)
+                .sum::<u64>()
+                + self.state.quests.len() as u64 * 100,
+            map: self.state.map.clone(),
+            save: self.save_requested,
+        }
+    }
+
+    /// 比較按鍵前後的狀態，推出該播的音效；同一次按鍵最多兩個。
+    fn emit_sounds(&mut self, input: Input, a: &Snap, b: &Snap) {
+        let mut out: Vec<&str> = Vec::new();
+        if b.level > a.level {
+            out.push("level_up");
+        }
+        if a.kind != 2 && b.kind == 2 {
+            out.push("encounter");
+        } else if a.kind == 2 && b.kind != 2 {
+            out.push(if b.battles_won > a.battles_won {
+                "victory"
+            } else {
+                "defeat"
+            });
+        }
+        if b.quests != a.quests {
+            out.push("quest");
+        }
+        if b.save && !a.save {
+            out.push("save");
+        }
+        if a.kind == 2 && b.kind == 2 {
+            if b.enemy_hp < a.enemy_hp {
+                out.push("hit");
+            }
+            if b.hp < a.hp {
+                out.push("hurt");
+            }
+        }
+        if b.items > a.items && b.gold < a.gold || b.gold > a.gold && b.items < a.items {
+            out.push("buy");
+        } else if b.items > a.items && out.is_empty() {
+            out.push("chest");
+        }
+        if b.hp > a.hp && b.level == a.level && a.kind != 2
+            || a.kind == 2 && b.kind == 2 && b.hp > a.hp
+        {
+            out.push("heal");
+        }
+        if b.map != a.map && self.last_move.is_some_and(|m| m.warped && !m.seamless) {
+            out.push("door");
+        }
+        if out.is_empty() && a.kind == b.kind && a.kind != 0 {
+            if b.cursor != a.cursor {
+                out.push("cursor");
+            } else if input == Input::Confirm && (b.line != a.line || a.kind == 1) {
+                out.push("confirm");
+            }
+        } else if out.is_empty() && a.kind != b.kind && input == Input::Confirm {
+            out.push("confirm");
+        }
+        for s in out.into_iter().take(2) {
+            self.sounds.push(s.to_string());
+        }
     }
 
     fn explore_input(&mut self, input: Input) {
@@ -961,6 +1080,7 @@ impl Engine {
             Step::Teleport { map, spawn } => self.teleport(&map, &spawn),
             Step::Battle { encounter } => self.start_battle(&encounter),
             Step::Heal => self.state.player.hp = self.state.player.max_hp,
+            Step::Sound { name } => self.sound(name),
             Step::If {
                 when,
                 then,
@@ -1224,6 +1344,7 @@ impl Engine {
             MessageAction::Inn { price } => {
                 if self.state.player.gold < price {
                     self.toast("金幣不夠。");
+                    self.sound("error");
                     return;
                 }
                 self.state.player.gold -= price;
@@ -1312,6 +1433,7 @@ impl Engine {
                     ShopTab::Buy => {
                         if self.state.player.gold < price {
                             self.toast("金幣不夠。");
+                            self.sound("error");
                             return;
                         }
                         self.state.player.gold -= price;

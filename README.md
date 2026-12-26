@@ -151,5 +151,5 @@ web/            WASM 載入頁
 - 程式碼：尚未選定授權（私人專案）。
 - 像素圖：全部由 `tools/gen_sprites.py` 程式繪製，沒有使用外部素材。
 - 字型：Noto Sans TC 子集，SIL Open Font License 1.1，見 `assets/fonts/OFL.txt`。
-- `web/gl.js`：來自 [miniquad](https://github.com/not-fl3/miniquad)，MIT / Apache-2.0。
+- `web/mq_js_bundle.js`：來自 [macroquad](https://github.com/not-fl3/macroquad)（含 miniquad 與音效外掛），MIT / Apache-2.0。
 - 想換成 CC0 素材（例如 Kenney 的 Tiny Town、Tiny Dungeon），把 PNG 依名稱放進 `assets/`，並在這一節補上來源與授權。

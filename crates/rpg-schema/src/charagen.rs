@@ -77,7 +77,11 @@ fn body(o: Outfit, f: CharFacing) -> Vec<[u8; 16]> {
     let up = f == CharFacing::Up;
     let art: [&str; 8] = match o {
         Outfit::Tunic => [
-            if up { "...kOOOOOOOOk..." } else { "...kOOOssOOOk..." },
+            if up {
+                "...kOOOOOOOOk..."
+            } else {
+                "...kOOOssOOOk..."
+            },
             "..ksOOOOOOOOsk..",
             "..ksOOOOOOOOsk..",
             "...kooonnoook...",
@@ -87,7 +91,11 @@ fn body(o: Outfit, f: CharFacing) -> Vec<[u8; 16]> {
             "...kkkk..kkkk...",
         ],
         Outfit::Robe => [
-            if up { "...kOOOOOOOOk..." } else { "...kOOOssOOOk..." },
+            if up {
+                "...kOOOOOOOOk..."
+            } else {
+                "...kOOOssOOOk..."
+            },
             "..ksOOOOOOOOsk..",
             "..ksOOOOOOOOsk..",
             "...kOOOnnOOOk...",
@@ -97,7 +105,11 @@ fn body(o: Outfit, f: CharFacing) -> Vec<[u8; 16]> {
             "..kkkkkkkkkkkk..",
         ],
         Outfit::Dress => [
-            if up { "...kOOOOOOOOk..." } else { "...kOOOssOOOk..." },
+            if up {
+                "...kOOOOOOOOk..."
+            } else {
+                "...kOOOssOOOk..."
+            },
             "..ksOOOOOOOOsk..",
             "..ksOOOOOOOOsk..",
             "...kOOOnnOOOk...",
@@ -107,7 +119,11 @@ fn body(o: Outfit, f: CharFacing) -> Vec<[u8; 16]> {
             ".kkkkkkkkkkkkkk.",
         ],
         Outfit::Armor => [
-            if up { "...kmmmmmmmmk..." } else { "...kmmmssmmmk..." },
+            if up {
+                "...kmmmmmmmmk..."
+            } else {
+                "...kmmmssmmmk..."
+            },
             "..kmMmmmmmmMmk..",
             "..ksmmmOOmmmsk..",
             "...kOOOOOOOOk...",
@@ -300,7 +316,16 @@ fn layout(spec: &CharacterSpec, f: CharFacing) -> Grid {
         },
         Accessory::Glasses => match f {
             CharFacing::Down => {
-                for (x, c) in [(4, b'k'), (5, b'g'), (6, b'k'), (7, b'k'), (8, b'k'), (9, b'k'), (10, b'g'), (11, b'k')] {
+                for (x, c) in [
+                    (4, b'k'),
+                    (5, b'g'),
+                    (6, b'k'),
+                    (7, b'k'),
+                    (8, b'k'),
+                    (9, b'k'),
+                    (10, b'g'),
+                    (11, b'k'),
+                ] {
                     set(&mut g, x, 5, c);
                 }
             }
@@ -356,14 +381,21 @@ fn shade(c: [u8; 3], f: f32) -> [u8; 3] {
 
 /// 產生一張 16×16 RGBA（每像素 4 bytes，列優先）。
 pub fn render(spec: &CharacterSpec, f: CharFacing) -> Vec<u8> {
-    let g = layout(spec, if f == CharFacing::Right { CharFacing::Left } else { f });
+    let g = layout(
+        spec,
+        if f == CharFacing::Right {
+            CharFacing::Left
+        } else {
+            f
+        },
+    );
     let outfit = palette_rgb(spec.outfit_color);
     let hair = palette_rgb(spec.hair_color);
     let mut out = vec![0u8; 16 * 16 * 4];
-    for y in 0..16 {
+    for (y, row) in g.iter().enumerate() {
         for x in 0..16 {
             let sx = if f == CharFacing::Right { 15 - x } else { x };
-            let rgb = match g[y][sx] {
+            let rgb = match row[sx] {
                 b'k' | b'e' => Some([26, 28, 44]),
                 b's' => Some(skin_rgb(spec.skin)),
                 b'h' => Some(hair),
@@ -404,7 +436,13 @@ mod tests {
             HairStyle::Hood,
             HairStyle::Helmet,
         ];
-        let outfits = [Outfit::Tunic, Outfit::Robe, Outfit::Armor, Outfit::Dress, Outfit::Vest];
+        let outfits = [
+            Outfit::Tunic,
+            Outfit::Robe,
+            Outfit::Armor,
+            Outfit::Dress,
+            Outfit::Vest,
+        ];
         let accs = [
             Accessory::None,
             Accessory::Beard,
@@ -421,7 +459,12 @@ mod tests {
                         accessory,
                         ..Default::default()
                     };
-                    for f in [CharFacing::Down, CharFacing::Up, CharFacing::Left, CharFacing::Right] {
+                    for f in [
+                        CharFacing::Down,
+                        CharFacing::Up,
+                        CharFacing::Left,
+                        CharFacing::Right,
+                    ] {
                         let px = render(&spec, f);
                         assert_eq!(px.len(), 1024);
                         assert!(px.chunks(4).filter(|p| p[3] == 255).count() > 60);

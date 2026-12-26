@@ -1,6 +1,7 @@
 {
   "id": "forest_01",
   "name": "村外的森林",
+  "music": "forest_quiet",
   "floor": "grass",
   "grid": [
     "############",

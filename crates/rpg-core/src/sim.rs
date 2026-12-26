@@ -145,6 +145,7 @@ pub fn simulate(game: CompiledGame, opts: &SimOptions) -> SimReport {
         };
         let battles_won_before = e.state.battles_won;
         e.press(input);
+        e.sounds.clear();
         presses += 1;
         let step = presses;
         for t in e.toasts.drain(..) {

@@ -44,7 +44,12 @@ mod imp {
         let _ = LOG.get_or_init(|| Mutex::new(open()));
         let prev = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            line(&format!("程式當掉：{info}"));
+            let name = std::thread::current().name().map(str::to_string);
+            match name.as_deref() {
+                Some("main") | None => line(&format!("程式當掉：{info}")),
+                // 例如沒有音效裝置時音效執行緒會停掉，遊戲本身還能玩
+                Some(t) => line(&format!("背景執行緒 {t} 停止（遊戲繼續）：{info}")),
+            }
             prev(info);
         }));
         line(&format!(

@@ -24,6 +24,8 @@ pub const INSTRUCTIONS: &str = "\
 - 改名或刪除前用 find_references 查有哪些地方用到。
 - 改完關卡用 simulate 讓 AI 自動試玩，確認玩家能破關；沒破關時看 stuck 欄位修正。
 - 做完用 export_game 匯出 windows 或 web 資料夾給別人玩。
+- 沒有圖片時，可以在 project.json 的 characters 用參數產生角色：{\"npc_hermit\": {\"hair\": \"long\", \"hair_color\": \"white\", \"outfit\": \"robe\", \"outfit_color\": \"purple\", \"accessory\": \"beard\"}}，NPC 的 sprite 寫 npc_hermit 就好。
+- 音效與音樂也用參數產生：地圖的 music 寫曲名就會播放（含 forest、cave、battle 等字會自動換風格），要細調在 project.json 的 music 寫 {\"tempo\", \"scale\", \"root\", \"wave\", \"bars\", \"seed\"}；sounds 可覆蓋內建事件音效，指令 {\"cmd\": \"sound\", \"name\": ...} 播放音效。
 - 任務（kind=quest）：giver、offer、in_progress、turn_in、objectives [{defeat|collect|talk, count}]、rewards。offer 對話不要有 choices，引擎會自動加接受／拒絕。
 - item、enemy、encounter 可用表格式 {cols, rows} 一次寫多筆。
 - 同一批 changes 裡的順序不重要，引擎驗證的是合併後的結果。

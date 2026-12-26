@@ -11,6 +11,7 @@
 
 mod app;
 mod assets;
+mod audio;
 #[cfg(not(target_arch = "wasm32"))]
 mod export;
 mod log;

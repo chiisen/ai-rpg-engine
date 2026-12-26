@@ -598,6 +598,18 @@ impl<'a> Validator<'a> {
                         self.err("invalid_value", sp, "flag 不能是空字串");
                     }
                 }
+                Step::Sound { name } => {
+                    let known = self.p.config.sounds.contains_key(name)
+                        || crate::synth::builtin_sound(name).is_some();
+                    if !known {
+                        let mut all: Vec<&str> = crate::synth::SOUND_EVENTS.to_vec();
+                        all.extend(self.p.config.sounds.keys().map(String::as_str));
+                        self.report.error(
+                            Issue::new("unknown_reference", sp, format!("音效 {name} 不存在"))
+                                .hint(suggest(name, all)),
+                        );
+                    }
+                }
                 Step::Toast { .. } | Step::GiveGold { .. } | Step::TakeGold { .. } | Step::Heal => {
                 }
             }

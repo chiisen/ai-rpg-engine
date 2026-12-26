@@ -5,11 +5,15 @@ use rpg_schema::charagen::{render, CharFacing};
 use rpg_schema::model::*;
 
 fn main() {
-    let specs: Vec<CharacterSpec> = serde_json::from_str(
-        &std::env::args().nth(1).unwrap_or_else(|| "[{}]".into()),
-    )
-    .expect("參數要是 CharacterSpec 陣列的 JSON");
-    let faces = [CharFacing::Down, CharFacing::Left, CharFacing::Right, CharFacing::Up];
+    let specs: Vec<CharacterSpec> =
+        serde_json::from_str(&std::env::args().nth(1).unwrap_or_else(|| "[{}]".into()))
+            .expect("參數要是 CharacterSpec 陣列的 JSON");
+    let faces = [
+        CharFacing::Down,
+        CharFacing::Left,
+        CharFacing::Right,
+        CharFacing::Up,
+    ];
     let w = specs.len() * 4 * 16;
     let mut img = vec![0u8; w * 16 * 4];
     for (i, s) in specs.iter().enumerate() {

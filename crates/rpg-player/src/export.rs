@@ -73,7 +73,7 @@ pub fn export(
         )?;
         for name in [
             "index.html",
-            "gl.js",
+            "mq_js_bundle.js",
             "rpg-player.wasm",
             "serve.bat",
             "serve.ps1",

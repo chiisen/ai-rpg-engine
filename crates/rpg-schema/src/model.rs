@@ -53,6 +53,14 @@ pub struct ProjectConfig {
     /// 並自動有 _up、_down、_left、_right 四個方向。專案 assets 裡有同名 PNG 時以 PNG 為準。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub characters: BTreeMap<String, CharacterSpec>,
+    /// 用參數產生的音效。鍵是音效名稱；用內建事件名稱（cursor、confirm、chest、door、encounter、hit、hurt、
+    /// victory、defeat、level_up、buy、heal、save、quest、error）就會取代內建音效，其他名稱給 sound 指令用。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sounds: BTreeMap<String, crate::synth::SoundSpec>,
+    /// 用參數產生的背景音樂。鍵是曲名（地圖的 music 欄位寫這個名稱；戰鬥用 battle）。
+    /// 沒寫參數的曲名也會播放，依名稱自動決定風格。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub music: BTreeMap<String, crate::synth::MusicSpec>,
 }
 
 /// 角色外觀參數。每個欄位都有預設值，只寫想改的就好。
@@ -372,6 +380,10 @@ pub enum Step {
     },
     /// 補滿 HP。
     Heal,
+    /// 播放音效（project.json 的 sounds 或內建事件音效）。
+    Sound {
+        name: String,
+    },
     If {
         when: Condition,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -391,7 +403,7 @@ pub struct MapDef {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// 背景音樂名稱（第一版播放器忽略）。
+    /// 背景音樂名稱（對應 project.json 的 music；沒有寫參數時依名稱自動產生）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<String>,
     /// 積木格子底下的預設地面，預設 grass。

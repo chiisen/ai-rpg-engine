@@ -1,6 +1,7 @@
 {
   "id": "meadow_01",
   "name": "東邊的小市集",
+  "music": "town_peaceful",
   "floor": "grass",
   "grid": [
     "############",

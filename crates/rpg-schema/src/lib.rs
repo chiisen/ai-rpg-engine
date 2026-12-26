@@ -14,6 +14,7 @@ pub mod issue;
 pub mod model;
 pub mod project;
 pub mod refs;
+pub mod synth;
 pub mod table;
 pub mod template;
 pub mod validate;

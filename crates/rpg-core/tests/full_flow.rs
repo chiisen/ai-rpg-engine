@@ -291,3 +291,18 @@ fn inn_without_gold() {
     assert_eq!(e.state.player.hp, 1);
     assert_eq!(e.state.player.gold, 3);
 }
+
+#[test]
+fn sound_events() {
+    let mut e = engine(3);
+    // 開寶箱：鐵劍寶箱在 (10,1)，站在 (10,2) 面朝上
+    walk(&mut e, 10, 2);
+    e.sounds.clear();
+    e.press(Input::Up);
+    e.press(Input::Confirm);
+    assert!(e.sounds.contains(&"chest".to_string()), "{:?}", e.sounds);
+    e.sounds.clear();
+    e.press(Input::Cancel); // 開選單
+    e.press(Input::Down);
+    assert!(e.sounds.contains(&"cursor".to_string()), "{:?}", e.sounds);
+}

@@ -94,7 +94,10 @@ impl Assets {
     }
 
     /// 換上專案的角色參數；有變才清快取。
-    pub fn set_characters(&mut self, c: &std::collections::BTreeMap<String, rpg_schema::model::CharacterSpec>) {
+    pub fn set_characters(
+        &mut self,
+        c: &std::collections::BTreeMap<String, rpg_schema::model::CharacterSpec>,
+    ) {
         let new: HashMap<_, _> = c.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         if new != self.characters {
             self.characters = new;
