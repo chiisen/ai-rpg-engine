@@ -580,7 +580,7 @@ pub struct SaveState {
 ### 9.2 畫面與輸入
 
 - 邏輯解析度 640×360，視窗縮放時等比例置中（Letterbox）。
-- 鍵盤：方向鍵／WASD 移動，Space／Enter／Z 確認，Esc／X 取消與開選單，M 靜音，F5／F9 存讀檔，F2 切換平滑放大。
+- 鍵盤：方向鍵／WASD 移動，Space／Enter／Z 確認，Esc／X 取消與開選單，M 靜音，F5／F9 存讀檔，F2 切換平滑放大，F12 存除錯快照。
 - 觸控：偵測到觸控時，在左下角畫半透明方向鍵、右下角畫 A（確認）／B（取消）圓鈕。
 
 ### 9.3 素材
@@ -638,7 +638,7 @@ rpg-player export <game_data> <資料夾> [--web] # 匯出成可發佈的遊戲�
 
 ## 10. MCP Server（rpg-mcp）
 
-stdio 傳輸（自行實作最小 JSON-RPC 2.0：`initialize`、`tools/list`、`tools/call`、`ping`）。只暴露 17 個高階工具（v0.5 起；這些工具取代人類用的編輯介面）：
+stdio 傳輸（自行實作最小 JSON-RPC 2.0：`initialize`、`tools/list`、`tools/call`、`ping`）。只暴露 18 個高階工具（v0.5 起；這些工具取代人類用的編輯介面）：
 
 | 工具 | 輸入 | 說明 |
 |---|---|---|
@@ -652,6 +652,7 @@ stdio 傳輸（自行實作最小 JSON-RPC 2.0：`initialize`、`tools/list`、`
 | `render_preview` | `project_dir`、`map`、`grid`（預設 true）、`markers`（預設 true） | 不開視窗，把地圖畫成 PNG 回傳（MCP image 內容），含 x／y 座標、格線、出生點（青色虛線框）、遇敵區（淡紅）與看不見的劇情觸發點（黃點）；同時存到專案根目錄 `export/preview/<地圖>.png`。圖片載入順序與播放器相同 |
 | `generate_map` | `project_dir`、`id`、`kind`（village／forest／cave）、`width`（8～64，預設 20）、`height`（6～48，預設 12）、`seed`、`exits`（north／south／east／west）、`name`、`dry_run`（預設 true） | 產生保證可通行的草稿地圖：出口在邊的正中央，旁邊有 `from_<方向>` 出生點，地圖中央有 `default` 出生點，全部用 BFS 檢查互相連通，不通就換種子重試。預設只回傳 grid、legend 和預覽圖；`dry_run=false` 才寫入 |
 | `balance_report` | `project_dir`、`levels`（預設 1、3、5、10） | 數值平衡：用戰鬥的傷害公式（玩家先攻、不用道具、不逃跑），每個組合模擬 300 場，列出勝率、平均回合、平均損血；每隻怪的建議等級＝穿最佳裝備時勝率 ≥ 90% 且平均損血 ≤ 50% 的最低等級；每張地圖的建議等級與從起始等級練上去大約要打幾場；警告代碼 `one_hit`、`no_damage`、`too_long`、`unwinnable`、`no_exp` |
+| `replay_report` | `report_path`、`stop_at`、`last_steps`（預設 30） | 讀取 F12 除錯快照（見 9.5.2）：回傳當下狀態、目前畫面在記憶體裡的內容、記錄檔最後幾行，並重播確認能重現 |
 | `undo` | `project_dir`、`steps`（預設 1） | 退回最近幾次寫入（見 9.5.1） |
 | `list_history` | `project_dir` | 列出寫入紀錄，新的在前 |
 | `validate` | `project_dir` | 全專案驗證，回傳錯誤與警告 |
@@ -663,6 +664,17 @@ stdio 傳輸（自行實作最小 JSON-RPC 2.0：`initialize`、`tools/list`、`
 ### 9.5.1 寫入紀錄與復原
 
 `apply_changes`、`rename_id`、`generate_map` 每次實際寫入前，把整份 `game_data` 的 JSON 備份到 `game_data/.history/<毫秒時間>_<序號>/files/`，並寫一份 `meta.json`（時間、摘要、搬動過的圖片）。只保留最近 20 份。`undo` 把指定的備份整份放回：備份裡沒有的檔案會刪掉，被刪的檔案會回來，搬動的圖片會搬回原處，用過的紀錄隨即移除（目前不支援重做）。讀取專案時會略過以 `.` 開頭的資料夾，所以 `.history` 不會被當成專案資料，也不會進到匯出檔。
+
+### 9.5.2 除錯快照與重播（F12）
+
+引擎隨時記著「最近一次平靜時刻」（走路畫面、沒有待執行指令）的 `SaveState` 與亂數狀態，以及之後的每個輸入；累積滿 200 個輸入且回到平靜時刻，就把起點往後移（一直不平靜時最多記 5000 個，超過標記為無法重播）。遊戲中按 F12，在執行檔旁寫出 `debug_report_<Unix 秒>.json`，內容：
+
+- `project_bundle`：當下的專案資料（不含圖片），重播不需要對方的 game_data
+- `base_state`、`base_rng`、`inputs`：重播起點與之後的輸入
+- `current_state`、`current_rng`、`mode`、`mode_detail`：按下當下的狀態，`mode_detail` 是目前畫面（對話、戰鬥、商店、選單）在記憶體裡的完整內容
+- `toasts`、`log_tail`（記錄檔最後 50 行）、`engine_version`
+
+`rpg-player replay <快照檔> [步數]` 與 MCP 的 `replay_report` 會載入起點、重播輸入，列出每一步的模式、地圖、座標、HP，最後比對和快照是否一致（遊玩秒數除外）。引擎邏輯不依賴畫面與時間，所以同樣的起點與輸入一定得到同樣的結果。
 
 `apply_changes` 的 `changes` 元素：
 
@@ -746,12 +758,12 @@ cargo test --workspace
 | 二 rpg-core | 完成，含整條範例流程的無頭測試 |
 | 三 rpg-player 桌面版 | 完成，Linux 實測；Windows 執行檔為交叉編譯 |
 | 四 WASM | 可編譯，`tools/build_web.sh` 打包；Sam 已在瀏覽器實測可玩 |
-| 五 rpg-mcp | 完成，17 個工具，含協定與工具測試 |
+| 五 rpg-mcp | 完成，18 個工具，含協定與工具測試 |
 | 六 第二版積木 | shop、inn、sign、save_point 完成（v0.2）；cutscene、skill、party 未開始 |
 | v0.2 追加 | 無縫相鄰 `neighbors`、自動圖塊、`find_references`；範例專案加上東邊的小市集 |
 | v0.3 追加 | `simulate`、`export_game`、參數產生角色（`characters`）、音效（`sounds`）與音樂（`music`）、`sound` 指令；網頁版改用 `mq_js_bundle.js` |
 | v0.4 追加 | 畫面提升：Scale2x 平滑放大、Kenney CC0 介面外框、角色陰影與動作、水面動畫、戰鬥數字 |
-| v0.5 追加 | AI 專用工具：`rename_id`、`list_assets`、`undo`、`list_history`、`render_preview`、`generate_map`、`balance_report`（GitHub 里程碑「v0.5 AI 工具」，issue #1～#6）；GitHub Actions CI |
+| v0.5 追加 | AI 專用工具：`rename_id`、`list_assets`、`undo`、`list_history`、`render_preview`、`generate_map`、`balance_report`、`replay_report`、F12 除錯快照（GitHub 里程碑「v0.5 AI 工具」，issue #1～#6）；GitHub Actions CI |
 | Windows 實機 | v0.2.0 由 Sam 在 Windows 實測正常 |
 
 ## 14. 不做的事（第一版）

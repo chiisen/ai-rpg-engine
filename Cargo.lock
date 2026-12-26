@@ -541,7 +541,7 @@ dependencies = [
 
 [[package]]
 name = "rpg-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rpg-schema",
  "serde",
@@ -550,7 +550,7 @@ dependencies = [
 
 [[package]]
 name = "rpg-mcp"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "image",
  "rpg-core",
@@ -562,7 +562,7 @@ dependencies = [
 
 [[package]]
 name = "rpg-player"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "macroquad",
  "notify",
@@ -574,7 +574,7 @@ dependencies = [
 
 [[package]]
 name = "rpg-schema"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "schemars",
  "serde",

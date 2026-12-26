@@ -21,7 +21,7 @@ AI 透過 MCP 工具用「積木」（NPC、寶箱、門、遇敵區、關卡、
 3. 跟村長說話接任務 → 開寶箱拿鐵劍並在選單裝備 → 出村到森林打 3 隻史萊姆 → 回村回報。
 4. 從村子東邊的缺口走出去，會直接走進「東邊的小市集」：道具店可以買賣、旅館可以補血、藍色水晶可以存檔。
 
-操作：方向鍵／WASD 移動，Space／Enter／Z 調查與確認，Esc／X 選單與取消，F5 存檔，F9 讀檔，M 靜音，F2 切換平滑放大（Scale2x）與原始像素。手機或觸控螢幕會自動出現虛擬按鍵。
+操作：方向鍵／WASD 移動，Space／Enter／Z 調查與確認，Esc／X 選單與取消，F5 存檔，F9 讀檔，M 靜音，F2 切換平滑放大（Scale2x）與原始像素，F12 存除錯快照（回報問題時把 `debug_report_*.json` 傳給 Claude）。手機或觸控螢幕會自動出現虛擬按鍵。
 
 ## 讓 AI 用 MCP 做遊戲（Claude Code）
 
@@ -94,6 +94,7 @@ AI 每次寫入，開著的遊戲視窗會自動熱重載；有錯誤時不會�
 | `render_preview` | 不開視窗，把地圖畫成 PNG（含座標、出生點、遇敵區） |
 | `generate_map` | 產生村莊、森林或洞窟的草稿地圖，保證走得通 |
 | `balance_report` | 數值平衡檢查：各等級打每隻怪的勝率、建議等級與警告 |
+| `replay_report` | 讀取遊戲中按 F12 存的除錯快照，重播並查看當下狀態 |
 | `undo` | 退回最近幾次寫入 |
 | `list_history` | 列出寫入紀錄 |
 | `validate` | 全專案驗證 |
@@ -112,6 +113,7 @@ AI 每次寫入，開著的遊戲視窗會自動熱重載；有錯誤時不會�
 .\rpg-player.exe pack D:\games\my_rpg -o game.json  # 打包成單一檔（附帶用到的圖片）
 .\rpg-player.exe simulate D:\games\my_rpg          # 自動試玩到完成所有任務
 .\rpg-player.exe simulate D:\games\my_rpg map:cave_01   # 自動試玩到走進 cave_01
+.\rpg-player.exe replay .\debug_report_1798254482.json   # 重播 F12 除錯快照
 .\rpg-player.exe export D:\games\my_rpg D:\release\my_rpg        # 匯出 Windows 版
 .\rpg-player.exe export D:\games\my_rpg D:\release\my_rpg_web --web  # 匯出網頁版
 ```

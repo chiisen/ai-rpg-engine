@@ -7,6 +7,7 @@
 //! rpg-player pack <game_data> [-o game.json] 打包成單一檔（WASM 與發行版載入用）
 //! rpg-player simulate <game_data> [目標]     自動試玩（目標：all_quests、quest:ID、item:ID、map:ID）
 //! rpg-player export <game_data> <輸出資料夾> [--web]  匯出成可以直接發給別人玩的資料夾
+//! rpg-player replay <debug_report.json> [步數]  載入 F12 除錯快照並重播
 //! ```
 
 mod app;
@@ -49,8 +50,10 @@ fn main() {
                  rpg-player new <目錄>                     產生範例專案到 <目錄>/game_data\n  \
                  rpg-player pack <game_data> [-o game.json] 打包成單一檔\n  \
                  rpg-player simulate <game_data> [目標]    自動試玩，目標預設完成所有任務\n  \
-                 rpg-player export <game_data> <資料夾> [--web] 匯出成可發佈的遊戲資料夾\n\n\
-                 遊戲中：方向鍵／WASD 移動，Space／Enter／Z 確認，Esc／X 取消與選單，F5 存檔，F9 讀檔"
+                 rpg-player export <game_data> <資料夾> [--web] 匯出成可發佈的遊戲資料夾\n  \
+                 rpg-player replay <快照檔> [步數]         載入 F12 除錯快照並重播\n\n\
+                 遊戲中：方向鍵／WASD 移動，Space／Enter／Z 確認，Esc／X 取消與選單，F5 存檔，F9 讀檔，\
+                 F2 切換平滑畫面，F12 存除錯快照"
             );
         }
         Some("export") => {
@@ -84,6 +87,40 @@ fn main() {
                 }
                 Err(e) => {
                     println!("{}", serde_json::json!({ "error": e }));
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some("replay") => {
+            // rpg-player replay <快照檔> [步數]：載入 F12 除錯快照並重播
+            let Some(path) = args.get(1) else {
+                eprintln!("用法：rpg-player replay <debug_report_*.json> [只重播前幾步]");
+                std::process::exit(2);
+            };
+            let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
+                eprintln!("讀不到 {path}：{e}");
+                std::process::exit(1);
+            });
+            let report: rpg_core::debug::DebugReport =
+                serde_json::from_str(&text).unwrap_or_else(|e| {
+                    eprintln!("快照格式錯誤：{e}");
+                    std::process::exit(1);
+                });
+            let stop = args.get(2).and_then(|s| s.parse().ok());
+            match rpg_core::debug::replay(&report, stop) {
+                Ok(r) => {
+                    println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default());
+                    if r.matches {
+                        eprintln!("重播 {} 步，和快照完全一致", r.replayed);
+                    } else if stop.is_some() {
+                        eprintln!("重播前 {} 步（共 {} 步）", r.replayed, report.inputs.len());
+                    } else {
+                        eprintln!("重播 {} 步，和快照不一致：{:?}", r.replayed, r.differences);
+                        std::process::exit(1);
+                    }
+                }
+                Err(e) => {
                     eprintln!("{e}");
                     std::process::exit(1);
                 }

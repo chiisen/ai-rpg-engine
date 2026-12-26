@@ -10,6 +10,8 @@ mod imp {
 
     struct Log {
         file: Option<std::fs::File>,
+        /// 最近幾行，給除錯快照用。
+        recent: std::collections::VecDeque<String>,
         path: PathBuf,
         start: Instant,
     }
@@ -27,6 +29,7 @@ mod imp {
         for p in candidates {
             if let Ok(f) = std::fs::File::create(&p) {
                 return Log {
+                    recent: Default::default(),
                     file: Some(f),
                     path: p,
                     start: Instant::now(),
@@ -34,6 +37,7 @@ mod imp {
             }
         }
         Log {
+            recent: Default::default(),
             file: None,
             path: PathBuf::new(),
             start: Instant::now(),
@@ -65,11 +69,23 @@ mod imp {
         };
         if let Ok(mut l) = m.lock() {
             let t = l.start.elapsed().as_secs_f32();
+            let text = format!("[{t:8.2}] {msg}");
             if let Some(f) = &mut l.file {
-                let _ = writeln!(f, "[{t:8.2}] {msg}");
+                let _ = writeln!(f, "{text}");
                 let _ = f.flush();
             }
+            l.recent.push_back(text);
+            if l.recent.len() > 50 {
+                l.recent.pop_front();
+            }
         }
+    }
+
+    /// 記錄檔最後 50 行。
+    pub fn tail() -> Vec<String> {
+        LOG.get()
+            .and_then(|m| m.lock().ok().map(|l| l.recent.iter().cloned().collect()))
+            .unwrap_or_default()
     }
 
     pub fn path() -> String {
@@ -83,6 +99,10 @@ mod imp {
 mod imp {
     pub fn init() {}
     pub fn line(_msg: &str) {}
+    #[allow(dead_code)]
+    pub fn tail() -> Vec<String> {
+        Vec::new()
+    }
     #[allow(dead_code)]
     pub fn path() -> String {
         String::new()

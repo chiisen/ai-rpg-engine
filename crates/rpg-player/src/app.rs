@@ -540,6 +540,46 @@ impl App {
         }
     }
 
+    /// F12：把目前的遊戲狀態、最近的輸入、專案資料和記錄檔寫成一個除錯快照。
+    #[cfg(not(target_arch = "wasm32"))]
+    fn debug_snapshot(&mut self) {
+        let (Some(e), Some(p)) = (&mut self.engine, &self.project) else {
+            return;
+        };
+        let now = macroquad::miniquad::date::now() as u64;
+        let report = rpg_core::debug::make_report(
+            e,
+            rpg_schema::bundle(p),
+            crate::log::tail(),
+            env!("CARGO_PKG_VERSION"),
+            now,
+        );
+        let name = format!("debug_report_{now}.json");
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        if let Some(d) = std::env::current_exe()
+            .ok()
+            .and_then(|x| x.parent().map(PathBuf::from))
+        {
+            dirs.push(d);
+        }
+        dirs.push(std::env::temp_dir());
+        let text = serde_json::to_string_pretty(&report).unwrap_or_default();
+        for d in dirs {
+            let path = d.join(&name);
+            if std::fs::write(&path, &text).is_ok() {
+                crate::log::line(&format!(
+                    "除錯快照：{}（{} 個輸入，可重播：{}）",
+                    path.display(),
+                    report.inputs.len(),
+                    report.replayable
+                ));
+                e.toast(format!("已存除錯快照：{name}"));
+                return;
+            }
+        }
+        e.toast("除錯快照寫入失敗");
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn load(&mut self) -> bool {
         let Some(p) = &self.project else {
@@ -598,6 +638,9 @@ impl App {
             }
             if is_key_pressed(KeyCode::F9) {
                 self.load();
+            }
+            if is_key_pressed(KeyCode::F12) {
+                self.debug_snapshot();
             }
         }
 

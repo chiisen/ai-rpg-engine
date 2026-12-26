@@ -4,6 +4,7 @@
 
 pub mod balance;
 pub mod battle;
+pub mod debug;
 pub mod rng;
 pub mod sim;
 pub mod state;
@@ -163,6 +164,8 @@ pub struct Engine {
     pub save_requested: bool,
     /// 這次按鍵要播的音效名稱，播放器取走後清掉。
     pub sounds: Vec<String>,
+    /// 除錯快照用：最近一次「平靜時刻」的狀態與之後的輸入。
+    pub recorder: debug::Recorder,
     queue: VecDeque<Action>,
     rng: Rng,
 }
@@ -209,7 +212,7 @@ impl Engine {
             steps: 0,
             battles_won: 0,
         };
-        Engine {
+        let mut e = Engine {
             game,
             state,
             mode: Mode::Explore,
@@ -217,9 +220,12 @@ impl Engine {
             last_move: None,
             save_requested: false,
             sounds: Vec::new(),
+            recorder: debug::Recorder::default(),
             queue: VecDeque::new(),
             rng: Rng::new(seed),
-        }
+        };
+        e.recorder.reset(&e.state, e.rng.state());
+        e
     }
 
     /// 從存檔繼續。
@@ -227,6 +233,7 @@ impl Engine {
         let mut e = Engine::new(game, seed);
         e.state = save;
         e.fix_position();
+        e.recorder.reset(&e.state, e.rng.state());
         e
     }
 
@@ -494,6 +501,27 @@ impl Engine {
     // ───────────────────────── 輸入 ─────────────────────────
 
     pub fn press(&mut self, input: Input) {
+        self.recorder.push(input);
+        self.press_inner(input);
+        if self.is_idle() && self.recorder.inputs.len() >= debug::KEEP_INPUTS {
+            self.recorder.reset(&self.state, self.rng.state());
+        }
+    }
+
+    /// 在一般走路畫面、沒有待執行的指令：這時候的狀態可以完整存成快照起點。
+    pub fn is_idle(&self) -> bool {
+        matches!(self.mode, Mode::Explore) && self.queue.is_empty()
+    }
+
+    pub fn rng_state(&self) -> u64 {
+        self.rng.state()
+    }
+
+    pub fn set_rng_state(&mut self, state: u64) {
+        self.rng = Rng::from_state(state);
+    }
+
+    fn press_inner(&mut self, input: Input) {
         self.last_move = None;
         let before = self.snapshot();
         match &self.mode {

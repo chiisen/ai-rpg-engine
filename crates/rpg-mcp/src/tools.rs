@@ -1,5 +1,5 @@
 //! MCP 工具：init_project、get_summary、read_entry、find_references、apply_changes、rename_id、list_assets、
-//! undo、list_history、render_preview、generate_map、balance_report、validate、simulate、export_game、get_schema、launch_preview。
+//! undo、list_history、render_preview、generate_map、balance_report、replay_report、validate、simulate、export_game、get_schema、launch_preview。
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -166,6 +166,19 @@ struct BalanceArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct ReplayArgs {
+    /// F12 除錯快照檔（debug_report_*.json）的路徑。
+    report_path: String,
+    /// 只重播前幾個輸入（逐步檢查用）；不給就全部重播。
+    #[serde(default)]
+    stop_at: Option<usize>,
+    /// 回傳最後幾步的紀錄，預設 30。
+    #[serde(default)]
+    last_steps: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct UndoArgs {
     project_dir: String,
     /// 退回幾步，預設 1。
@@ -253,6 +266,11 @@ pub fn list() -> Vec<Value> {
             "name": "balance_report",
             "description": "數值平衡檢查：用和戰鬥相同的傷害公式，模擬各等級（沒裝備、最佳裝備）打每隻怪的勝率、回合數、損血；算出每隻怪與每張地圖的建議等級、練到那個等級大約要打幾場，並警告一擊必殺、打不動、戰鬥太久、打不贏、沒經驗值。調整怪物或裝備數值後用它檢查。",
             "inputSchema": schema::<BalanceArgs>(),
+        }),
+        json!({
+            "name": "replay_report",
+            "description": "讀取玩家在遊戲中按 F12 產生的除錯快照：回傳當下狀態（地圖、座標、旗標、背包、任務、目前畫面在記憶體裡的內容、記錄檔最後幾行），並從快照起點重播最近的輸入，確認能重現。可用 stop_at 重播到某一步，看那一步的狀態。",
+            "inputSchema": schema::<ReplayArgs>(),
         }),
         json!({
             "name": "validate",
@@ -392,6 +410,33 @@ pub fn call(state: &mut State, name: &str, args: Value) -> Result<Value, Value> 
             let (_, p) = load(&a.project_dir)?;
             let r = rpg_core::balance::report(&rpg_schema::compile(&p), &a.levels);
             Ok(serde_json::to_value(r).unwrap_or_default())
+        }
+        "replay_report" => {
+            let a: ReplayArgs = parse(args)?;
+            let text = std::fs::read_to_string(&a.report_path)
+                .map_err(|e| json!({"error": format!("讀不到 {}：{e}", a.report_path)}))?;
+            let r: rpg_core::debug::DebugReport = serde_json::from_str(&text)
+                .map_err(|e| json!({"error": format!("快照格式錯誤：{e}")}))?;
+            let replay = rpg_core::debug::replay(&r, a.stop_at).map(|mut res| {
+                let keep = a.last_steps.unwrap_or(30);
+                let skip = res.steps.len().saturating_sub(keep);
+                res.steps.drain(..skip);
+                res
+            });
+            Ok(json!({
+                "title": r.title,
+                "engine_version": r.engine_version,
+                "mode": r.mode,
+                "mode_detail": r.mode_detail,
+                "current_state": r.current_state,
+                "toasts": r.toasts,
+                "log_tail": r.log_tail,
+                "inputs": r.inputs.len(),
+                "replay": match replay {
+                    Ok(res) => serde_json::to_value(res).unwrap_or_default(),
+                    Err(e) => json!({"error": e}),
+                },
+            }))
         }
         "validate" => {
             let a: ProjectArg = parse(args)?;

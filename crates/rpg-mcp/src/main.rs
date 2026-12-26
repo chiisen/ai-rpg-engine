@@ -170,7 +170,7 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         )
         .unwrap();
-        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 17);
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 18);
         let r = handle(&mut s, json!({"jsonrpc": "2.0", "id": 3, "method": "nope"})).unwrap();
         assert_eq!(r["error"]["code"], -32601);
     }
@@ -323,6 +323,26 @@ mod tests {
         );
         assert!(!err, "{v}");
         assert!(v["enemies"][0]["recommended_level"].is_number(), "{v}");
+        // 除錯快照
+        let p = rpg_schema::template_project(None);
+        let mut e = rpg_core::Engine::new(rpg_schema::compile(&p), 5);
+        for k in [
+            rpg_core::Input::Left,
+            rpg_core::Input::Up,
+            rpg_core::Input::Up,
+        ] {
+            e.press(k);
+        }
+        let rep = rpg_core::debug::make_report(&e, rpg_schema::bundle(&p), vec![], "test", 0);
+        let rp = dir.join("debug_report_test.json");
+        std::fs::write(&rp, serde_json::to_string(&rep).unwrap()).unwrap();
+        let (err, v) = call(
+            &mut s,
+            "replay_report",
+            json!({"report_path": rp.to_string_lossy()}),
+        );
+        assert!(!err, "{v}");
+        assert_eq!(v["replay"]["matches"], true, "{v}");
         // 素材清單
         let (err, v) = call(
             &mut s,
