@@ -29,8 +29,19 @@ body=$(mktemp)
     echo "失敗的步驟：$steps"
     echo
     echo '```'
-    gh api "repos/$repo/actions/jobs/$id/logs" 2>/dev/null | sed 's/^[0-9T:.-]*Z //' |
-      grep -v '^##\[group\]\|^##\[endgroup\]' | tail -n 60 || echo "（讀不到 log）"
+    log=""
+    # 工作剛結束時 log 可能還沒準備好，重試幾次
+    for _ in 1 2 3 4 5; do
+      if log=$(gh api "repos/$repo/actions/jobs/$id/logs" 2>/dev/null) && [ -n "$log" ]; then
+        break
+      fi
+      sleep 10
+    done
+    if [ -n "$log" ]; then
+      printf '%s\n' "$log" | sed 's/^[0-9T:.-]*Z //' | grep -v '^##\[group\]\|^##\[endgroup\]' | tail -n 60
+    else
+      echo "（讀不到 log，請看執行紀錄）"
+    fi
     echo '```'
     echo
   done

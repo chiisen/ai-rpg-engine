@@ -14,7 +14,12 @@ mod imp {
         recent: std::collections::VecDeque<String>,
         path: PathBuf,
         start: Instant,
+        /// 已寫入的位元組數；超過上限就停止寫檔，避免記錄檔越長越大。
+        written: u64,
     }
+
+    /// 記錄檔大小上限。
+    const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
     static LOG: OnceLock<Mutex<Log>> = OnceLock::new();
 
@@ -33,6 +38,7 @@ mod imp {
                     file: Some(f),
                     path: p,
                     start: Instant::now(),
+                    written: 0,
                 };
             }
         }
@@ -41,6 +47,7 @@ mod imp {
             file: None,
             path: PathBuf::new(),
             start: Instant::now(),
+            written: 0,
         }
     }
 
@@ -70,9 +77,16 @@ mod imp {
         if let Ok(mut l) = m.lock() {
             let t = l.start.elapsed().as_secs_f32();
             let text = format!("[{t:8.2}] {msg}");
+            let over = l.written + text.len() as u64 > MAX_BYTES;
+            l.written += text.len() as u64 + 1;
             if let Some(f) = &mut l.file {
-                let _ = writeln!(f, "{text}");
-                let _ = f.flush();
+                if over {
+                    let _ = writeln!(f, "（記錄檔超過 4 MB，之後不再寫入；重新啟動會清空）");
+                    l.file = None;
+                } else {
+                    let _ = writeln!(f, "{text}");
+                    let _ = f.flush();
+                }
             }
             l.recent.push_back(text);
             if l.recent.len() > 50 {
