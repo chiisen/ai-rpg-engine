@@ -528,6 +528,16 @@ not_started ──(接受)──▶ active ──(目標全部達成)──▶ r
 - `raw_script_used`：使用了萬用後門。
 - `neighbor_one_way`：A 的 `neighbors` 指向 B，B 對面那一邊沒有接回 A。
 
+### 7.4 多語系（v0.7）
+
+- 原文（專案內容與引擎介面）照常用專案的語言寫，翻譯在畫面顯示前才套用（`rpg_schema::i18n::Translator`）。
+- 專案翻譯：`game_data/locales/{語言}.json`，內容是 `{"原文": "譯文"}`。原文可以是樣板：`{player}`、`{}` 這類空位會比對實際文字，抓到的部分再翻譯一次填進譯文，例如 `"{player}，你來得正好！": "{player}, perfect timing!"`。
+- 引擎介面（選單、提示、系統與戰鬥訊息）的英文內建在引擎裡。
+- `apply_changes` 新增 kind `locale`：id 是語言代碼，data 是 `{原文: 譯文}`，upsert 會合併進現有的表，delete 刪掉整個語言。
+- 驗證：有翻譯檔的語言，會用 `translation_missing` 警告列出還沒翻的句子。
+- `project.json` 的 `language` 是一開始用的語言；玩家在標題畫面切換語言，桌面版會記在 `settings.json`。
+- 範例專案附完整英文翻譯。
+
 ### 7.3 語意檢查（v0.6，警告）
 
 格式全對時，`validate` 會再做語意檢查（`rpg_schema::lint`），抓「資料沒錯、玩起來會出事」的地方：

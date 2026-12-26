@@ -170,6 +170,7 @@ fn to_tree(p: &Project) -> Value {
     m.insert("items".into(), to_value(&p.items));
     m.insert("enemies".into(), to_value(&p.enemies));
     m.insert("encounters".into(), to_value(&p.encounters));
+    m.insert("locales".into(), to_value(&p.locales));
     Value::Object(m)
 }
 
@@ -186,6 +187,7 @@ fn from_tree(mut tree: Value) -> Result<Project, String> {
         items: take(&mut tree, "items")?,
         enemies: take(&mut tree, "enemies")?,
         encounters: take(&mut tree, "encounters")?,
+        locales: take(&mut tree, "locales")?,
     })
 }
 

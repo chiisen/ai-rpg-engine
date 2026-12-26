@@ -36,6 +36,8 @@ struct Ui {
     font: Font,
     /// 目前字型裡有外框的字（字型瘦身用；專案出現新字時重建）。
     font_chars: std::collections::BTreeSet<char>,
+    /// 顯示前翻譯（原文語言時什麼都不做）。
+    tr: rpg_schema::i18n::Translator,
     scale: f32,
     ox: f32,
     oy: f32,
@@ -169,6 +171,7 @@ impl Ui {
     /// y 是文字頂端。
     fn text(&self, s: &str, x: f32, y: f32, size: f32, c: Color) {
         crate::perf::count_draw();
+        let s = &self.tr.t(s);
         let b = Self::font_bucket(size);
         let px = self.px(b);
         let scale = size / b;
@@ -196,6 +199,10 @@ impl Ui {
         self.text(s, x, y, size, c);
     }
     fn measure(&self, s: &str, size: f32) -> f32 {
+        self.measure_raw(&self.tr.t(s), size)
+    }
+    /// 量已經翻譯好的文字。
+    fn measure_raw(&self, s: &str, size: f32) -> f32 {
         let b = Self::font_bucket(size);
         measure_text(s, Some(&self.font), self.px(b), size / b).width / self.scale
     }
@@ -203,17 +210,32 @@ impl Ui {
         let w = self.measure(s, size);
         self.text_shadow(s, cx - w / 2.0, y, size, c);
     }
-    /// 依寬度換行（逐字，適合中文）。
+    /// 依寬度換行：中文逐字換行，英文等有空白的文字在單字之間換行。
     fn wrap(&self, s: &str, size: f32, max_w: f32) -> Vec<String> {
+        let s = &self.tr.t(s);
         let mut lines = Vec::new();
         for para in s.split('\n') {
             let mut cur = String::new();
             for ch in para.chars() {
                 cur.push(ch);
-                if self.measure(&cur, size) > max_w {
+                if self.measure_raw(&cur, size) > max_w {
                     cur.pop();
-                    lines.push(std::mem::take(&mut cur));
-                    cur.push(ch);
+                    let word_char = ch.is_ascii_alphanumeric() || ch.is_ascii_punctuation();
+                    match cur.rfind(' ').filter(|&sp| word_char && sp > 0) {
+                        Some(sp) => {
+                            let rest = cur[sp + 1..].to_string();
+                            cur.truncate(sp);
+                            lines.push(std::mem::take(&mut cur));
+                            cur = rest;
+                            cur.push(ch);
+                        }
+                        None => {
+                            lines.push(std::mem::take(&mut cur));
+                            if ch != ' ' {
+                                cur.push(ch);
+                            }
+                        }
+                    }
                 }
             }
             lines.push(cur);
@@ -556,6 +578,8 @@ enum Screen {
 struct App {
     /// 上一幀所在的地圖（換地圖時清圖片快取用）。
     last_map: Option<String>,
+    /// 目前語言代碼（rpg_schema::i18n::LANGUAGES）。
+    lang: String,
     audio: crate::audio::Audio,
     ui: Ui,
     assets: Assets,
@@ -648,6 +672,37 @@ impl App {
         self.ui.font.populate_font_cache(&chars, px);
     }
 
+    /// 換語言：重建翻譯器；remember 為 true 時記到 settings.json。
+    fn set_language(&mut self, lang: &str, remember: bool) {
+        self.lang = lang.to_string();
+        self.ui.tr = rpg_schema::i18n::Translator::new(self.project.as_ref(), lang);
+        crate::log::line(&format!("語言：{lang}"));
+        #[cfg(not(target_arch = "wasm32"))]
+        if remember {
+            let path = self.save_path.with_file_name("settings.json");
+            let _ = std::fs::write(&path, serde_json::json!({ "language": lang }).to_string());
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = remember;
+    }
+
+    /// 玩家上次選的語言（settings.json）。
+    fn saved_language(&self) -> Option<String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let text =
+                std::fs::read_to_string(self.save_path.with_file_name("settings.json")).ok()?;
+            let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+            let l = v.get("language")?.as_str()?;
+            rpg_schema::i18n::LANGUAGES
+                .iter()
+                .any(|(c, _)| *c == l)
+                .then(|| l.to_string())
+        }
+        #[cfg(target_arch = "wasm32")]
+        None
+    }
+
     fn set_project(&mut self, p: Project) {
         let report = validate(&p);
         crate::log::line(&format!(
@@ -677,6 +732,8 @@ impl App {
                 e.toast("已套用變更");
             }
             self.project = Some(p);
+            let lang = self.lang.clone();
+            self.set_language(&lang, false);
         } else {
             self.banner = issues_to_lines(&report.errors);
         }
@@ -876,16 +933,27 @@ impl App {
             auto_held = h;
         }
 
-        let n = if self.save_exists() { 2 } else { 1 };
+        // 選項：新遊戲、（繼續遊戲）、語言
+        let n = if self.save_exists() { 3 } else { 2 };
         if let Screen::Title { cursor } = &mut self.screen {
             let mut choose = None;
+            let mut lang_step = 0i32;
             for inp in &pressed {
                 match inp {
                     Input::Up => *cursor = (*cursor + n - 1) % n,
                     Input::Down => *cursor = (*cursor + 1) % n,
+                    Input::Left if *cursor == n - 1 => lang_step -= 1,
+                    Input::Right if *cursor == n - 1 => lang_step += 1,
+                    Input::Confirm if *cursor == n - 1 => lang_step += 1,
                     Input::Confirm => choose = Some(*cursor),
                     _ => {}
                 }
+            }
+            if lang_step != 0 {
+                let langs = rpg_schema::i18n::LANGUAGES;
+                let i = langs.iter().position(|(c, _)| *c == self.lang).unwrap_or(0) as i32;
+                let next = (i + lang_step).rem_euclid(langs.len() as i32) as usize;
+                self.set_language(langs[next].0, true);
             }
             match choose {
                 Some(0) => self.start_new(),
@@ -1218,12 +1286,18 @@ impl App {
         u.sprite(&elder, 220.0, 160.0, 48.0, 48.0, WHITE);
         u.sprite(&hero, 296.0, 160.0 + bob.abs(), 48.0, 48.0, WHITE);
         u.sprite(&slime, 372.0, 166.0 - bob.abs() * 0.5, 48.0, 48.0, WHITE);
-        let mut opts = vec!["新遊戲"];
+        let mut opts = vec!["新遊戲".to_string()];
         if self.save_exists() {
-            opts.push("繼續遊戲");
+            opts.push("繼續遊戲".into());
         }
+        let lang_name = rpg_schema::i18n::LANGUAGES
+            .iter()
+            .find(|(c, _)| *c == self.lang)
+            .map(|(_, n)| *n)
+            .unwrap_or("?");
+        opts.push(format!("語言：{}", lang_name));
         for (i, o) in opts.iter().enumerate() {
-            let y = 236.0 + i as f32 * 30.0;
+            let y = 228.0 + i as f32 * 28.0;
             let c = if i == cursor { GOLD } else { INK };
             let label = if i == cursor {
                 format!("▶ {o}")
@@ -1625,8 +1699,12 @@ impl App {
             u.frame(x + 10.0, y - 22.0, sw, 24.0);
             u.text(&s, x + 20.0, y - 19.0, 15.0, GOLD);
         }
-        for (i, line) in u.wrap(&text, 17.0, w - 32.0).iter().take(3).enumerate() {
-            u.text(line, x + 16.0, y + 14.0 + i as f32 * 25.0, 17.0, INK);
+        let (mut lines, mut size, mut gap) = (u.wrap(&text, 17.0, w - 32.0), 17.0, 25.0);
+        if lines.len() > 3 {
+            (lines, size, gap) = (u.wrap(&text, 14.0, w - 32.0), 14.0, 19.0);
+        }
+        for (i, line) in lines.iter().take(4).enumerate() {
+            u.text(line, x + 16.0, y + 12.0 + i as f32 * gap, size, INK);
         }
         if e.dialogue_showing_choices() {
             let cw = v
@@ -1665,12 +1743,19 @@ impl App {
             u.frame(x + 10.0, y - 22.0, sw, 24.0);
             u.text(s, x + 20.0, y - 19.0, 15.0, GOLD);
         }
-        let mut lines = Vec::new();
-        for part in v.text.split('\n') {
-            lines.extend(u.wrap(part, 17.0, w - 32.0));
+        // 先翻譯整段（翻譯表的原文含換行），再分行；超過三行就縮小字級塞進四行（英文常比中文長）
+        let text = u.tr.t(&v.text);
+        let split = |size: f32| -> Vec<String> {
+            text.split('\n')
+                .flat_map(|part| u.wrap(part, size, w - 32.0))
+                .collect()
+        };
+        let (mut lines, mut size, mut gap) = (split(17.0), 17.0, 25.0);
+        if lines.len() > 3 {
+            (lines, size, gap) = (split(14.0), 14.0, 19.0);
         }
-        for (i, line) in lines.iter().take(3).enumerate() {
-            u.text(line, x + 16.0, y + 14.0 + i as f32 * 25.0, 17.0, INK);
+        for (i, line) in lines.iter().take(4).enumerate() {
+            u.text(line, x + 16.0, y + 12.0 + i as f32 * gap, size, INK);
         }
         if v.choices.is_empty() {
             if (self.time * 3.0).sin() > 0.0 {
@@ -1846,7 +1931,13 @@ impl App {
                 u.cursor(244.0, y, 14.0);
             }
             let tag = if *equipped { "【裝備中】" } else { "" };
-            u.text(&format!("{name}{tag}"), 262.0, y, 14.0, c);
+            u.text(
+                &format!("{}{}", u.tr.t(name), u.tr.t(tag)),
+                262.0,
+                y,
+                14.0,
+                c,
+            );
             u.text(&format!("×{n}"), 560.0, y, 14.0, c);
             let _ = id;
         }
@@ -2203,6 +2294,7 @@ pub async fn run(source: Source) {
     let ui = Ui {
         font,
         font_chars,
+        tr: Default::default(),
         scale: 1.0,
         ox: 0.0,
         oy: 0.0,
@@ -2247,6 +2339,7 @@ pub async fn run(source: Source) {
 
     let mut app = App {
         last_map: None,
+        lang: rpg_schema::i18n::SOURCE_LANG.into(),
         audio: crate::audio::Audio::new(),
         ui,
         assets,
@@ -2281,6 +2374,12 @@ pub async fn run(source: Source) {
     if let Some(p) = &app.project {
         app.audio.set_project(p);
     }
+    // 語言：玩家選過的 → 專案預設 → 原文
+    let lang = app
+        .saved_language()
+        .or_else(|| app.project.as_ref().and_then(|p| p.config.language.clone()))
+        .unwrap_or_else(|| rpg_schema::i18n::SOURCE_LANG.into());
+    app.set_language(&lang, false);
     crate::log::line(&format!(
         "記憶體：圖片與專案載入後 {:.1} MB",
         crate::perf::heap_mb()

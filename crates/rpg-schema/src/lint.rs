@@ -141,6 +141,32 @@ pub fn lint(p: &Project) -> Vec<Issue> {
         }
     }
 
+    // 5. 漏翻：有翻譯檔的語言，列出還沒翻的句子
+    if !p.locales.is_empty() {
+        let texts = crate::i18n::display_strings(p);
+        for lang in p.locales.keys() {
+            let t = crate::i18n::Translator::new(Some(p), lang);
+            let missing: Vec<&String> = texts.iter().filter(|s| !t.has(s)).collect();
+            if !missing.is_empty() {
+                let list: Vec<String> = missing
+                    .iter()
+                    .take(20)
+                    .map(|s| format!("「{s}」"))
+                    .collect();
+                out.push(
+                    Issue::new(
+                        "translation_missing",
+                        format!("locales/{lang}.json"),
+                        format!("{lang} 還有 {} 句沒翻譯：{}", missing.len(), list.join("、")),
+                    )
+                    .hint(format!(
+                        "用 apply_changes 的 {{\"op\":\"upsert\",\"kind\":\"locale\",\"id\":\"{lang}\",\"data\":{{\"原文\":\"譯文\"}}}} 補上；原文要和畫面上的字完全一樣，可以保留 {{player}} 之類的空位"
+                    )),
+                );
+            }
+        }
+    }
+
     // 4. 買不起的商品：沒有任何賺錢方式，價格又超過初始金錢
     let gold_source = p.enemies.values().any(|e| e.gold > 0)
         || serde_json::to_string(&t)

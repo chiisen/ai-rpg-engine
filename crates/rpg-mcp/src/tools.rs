@@ -978,6 +978,10 @@ fn read_entry(p: &Project, kind: Kind, id: Option<&str>) -> Result<Value, Value>
             let id = need_id()?;
             serde_json::to_value(p.enemies.get(id).ok_or_else(|| not_found(id))?)
         }
+        Kind::Locale => {
+            let id = need_id()?;
+            serde_json::to_value(p.locales.get(id).ok_or_else(|| not_found(id))?)
+        }
         Kind::Encounter => {
             let id = need_id()?;
             serde_json::to_value(p.encounters.get(id).ok_or_else(|| not_found(id))?)

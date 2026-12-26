@@ -12,6 +12,7 @@ pub mod b64;
 pub mod charagen;
 pub mod compile;
 pub mod hero_sheet;
+pub mod i18n;
 pub mod issue;
 pub mod lint;
 pub mod mapgen;

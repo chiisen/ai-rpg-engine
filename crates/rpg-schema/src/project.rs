@@ -31,6 +31,8 @@ pub struct Project {
     pub items: BTreeMap<String, Item>,
     pub enemies: BTreeMap<String, Enemy>,
     pub encounters: BTreeMap<String, Encounter>,
+    /// 翻譯：語言代碼（例如 en）→ 原文 → 譯文。檔案是 locales/{語言}.json。
+    pub locales: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 fn parse_json<T: DeserializeOwned>(path: &str, text: &str) -> Result<T, Issue> {
@@ -120,6 +122,24 @@ impl Project {
                 Err(e) => issues.push(e),
             }
         }
+        let mut locales = BTreeMap::new();
+        for (path, text) in files {
+            let Some(lang) = path
+                .strip_prefix("locales/")
+                .and_then(|r| r.strip_suffix(".json"))
+            else {
+                continue;
+            };
+            if lang.contains('/') {
+                continue;
+            }
+            match parse_json::<BTreeMap<String, String>>(path, text) {
+                Ok(m) => {
+                    locales.insert(lang.to_string(), m);
+                }
+                Err(e) => issues.push(e),
+            }
+        }
         let dialogues = match files.get(DIALOGUES_FILE) {
             None => BTreeMap::new(),
             Some(t) => parse_json(DIALOGUES_FILE, t)
@@ -162,6 +182,7 @@ impl Project {
                 items,
                 enemies,
                 encounters,
+                locales,
             }),
             _ => Err(issues),
         }
@@ -182,6 +203,9 @@ impl Project {
         f.insert(ENEMIES_FILE.into(), pretty(&to_table(&enemies)));
         let enc: Vec<&Encounter> = self.encounters.values().collect();
         f.insert(ENCOUNTERS_FILE.into(), pretty(&to_table(&enc)));
+        for (lang, m) in &self.locales {
+            f.insert(format!("locales/{lang}.json"), pretty(m));
+        }
         f
     }
 
@@ -216,7 +240,9 @@ impl Project {
             written.push(rel.clone());
         }
         for rel in old_files.keys() {
-            if rel.starts_with("maps/") && !new_files.contains_key(rel) {
+            if (rel.starts_with("maps/") || rel.starts_with("locales/"))
+                && !new_files.contains_key(rel)
+            {
                 std::fs::remove_file(dir.join(rel))?;
                 written.push(rel.clone());
             }
@@ -261,6 +287,7 @@ impl Project {
                     Kind::Item => self.items.remove(&id).is_some(),
                     Kind::Enemy => self.enemies.remove(&id).is_some(),
                     Kind::Encounter => self.encounters.remove(&id).is_some(),
+                    Kind::Locale => self.locales.remove(&id).is_some(),
                 };
                 if !removed {
                     return Err(Issue::new(
@@ -289,6 +316,24 @@ impl Project {
                     Kind::Project => {
                         self.config = serde_json::from_value(data).map_err(parse_err)?;
                         Ok(vec!["project".into()])
+                    }
+                    Kind::Locale => {
+                        let lang = c.id.clone().ok_or_else(|| {
+                            Issue::new("change_shape", at, "locale 必須用 id 指定語言代碼，例如 en")
+                        })?;
+                        if !crate::i18n::valid_lang(&lang) {
+                            return Err(Issue::new(
+                                "invalid_id",
+                                at,
+                                format!("語言代碼「{lang}」格式不對"),
+                            )
+                            .hint("用小寫的語言代碼，例如 en、ja、zh-tw"));
+                        }
+                        let m: BTreeMap<String, String> =
+                            serde_json::from_value(data).map_err(parse_err)?;
+                        let n = m.len();
+                        self.locales.entry(lang.clone()).or_default().extend(m);
+                        Ok(vec![format!("locale:{lang}（{n} 句）")])
                     }
                     Kind::Map => {
                         let mut data = data;
@@ -494,6 +539,8 @@ pub enum Kind {
     Item,
     Enemy,
     Encounter,
+    /// 翻譯表：id 是語言代碼（例如 en），data 是 {原文: 譯文}；upsert 會合併進現有的表。
+    Locale,
 }
 
 impl Kind {
@@ -506,6 +553,7 @@ impl Kind {
             Kind::Item => "item",
             Kind::Enemy => "enemy",
             Kind::Encounter => "encounter",
+            Kind::Locale => "locale",
         }
     }
 }
@@ -534,6 +582,7 @@ pub fn schema_for_kind(kind: Kind) -> Value {
         Kind::Item => schemars::schema_for!(Item),
         Kind::Enemy => schemars::schema_for!(Enemy),
         Kind::Encounter => schemars::schema_for!(Encounter),
+        Kind::Locale => schemars::schema_for!(BTreeMap<String, String>),
     };
     serde_json::to_value(s).unwrap_or(Value::Null)
 }

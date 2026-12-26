@@ -19,7 +19,7 @@ There is no editor. You describe the game to an AI agent (for example Claude Cod
 | **Character generated from parameters** | | |
 | ![Generated character](docs/screenshots/character.png) | | |
 
-> The built-in sample game and its UI text are in Traditional Chinese. Your own projects can use any language.
+> The game can switch between English and Traditional Chinese on the title screen (Language option). Your own projects can be written in any language and translated with `locales/{lang}.json`.
 
 ## Why AI-first
 
@@ -80,6 +80,10 @@ Every write hot-reloads the open game window. A write with errors is not saved, 
 | Script (escape hatch) | `{ "script": [{ "cmd": "toast", "text": "..." }] }` |
 
 A map can also set `"neighbors": { "east": "meadow_01" }` to walk straight into the next map without a door. Water (`~`) and walls (`#`) draw their edges automatically.
+
+### Multiple languages
+
+Write the game in one language, then add translations as a plain table in `game_data/locales/en.json` (`{"source text": "translation"}`). Placeholders such as `{player}` are matched automatically. The agent can add translations with `apply_changes` (kind `locale`), and `validate` lists every untranslated line. The engine's own UI ships with English and Traditional Chinese.
 
 ### No art or audio needed
 

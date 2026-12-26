@@ -61,6 +61,10 @@ pub struct ProjectConfig {
     /// 沒寫參數的曲名也會播放，依名稱自動決定風格。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub music: BTreeMap<String, crate::synth::MusicSpec>,
+    /// 遊戲一開始用的語言（例如 en）。沒寫就用原文（繁體中文）。玩家在標題畫面切換過會記住自己的選擇。
+    /// 翻譯放在 locales/{語言}.json：{"原文": "譯文"}，原文可以含 {player} 之類的空位。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 /// 角色外觀參數。每個欄位都有預設值，只寫想改的就好。
