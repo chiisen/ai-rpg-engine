@@ -1,5 +1,5 @@
 //! MCP 工具：init_project、get_summary、read_entry、find_references、apply_changes、rename_id、list_assets、
-//! undo、list_history、render_preview、generate_map、balance_report、replay_report、fuzz、validate、simulate、export_game、get_schema、launch_preview。
+//! undo、list_history、render_preview、generate_map、balance_report、replay_report、fuzz、coverage、validate、simulate、export_game、get_schema、launch_preview。
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -293,6 +293,11 @@ pub fn list() -> Vec<Value> {
             "inputSchema": schema::<FuzzArgs>(),
         }),
         json!({
+            "name": "coverage",
+            "description": "覆蓋率：主線自動試玩（多種子，完成後繼續亂走）加亂按測試，統計地圖、可走的格子、對話、寶箱與一次性事件、怪物、商店有多少被碰過，列出從沒碰到的。沒碰到的通常代表走不到、條件永遠不成立，值得檢查。",
+            "inputSchema": schema::<FuzzArgs>(),
+        }),
+        json!({
             "name": "validate",
             "description": "驗證整個專案，回傳錯誤與警告。",
             "inputSchema": schema::<ProjectArg>(),
@@ -501,6 +506,22 @@ pub fn call(state: &mut State, name: &str, args: Value) -> Result<Value, Value> 
                 o.insert("ok".into(), json!(s.findings.is_empty()));
             }
             Ok(v)
+        }
+        "coverage" => {
+            let a: FuzzArgs = parse(args)?;
+            let (_, p) = load(&a.project_dir)?;
+            let r = validate(&p);
+            if !r.ok() {
+                return Err(json!({"error": "專案有錯誤，先修好再測", "errors": r.errors}));
+            }
+            let opts = rpg_core::fuzz::FuzzOptions {
+                seeds: a.seeds.unwrap_or(20).clamp(1, 1000),
+                steps: a.steps.unwrap_or(3000).clamp(10, 200_000),
+                seconds: Some(a.seconds.unwrap_or(30.0).clamp(1.0, 600.0)),
+                ..Default::default()
+            };
+            let rep = rpg_core::coverage::coverage(&rpg_schema::compile(&p), 3, &opts);
+            Ok(serde_json::to_value(rep).unwrap_or_default())
         }
         "validate" => {
             let a: ProjectArg = parse(args)?;

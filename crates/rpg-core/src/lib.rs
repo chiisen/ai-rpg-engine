@@ -4,6 +4,7 @@
 
 pub mod balance;
 pub mod battle;
+pub mod coverage;
 pub mod debug;
 pub mod fuzz;
 pub mod invariants;

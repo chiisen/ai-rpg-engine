@@ -8,6 +8,7 @@
 //! rpg-player simulate <game_data> [目標]     自動試玩（目標：all_quests、quest:ID、item:ID、map:ID）
 //! rpg-player export <game_data> <輸出資料夾> [--web]  匯出成可以直接發給別人玩的資料夾
 //! rpg-player replay <debug_report.json> [步數]  載入 F12 除錯快照並重播
+//! rpg-player coverage <game_data>          主線試玩＋亂按的覆蓋率
 //! rpg-player fuzz <game_data> [--seeds N] [--steps N] [--seconds N] [--out 資料夾]  亂按測試
 //! ```
 
@@ -157,6 +158,37 @@ fn main() {
             if !s.findings.is_empty() {
                 std::process::exit(1);
             }
+        }
+        Some("coverage") => {
+            // rpg-player coverage <game_data>：主線試玩＋亂按的覆蓋率
+            let dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("game_data"));
+            let dir = find_game_data(&dir).unwrap_or(dir);
+            let p = Project::load_dir(&dir).unwrap_or_else(|errors| {
+                eprintln!(
+                    "讀取失敗：{}",
+                    serde_json::to_string_pretty(&errors).unwrap_or_default()
+                );
+                std::process::exit(1);
+            });
+            let r = rpg_core::coverage::coverage(
+                &rpg_schema::compile(&p),
+                3,
+                &rpg_core::fuzz::FuzzOptions {
+                    seeds: 20,
+                    steps: 3000,
+                    ..Default::default()
+                },
+            );
+            println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default());
+            eprintln!(
+                "覆蓋率：地圖 {}%、格子 {}%、對話 {}%、寶箱與事件 {}%、怪物 {}%、商店 {}%",
+                r.maps.percent,
+                r.tiles.percent,
+                r.dialogues.percent,
+                r.one_time_objects.percent,
+                r.enemies.percent,
+                r.shops.percent
+            );
         }
         Some("replay") => {
             // rpg-player replay <快照檔> [步數]：載入 F12 除錯快照並重播

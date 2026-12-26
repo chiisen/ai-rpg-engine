@@ -170,7 +170,7 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         )
         .unwrap();
-        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 19);
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 20);
         let r = handle(&mut s, json!({"jsonrpc": "2.0", "id": 3, "method": "nope"})).unwrap();
         assert_eq!(r["error"]["code"], -32601);
     }
@@ -351,6 +351,14 @@ mod tests {
         );
         assert!(!err, "{v}");
         assert_eq!(v["ok"], true, "{v}");
+        // 覆蓋率
+        let (err, v) = call(
+            &mut s,
+            "coverage",
+            json!({"project_dir": pd, "seeds": 2, "steps": 500}),
+        );
+        assert!(!err, "{v}");
+        assert!(v["maps"]["percent"].as_f64().unwrap() > 0.0, "{v}");
         // 素材清單
         let (err, v) = call(
             &mut s,

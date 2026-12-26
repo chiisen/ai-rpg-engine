@@ -120,6 +120,24 @@ struct Bot {
 
 /// 跑一次自動試玩。
 pub fn simulate(game: CompiledGame, opts: &SimOptions) -> SimReport {
+    simulate_observed(game, opts, &mut |_| {})
+}
+
+/// 和 simulate 一樣，但每按一次鍵都會呼叫 `observe`（覆蓋率統計用）。
+pub fn simulate_observed(
+    game: CompiledGame,
+    opts: &SimOptions,
+    observe: &mut dyn FnMut(&Engine),
+) -> SimReport {
+    simulate_full(game, opts, observe).0
+}
+
+/// 同 simulate_observed，另外回傳試玩結束時的引擎（可以從那裡繼續探索）。
+pub fn simulate_full(
+    game: CompiledGame,
+    opts: &SimOptions,
+    observe: &mut dyn FnMut(&Engine),
+) -> (SimReport, Engine) {
     let mut e = Engine::new(game, opts.seed);
     let mut bot = Bot {
         talked: BTreeSet::new(),
@@ -152,6 +170,7 @@ pub fn simulate(game: CompiledGame, opts: &SimOptions) -> SimReport {
         e.sounds.clear();
         presses += 1;
         let step = presses;
+        observe(&e);
         for bad in watcher.after_press(&e) {
             if violations.len() < 50 {
                 violations.push(format!("第 {step} 鍵 {}：{}", bad.code, bad.message));
@@ -198,7 +217,7 @@ pub fn simulate(game: CompiledGame, opts: &SimOptions) -> SimReport {
     }
     let mut r = report(&e, opts, reached, presses, bot, stuck);
     r.violations = violations;
-    r
+    (r, e)
 }
 
 fn goal_reached(e: &Engine, g: &Goal, visited: &BTreeSet<String>) -> bool {
