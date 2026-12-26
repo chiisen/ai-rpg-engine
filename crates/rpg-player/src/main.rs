@@ -23,6 +23,7 @@ mod fontprune;
 mod glyphs;
 mod log;
 mod perf;
+mod storage;
 #[cfg(not(target_arch = "wasm32"))]
 mod watch;
 

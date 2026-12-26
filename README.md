@@ -6,7 +6,7 @@
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license-and-asset-credits)
 [![Play in browser](https://img.shields.io/badge/play-in%20browser-brightgreen.svg)](https://chiisen.github.io/ai-rpg-engine/)
 
-**▶ Play the sample game in your browser: https://chiisen.github.io/ai-rpg-engine/** (arrow keys to move, Space to talk, Esc for the menu; rebuilt automatically on every push to main).
+**▶ Play the sample game in your browser: https://chiisen.github.io/ai-rpg-engine/** (arrow keys or mouse clicks to move, Space to talk, Esc for the menu, F5 to save in the browser; rebuilt automatically on every push to main).
 
 **⬇ Download the Windows and web builds: [Releases](https://github.com/chiisen/ai-rpg-engine/releases/latest)** (the quick-start guide inside is in Traditional Chinese).
 
@@ -44,7 +44,7 @@ There is no editor. You describe the game to an AI agent (for example Claude Cod
 5. The sample doubles as an engine tour. Take the "Ancient Coin" quest from the traveler in the market and head to the deep forest. The 【引擎導覽】 signs explain the feature shown in each area.
 6. Lina, the apprentice mage in the market, can join your party. Party members take turns in battle: the hero knows Power Strike, Lina knows Fireball and Heal (in the Esc menu, Left/Right switches members).
 
-Controls: arrow keys or WASD to move, Space / Enter / Z to confirm, Esc / X for the menu, F5 save, F9 load, M mute, F2 toggle smooth scaling (Scale2x), F3 performance panel (FPS, frame time, memory), F12 save a debug snapshot. Touch screens get on-screen buttons automatically.
+Controls: arrow keys or WASD to move, Space / Enter / Z to confirm, Esc / X for the menu, F5 save, F9 load, M mute, F2 toggle smooth scaling (Scale2x), F3 performance panel (FPS, frame time, memory), F12 save a debug snapshot. Click (or tap) a tile to walk there; click an NPC, chest or sign to walk over and interact; click to advance dialogue. Touch screens get on-screen buttons automatically. The web build saves to the browser (localStorage).
 
 ## Build games with an AI agent (Claude Code)
 

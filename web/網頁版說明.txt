@@ -16,5 +16,9 @@
 用 rpg-player.exe pack <專案資料夾> -o game.json，把 game.json 放進這個資料夾，
 重新整理網頁就會玩你的遊戲；沒有 game.json 時玩內建範例。
 
+【存檔】
+F5 存檔、F9 讀檔、存檔水晶都可以用，存檔放在這個瀏覽器的 localStorage。
+換瀏覽器、換電腦、用無痕模式，或清除網站資料後就讀不到。
+
 【放上網路】
 整個資料夾上傳到任何靜態網站空間（GitHub Pages、Cloudflare Pages 等）就能用，手機會出現觸控按鍵。

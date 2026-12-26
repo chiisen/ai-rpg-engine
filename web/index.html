@@ -13,6 +13,30 @@
   <canvas id="glcanvas" tabindex="1"></canvas>
   <!-- mq_js_bundle.js 來自 macroquad（MIT / Apache-2.0） -->
   <script src="mq_js_bundle.js"></script>
-  <script>load("rpg-player.wasm");</script>
+  <script>
+    // 存檔放在瀏覽器的 localStorage（rpg-player 的 storage.rs 呼叫這三個函式）
+    miniquad_add_plugin({
+      name: "rpg_storage",
+      version: 1,
+      register_plugin: function (importObject) {
+        var text = function (ptr, len) {
+          return new TextDecoder().decode(new Uint8Array(wasm_memory.buffer, ptr, len));
+        };
+        importObject.env.rpg_storage_set = function (k, kl, v, vl) {
+          try { localStorage.setItem(text(k, kl), text(v, vl)); } catch (e) { console.error(e); }
+        };
+        importObject.env.rpg_storage_len = function (k, kl) {
+          var v = null;
+          try { v = localStorage.getItem(text(k, kl)); } catch (e) { console.error(e); }
+          return v === null ? -1 : new TextEncoder().encode(v).length;
+        };
+        importObject.env.rpg_storage_get = function (k, kl, buf, len) {
+          var v = localStorage.getItem(text(k, kl)) || "";
+          new Uint8Array(wasm_memory.buffer, buf, len).set(new TextEncoder().encode(v).subarray(0, len));
+        };
+      },
+    });
+    load("rpg-player.wasm");
+  </script>
 </body>
 </html>

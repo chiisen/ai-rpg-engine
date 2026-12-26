@@ -14,6 +14,9 @@ use crate::assets::{Assets, Sprite, FONT_BYTES};
 /// 邏輯解析度。
 const VW: f32 = 640.0;
 const VH: f32 = 360.0;
+/// 網頁版設定（語言）的 localStorage 鍵。
+#[cfg(target_arch = "wasm32")]
+const WEB_SETTINGS_KEY: &str = "ai-rpg-engine:settings";
 /// 一格的邏輯大小（16 px 像素圖放大 2 倍）。
 const T: f32 = 32.0;
 const MOVE_SECONDS: f32 = 0.13;
@@ -56,6 +59,7 @@ const GOLD: Color = Color::new(1.0, 0.80, 0.46, 1.0);
 const RED: Color = Color::new(0.85, 0.27, 0.33, 1.0);
 const GREEN: Color = Color::new(0.45, 0.85, 0.45, 1.0);
 const BLUE_MP: Color = Color::new(0.55, 0.75, 1.0, 1.0);
+const EXP_COLOR: Color = Color::new(0.95, 0.78, 0.35, 1.0);
 /// 戰鬥畫面隊伍狀態的第一列與每列高度。
 const PARTY_Y: f32 = 214.0;
 const PARTY_ROW: f32 = 20.0;
@@ -601,6 +605,72 @@ struct Anim {
     t: f32,
 }
 
+/// 滑鼠點擊移動：要走到哪一格，到了之後要不要面向某格並調查（NPC、寶箱、告示牌）。
+struct WalkTarget {
+    map: String,
+    dest: (i32, i32),
+    face: Option<(i32, i32)>,
+}
+
+impl WalkTarget {
+    /// 點了地圖上的 (tx, ty)：能走就走過去；是 NPC、寶箱這類東西就走到最近的旁邊格子。
+    fn plan(e: &Engine, tx: i32, ty: i32) -> Option<WalkTarget> {
+        let m = e.map();
+        if !m.in_bounds(tx, ty) {
+            return None;
+        }
+        let here = (e.state.x, e.state.y);
+        if (tx, ty) == here || e.passable(tx, ty) {
+            return Some(WalkTarget {
+                map: e.state.map.clone(),
+                dest: (tx, ty),
+                face: None,
+            });
+        }
+        // 擋路的東西：只有實例（NPC、寶箱、告示牌、商店……）才走過去調查，牆和水不理
+        m.instance_at(tx, ty).next()?;
+        let dest = [(0, -1), (0, 1), (-1, 0), (1, 0)]
+            .iter()
+            .map(|(dx, dy)| (tx + dx, ty + dy))
+            .filter_map(|n| {
+                if n == here {
+                    Some((0, n))
+                } else if m.in_bounds(n.0, n.1) && e.passable(n.0, n.1) {
+                    e.path_to(n.0, n.1).map(|p| (p.len(), n))
+                } else {
+                    None
+                }
+            })
+            .min()?
+            .1;
+        Some(WalkTarget {
+            map: e.state.map.clone(),
+            dest,
+            face: Some((tx, ty)),
+        })
+    }
+
+    /// 這一幀要送的輸入；回傳 None 表示走完或走不下去了。
+    fn step(&self, e: &Engine) -> Option<Vec<Input>> {
+        if e.state.map != self.map {
+            return None;
+        }
+        let here = (e.state.x, e.state.y);
+        if here == self.dest {
+            let (fx, fy) = self.face?;
+            let dir = match (fx - here.0, fy - here.1) {
+                (0, -1) => Input::Up,
+                (0, 1) => Input::Down,
+                (-1, 0) => Input::Left,
+                _ => Input::Right,
+            };
+            return Some(vec![dir, Input::Confirm]);
+        }
+        let path = e.path_to(self.dest.0, self.dest.1)?;
+        path.first().map(|d| vec![*d])
+    }
+}
+
 enum Screen {
     Title { cursor: usize },
     Playing,
@@ -633,6 +703,8 @@ struct App {
     move_cooldown: f32,
     /// 補間中按下的方向，補間結束後執行（避免快速點按被吃掉）。
     queued_dir: Option<Input>,
+    /// 滑鼠點擊移動的目標。
+    walk: Option<WalkTarget>,
     /// 剛換地圖，等方向鍵全部放開才能再走。
     warp_hold: bool,
     /// 換地圖的淡入（秒）。
@@ -722,15 +794,22 @@ impl App {
             let _ = std::fs::write(&path, serde_json::json!({ "language": lang }).to_string());
         }
         #[cfg(target_arch = "wasm32")]
-        let _ = remember;
+        if remember {
+            crate::storage::set(
+                WEB_SETTINGS_KEY,
+                &serde_json::json!({ "language": lang }).to_string(),
+            );
+        }
     }
 
     /// 玩家上次選的語言（settings.json）。
     fn saved_language(&self) -> Option<String> {
-        #[cfg(not(target_arch = "wasm32"))]
         {
+            #[cfg(not(target_arch = "wasm32"))]
             let text =
                 std::fs::read_to_string(self.save_path.with_file_name("settings.json")).ok()?;
+            #[cfg(target_arch = "wasm32")]
+            let text = crate::storage::get(WEB_SETTINGS_KEY)?;
             let v: serde_json::Value = serde_json::from_str(&text).ok()?;
             let l = v.get("language")?.as_str()?;
             rpg_schema::i18n::LANGUAGES
@@ -738,8 +817,6 @@ impl App {
                 .any(|(c, _)| *c == l)
                 .then(|| l.to_string())
         }
-        #[cfg(target_arch = "wasm32")]
-        None
     }
 
     fn set_project(&mut self, p: Project) {
@@ -801,7 +878,95 @@ impl App {
     }
     #[cfg(target_arch = "wasm32")]
     fn save_exists(&self) -> bool {
-        false
+        crate::storage::get(&self.web_save_key()).is_some()
+    }
+
+    /// 網頁版存檔的 localStorage 鍵：依專案標題分開，不同遊戲不會互蓋。
+    #[cfg(target_arch = "wasm32")]
+    fn web_save_key(&self) -> String {
+        let title = self
+            .project
+            .as_ref()
+            .map(|p| p.config.title.clone())
+            .unwrap_or_default();
+        format!("ai-rpg-engine:save:{title}")
+    }
+
+    /// 網頁版存檔：先檢查狀態，舊的存檔留一份備份（.bak1）。
+    #[cfg(target_arch = "wasm32")]
+    fn web_write_save(&self, e: &Engine) -> Result<(), String> {
+        let bad = rpg_core::invariants::check(e);
+        if !bad.is_empty() {
+            for b in &bad {
+                crate::log::line(&format!("狀態異常，拒絕存檔：{}：{}", b.code, b.message));
+            }
+            return Err("遊戲狀態異常，為了保護存檔沒有寫入（可按 F12 回報）".into());
+        }
+        let key = self.web_save_key();
+        if let Some(old) = crate::storage::get(&key) {
+            crate::storage::set(&format!("{key}.bak1"), &old);
+        }
+        crate::storage::set(&key, &rpg_core::savefile::encode(&e.state));
+        // 寫完讀回來確認（瀏覽器空間滿或被封鎖時 setItem 會失敗）
+        match crate::storage::get(&key) {
+            Some(t) if rpg_core::savefile::decode(&t).is_ok() => Ok(()),
+            _ => Err("瀏覽器不讓網頁存資料（可能是無痕模式或空間不足）".into()),
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn save(&mut self) {
+        let Some(e) = &self.engine else {
+            return;
+        };
+        if !matches!(e.mode, Mode::Explore) {
+            if let Some(e) = &mut self.engine {
+                e.toast("現在不能存檔");
+            }
+            return;
+        }
+        let r = self.web_write_save(e);
+        if let Some(e) = &mut self.engine {
+            match r {
+                Ok(_) => e.toast("已存檔（存在這個瀏覽器，F9 讀檔）"),
+                Err(err) => e.toast(format!("存檔失敗：{err}")),
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn load(&mut self) -> bool {
+        let Some(p) = &self.project else {
+            return false;
+        };
+        let key = self.web_save_key();
+        let mut used_backup = false;
+        let state = match crate::storage::get(&key).map(|t| rpg_core::savefile::decode(&t)) {
+            Some(Ok(s)) => Some(s),
+            _ => {
+                used_backup = true;
+                crate::storage::get(&format!("{key}.bak1"))
+                    .and_then(|t| rpg_core::savefile::decode(&t).ok())
+            }
+        };
+        let Some(s) = state else {
+            self.banner = vec!["找不到存檔".into()];
+            return false;
+        };
+        let mut e = Engine::from_save(compile(p), s, seed());
+        let fixes = rpg_core::savefile::repair(&mut e);
+        e.toast(if used_backup {
+            "最新存檔壞了，已讀取備份"
+        } else if !fixes.is_empty() {
+            "已讀取存檔（自動修正了一些地方）"
+        } else {
+            "已讀取存檔"
+        });
+        self.engine = Some(e);
+        self.watcher.reset();
+        self.anim = None;
+        self.screen = Screen::Playing;
+        true
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -935,33 +1100,33 @@ impl App {
                 self.reload_at = None;
                 self.reload_from_disk();
             }
-            // 已經有存檔時，覆蓋或讀回之前都先確認（讀檔會丟掉還沒存的進度）
-            let playing = matches!(self.screen, Screen::Playing) && self.engine.is_some();
-            if is_key_pressed(KeyCode::F5) && self.pending.is_none() {
-                if playing && self.save_exists() {
-                    self.pending = Some((
-                        rpg_core::ConfirmBox::new("要存檔嗎？之前的存檔會被取代。".into()),
-                        Pending::Save,
-                    ));
-                } else {
-                    self.save();
-                }
-            }
-            if is_key_pressed(KeyCode::F9) && self.pending.is_none() {
-                if playing && self.save_exists() {
-                    self.pending = Some((
-                        rpg_core::ConfirmBox::new("要讀取存檔嗎？還沒存檔的進度會不見。".into()),
-                        Pending::Load,
-                    ));
-                } else {
-                    self.load();
-                }
-            }
             if is_key_pressed(KeyCode::F12) {
                 self.debug_snapshot();
             }
         }
 
+        // 已經有存檔時，覆蓋或讀回之前都先確認（讀檔會丟掉還沒存的進度）
+        let playing = matches!(self.screen, Screen::Playing) && self.engine.is_some();
+        if is_key_pressed(KeyCode::F5) && self.pending.is_none() {
+            if playing && self.save_exists() {
+                self.pending = Some((
+                    rpg_core::ConfirmBox::new("要存檔嗎？之前的存檔會被取代。".into()),
+                    Pending::Save,
+                ));
+            } else {
+                self.save();
+            }
+        }
+        if is_key_pressed(KeyCode::F9) && self.pending.is_none() {
+            if playing && self.save_exists() {
+                self.pending = Some((
+                    rpg_core::ConfirmBox::new("要讀取存檔嗎？還沒存檔的進度會不見。".into()),
+                    Pending::Load,
+                ));
+            } else {
+                self.load();
+            }
+        }
         if is_key_pressed(KeyCode::F3) {
             self.perf.show = !self.perf.show;
         }
@@ -1005,7 +1170,6 @@ impl App {
             if let Some(yes) = result {
                 let act = *act;
                 self.pending = None;
-                #[cfg(not(target_arch = "wasm32"))]
                 if yes {
                     match act {
                         Pending::Save => self.save(),
@@ -1014,8 +1178,6 @@ impl App {
                         }
                     }
                 }
-                #[cfg(target_arch = "wasm32")]
-                let _ = (yes, act);
             }
             return;
         }
@@ -1044,7 +1206,6 @@ impl App {
             }
             match choose {
                 Some(0) => self.start_new(),
-                #[cfg(not(target_arch = "wasm32"))]
                 Some(1) if !self.load() => self.start_new(),
                 _ => {}
             }
@@ -1059,6 +1220,20 @@ impl App {
             }
         }
 
+        // 滑鼠或觸控點擊（避開觸控按鍵）：換成地圖座標
+        let click = if is_mouse_button_pressed(MouseButton::Left) && self.autoplay.is_none() {
+            let p = self.ui.to_logical(mouse_position().into());
+            let on_pad = self.pad.seen_touch
+                && Pad::buttons()
+                    .iter()
+                    .any(|(x, y, r)| (p.x - x).powi(2) + (p.y - y).powi(2) <= (r * 1.4).powi(2));
+            let inside = p.x >= 0.0 && p.y >= 0.0 && p.x < VW && p.y < VH;
+            (!on_pad && inside).then_some(p)
+        } else {
+            None
+        };
+        let cam = self.engine.as_ref().map(|e| self.camera(e));
+
         let Some(e) = &mut self.engine else {
             return;
         };
@@ -1066,6 +1241,24 @@ impl App {
         let exploring = matches!(e.mode, Mode::Explore);
         let mut inputs = pressed.clone();
         let any_dir_held = (0..4).any(|i| key_down(KEYS[i]) || self.pad.held[i]);
+        // 按了任何鍵就取消點擊移動
+        if !inputs.is_empty() || any_dir_held || !exploring {
+            self.walk = None;
+        }
+        if let (Some(p), Some(cam)) = (click, cam) {
+            match &e.mode {
+                Mode::Explore => {
+                    let tx = ((p.x + cam.x) / T).floor() as i32;
+                    let ty = ((p.y + cam.y) / T).floor() as i32;
+                    self.walk = WalkTarget::plan(e, tx, ty);
+                }
+                // 對話、訊息（沒有選項時）、戰鬥訊息：點一下換下一句
+                Mode::Dialogue(_) if !e.dialogue_showing_choices() => inputs.push(Input::Confirm),
+                Mode::Message(m) if m.choices.is_empty() => inputs.push(Input::Confirm),
+                Mode::Battle(b) if b.phase == BattlePhase::Message => inputs.push(Input::Confirm),
+                _ => {}
+            }
+        }
         if self.warp_hold && !any_dir_held {
             self.warp_hold = false;
         }
@@ -1088,6 +1281,17 @@ impl App {
                 };
                 if let Some(d) = dir {
                     inputs.insert(0, d);
+                } else if let Some(w) = &self.walk {
+                    // 點擊移動：每次走一格（每步重新找路，NPC 走動也不會卡住）
+                    match w.step(e) {
+                        Some(steps) => {
+                            if steps.contains(&Input::Confirm) {
+                                self.walk = None;
+                            }
+                            inputs.extend(steps);
+                        }
+                        None => self.walk = None,
+                    }
                 }
             }
         } else {
@@ -1280,7 +1484,18 @@ impl App {
             }
         }
         #[cfg(target_arch = "wasm32")]
-        e.toast("網頁版不能存檔，請用 Windows 版");
+        {
+            let Some(e) = &self.engine else {
+                return;
+            };
+            let r = self.web_write_save(e);
+            if let Some(e) = &mut self.engine {
+                match r {
+                    Ok(_) => e.toast("冒險已記錄（存在這個瀏覽器，下次可從標題畫面繼續）"),
+                    Err(err) => e.toast(format!("存檔失敗：{err}")),
+                }
+            }
+        }
     }
 
     /// 測試用：環境變數 RPG_FONT_STRESS 有設定時，每幀用三種字級畫 8 個還沒畫過的字（透明），
@@ -1865,9 +2080,9 @@ impl App {
                     .map(|m| format!("{} HP {}/{}", m.stats.name, m.stats.hp, m.stats.max_hp)),
             )
             .collect();
-        u.frame(6.0, 6.0, 176.0, 44.0 + extra.len() as f32 * 14.0);
+        u.frame(6.0, 6.0, 176.0, 50.0 + extra.len() as f32 * 14.0);
         for (i, line) in extra.iter().enumerate() {
-            u.text(line, 14.0, 42.0 + i as f32 * 14.0, 11.0, DIM);
+            u.text(line, 14.0, 48.0 + i as f32 * 14.0, 11.0, DIM);
         }
         u.text(
             &format!("{}  Lv {}", p.name, p.level),
@@ -1886,6 +2101,17 @@ impl App {
             GREEN,
         );
         u.text(&format!("{}/{}", p.hp, p.max_hp), 130.0, 27.0, 12.0, INK);
+        // 經驗條：離下一級還差多少
+        let next = e.exp_to_next().max(1);
+        u.bar(
+            14.0,
+            42.0,
+            110.0,
+            5.0,
+            p.exp as f32 / next as f32,
+            EXP_COLOR,
+        );
+        u.text(&format!("EXP {}/{}", p.exp, next), 130.0, 38.0, 10.0, DIM);
         // 任務追蹤
         let quests = e.quest_list();
         let active: Vec<_> = quests
@@ -2739,6 +2965,7 @@ pub async fn run(source: Source) {
         queued_dir: None,
         warp_hold: false,
         pending: None,
+        walk: None,
         fade: 0.0,
         banner,
         pad: Pad::default(),

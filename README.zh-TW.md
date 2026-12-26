@@ -6,7 +6,7 @@
 [![授權：MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#授權與素材來源)
 [![線上試玩](https://img.shields.io/badge/%E7%B7%9A%E4%B8%8A-%E8%A9%A6%E7%8E%A9-brightgreen.svg)](https://chiisen.github.io/ai-rpg-engine/)
 
-**▶ 在瀏覽器直接試玩範例遊戲：https://chiisen.github.io/ai-rpg-engine/**（方向鍵移動、Space 對話、Esc 選單；每次推 main 自動更新）
+**▶ 在瀏覽器直接試玩範例遊戲：https://chiisen.github.io/ai-rpg-engine/**（方向鍵或滑鼠點擊移動、Space 對話、Esc 選單、F5 存檔在瀏覽器裡；每次推 main 自動更新）
 
 **⬇ 下載 Windows 版與網頁版：[Releases](https://github.com/chiisen/ai-rpg-engine/releases/latest)**（解壓縮後看「快速開始.txt」）
 
@@ -33,7 +33,7 @@ AI 透過 MCP 工具用「積木」（NPC、寶箱、門、遇敵區、關卡、
 5. 範例同時是引擎導覽：向市集的旅人接「古錢幣」任務，完成村長的委託後去森林深處。各地的【引擎導覽】告示牌會說明那裡展示的功能。
 6. 市集的見習魔法師莉娜可以加入隊伍：戰鬥中輪流下指令，主角會「強擊」、莉娜會火球與治療（Esc 選單左右鍵可以切換隊員）。
 
-操作：方向鍵／WASD 移動，Space／Enter／Z 調查與確認，Esc／X 選單與取消，F5 存檔，F9 讀檔，M 靜音，F2 切換平滑放大（Scale2x）與原始像素，F3 效能面板（FPS、每幀時間、記憶體），F12 存除錯快照（回報問題時把 `debug_report_*.json` 傳給 Claude）。手機或觸控螢幕會自動出現虛擬按鍵。
+操作：方向鍵／WASD 移動，Space／Enter／Z 調查與確認，Esc／X 選單與取消，F5 存檔，F9 讀檔，M 靜音，F2 切換平滑放大（Scale2x）與原始像素，F3 效能面板（FPS、每幀時間、記憶體），F12 存除錯快照（回報問題時把 `debug_report_*.json` 傳給 Claude）。也可以用滑鼠（或觸控）點格子走過去，點 NPC、寶箱、告示牌會走到旁邊並調查，對話中點一下換下一句。手機或觸控螢幕會自動出現虛擬按鍵。網頁版的存檔放在瀏覽器裡（localStorage）。
 
 ## 讓 AI 用 MCP 做遊戲（Claude Code）
 
