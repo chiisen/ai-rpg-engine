@@ -275,6 +275,10 @@ fn market_neighbor_shop_inn_sign_save() {
     e.press(Input::Confirm);
     assert!(matches!(e.mode, Mode::Message(_)));
     e.press(Input::Confirm);
+    // 住一晚要再確認一次
+    assert!(matches!(&e.mode, Mode::Message(m) if m.confirm.is_some()));
+    assert_eq!(e.state.player.gold, gold);
+    e.press(Input::Confirm);
     assert_eq!(e.state.player.hp, e.state.player.max_hp);
     assert_eq!(e.state.player.gold, gold - 10);
 
@@ -283,6 +287,8 @@ fn market_neighbor_shop_inn_sign_save() {
     walk(&mut e, 5, 5);
     e.press(Input::Down);
     e.press(Input::Confirm);
+    e.press(Input::Confirm);
+    assert!(!e.save_requested, "存檔要再確認一次");
     e.press(Input::Confirm);
     assert!(e.save_requested);
     assert_eq!(e.state.player.hp, e.state.player.max_hp);

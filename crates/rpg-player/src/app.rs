@@ -606,7 +606,16 @@ enum Screen {
     Playing,
 }
 
+/// F5 存檔、F9 讀檔前的確認。
+#[derive(Clone, Copy)]
+enum Pending {
+    Save,
+    Load,
+}
+
 struct App {
+    /// F5／F9 等待「是／否」確認中。
+    pending: Option<(rpg_core::ConfirmBox, Pending)>,
     /// 上一幀所在的地圖（換地圖時清圖片快取用）。
     last_map: Option<String>,
     /// 目前語言代碼（rpg_schema::i18n::LANGUAGES）。
@@ -926,11 +935,27 @@ impl App {
                 self.reload_at = None;
                 self.reload_from_disk();
             }
-            if is_key_pressed(KeyCode::F5) {
-                self.save();
+            // 已經有存檔時，覆蓋或讀回之前都先確認（讀檔會丟掉還沒存的進度）
+            let playing = matches!(self.screen, Screen::Playing) && self.engine.is_some();
+            if is_key_pressed(KeyCode::F5) && self.pending.is_none() {
+                if playing && self.save_exists() {
+                    self.pending = Some((
+                        rpg_core::ConfirmBox::new("要存檔嗎？之前的存檔會被取代。".into()),
+                        Pending::Save,
+                    ));
+                } else {
+                    self.save();
+                }
             }
-            if is_key_pressed(KeyCode::F9) {
-                self.load();
+            if is_key_pressed(KeyCode::F9) && self.pending.is_none() {
+                if playing && self.save_exists() {
+                    self.pending = Some((
+                        rpg_core::ConfirmBox::new("要讀取存檔嗎？還沒存檔的進度會不見。".into()),
+                        Pending::Load,
+                    ));
+                } else {
+                    self.load();
+                }
             }
             if is_key_pressed(KeyCode::F12) {
                 self.debug_snapshot();
@@ -962,6 +987,37 @@ impl App {
             let (p, h) = a.next(matches!(self.screen, Screen::Title { .. }));
             pressed = p;
             auto_held = h;
+        }
+
+        // F5／F9 的確認框：吃掉這一幀的按鍵
+        if let Some((c, act)) = &mut self.pending {
+            let mut result = None;
+            for inp in &pressed {
+                match inp {
+                    Input::Confirm => result = Some(c.cursor == 0),
+                    Input::Cancel => result = Some(false),
+                    _ => c.cursor = 1 - c.cursor,
+                }
+                if result.is_some() {
+                    break;
+                }
+            }
+            if let Some(yes) = result {
+                let act = *act;
+                self.pending = None;
+                #[cfg(not(target_arch = "wasm32"))]
+                if yes {
+                    match act {
+                        Pending::Save => self.save(),
+                        Pending::Load => {
+                            self.load();
+                        }
+                    }
+                }
+                #[cfg(target_arch = "wasm32")]
+                let _ = (yes, act);
+            }
+            return;
         }
 
         // 選項：新遊戲、（繼續遊戲）、語言
@@ -1291,6 +1347,9 @@ impl App {
         }
         self.pad.draw(&self.ui);
         self.draw_banner();
+        if let Some((c, _)) = &self.pending {
+            self.draw_confirm(c);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         self.font_stress();
         if self.perf.show {
@@ -1994,6 +2053,9 @@ impl App {
             }
             u.text(c, cx + 30.0, cy + 8.0 + i as f32 * 26.0, 16.0, col);
         }
+        if let Some(c) = &v.confirm {
+            self.draw_confirm(c);
+        }
     }
 
     fn draw_shop(&self) {
@@ -2100,7 +2162,7 @@ impl App {
     fn draw_confirm(&self, c: &rpg_core::ConfirmBox) {
         let u = &self.ui;
         u.rect(0.0, 0.0, VW, VH, Color::new(0.0, 0.0, 0.0, 0.35));
-        let w = 320.0;
+        let w = 380.0;
         let text = u.tr.t(&c.text);
         let lines = u.wrap(&text, 16.0, w - 32.0);
         let h = 24.0 + lines.len() as f32 * 22.0 + 40.0;
@@ -2676,6 +2738,7 @@ pub async fn run(source: Source) {
         move_cooldown: 0.0,
         queued_dir: None,
         warp_hold: false,
+        pending: None,
         fade: 0.0,
         banner,
         pad: Pad::default(),

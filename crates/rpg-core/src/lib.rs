@@ -91,7 +91,7 @@ pub struct ConfirmBox {
 }
 
 impl ConfirmBox {
-    fn new(text: String) -> Self {
+    pub fn new(text: String) -> Self {
         ConfirmBox { text, cursor: 0 }
     }
 }
@@ -108,6 +108,8 @@ pub struct MessageView {
     pub choices: Vec<String>,
     pub cursor: usize,
     pub on_yes: MessageAction,
+    /// 花錢或存檔前的「是／否」確認（選了第一個選項之後才出現）。
+    pub confirm: Option<ConfirmBox>,
 }
 
 /// 訊息框選第一個選項時要做的事。
@@ -755,7 +757,12 @@ impl Engine {
                 m.member,
                 0,
             ),
-            Mode::Message(m) => (4, m.cursor, 0, 0),
+            Mode::Message(m) => (
+                4,
+                m.cursor + 1000 * m.confirm.as_ref().map_or(0, |c| c.cursor + 1),
+                0,
+                0,
+            ),
             Mode::Shop(v) => (
                 5,
                 v.cursor
@@ -1109,6 +1116,7 @@ impl Engine {
                         choices: vec!["住一晚".into(), "不用了".into()],
                         cursor: 0,
                         on_yes: MessageAction::Inn { price: b.inn },
+                        confirm: None,
                     });
                     return;
                 }
@@ -1119,6 +1127,7 @@ impl Engine {
                         choices: Vec::new(),
                         cursor: 0,
                         on_yes: MessageAction::None,
+                        confirm: None,
                     });
                     return;
                 }
@@ -1134,6 +1143,7 @@ impl Engine {
                         choices: vec!["記錄冒險".into(), "離開".into()],
                         cursor: 0,
                         on_yes: MessageAction::Save { heal: b.heal },
+                        confirm: None,
                     });
                     return;
                 }
@@ -1602,6 +1612,16 @@ impl Engine {
         let Mode::Message(m) = &mut self.mode else {
             return;
         };
+        if let Some(c) = &mut m.confirm {
+            if let Some(yes) = Self::confirm_input(c, input) {
+                let action = m.on_yes.clone();
+                self.mode = Mode::Explore;
+                if yes {
+                    self.message_yes(action);
+                }
+            }
+            return;
+        }
         let n = m.choices.len();
         match input {
             Input::Up | Input::Left if n > 0 => m.cursor = (m.cursor + n - 1) % n,
@@ -1610,9 +1630,38 @@ impl Engine {
             Input::Confirm => {
                 let yes = n > 0 && m.cursor == 0;
                 let action = m.on_yes.clone();
-                self.mode = Mode::Explore;
-                if yes {
-                    self.message_yes(action);
+                if !yes {
+                    self.mode = Mode::Explore;
+                    return;
+                }
+                // 花錢、存檔再確認一次；錢不夠直接提示
+                let text = match &action {
+                    MessageAction::Inn { price } if self.state.player.gold < *price => {
+                        self.mode = Mode::Explore;
+                        self.toast("金幣不夠。");
+                        self.sound("error");
+                        return;
+                    }
+                    MessageAction::Inn { price } => Some(self.t2(
+                        "要用 {} 金幣住一晚嗎？（你有 {} 金幣）",
+                        &price.to_string(),
+                        &self.state.player.gold.to_string(),
+                    )),
+                    MessageAction::Save { .. } => {
+                        Some("確定要記錄冒險嗎？之前的紀錄會被取代。".to_string())
+                    }
+                    MessageAction::None => None,
+                };
+                match text {
+                    Some(t) => {
+                        if let Mode::Message(m) = &mut self.mode {
+                            m.confirm = Some(ConfirmBox::new(t));
+                        }
+                    }
+                    None => {
+                        self.mode = Mode::Explore;
+                        self.message_yes(action);
+                    }
                 }
             }
             _ => {}
