@@ -137,7 +137,18 @@ pub const ENGINE_EN: &[(&str, &str)] = &[
     ("{}使用了{}，{}解除了。", "{} used {}. Cured {}."),
     ("{}使用了{}，回復 {}，{}解除了。", "{} used {}. Restored {}, cured {}."),
     ("{}使用了{}。", "{} used {}."),
-    // 載具（v0.8.8，issue #42）
+    // 戰術格子戰鬥（v0.9.0，issue #43）
+    ("旁邊沒有敵人，先移動到敵人旁邊。", "No enemy is next to you. Move beside one first."),
+    ("距離內沒有敵人。", "No enemy is in range."),
+    ("{}靠近了。", "{} moves closer."),
+    ("輪到{}移動", "{}'s move"),
+    ("方向鍵：選格子", "Arrows: pick a square"),
+    ("Enter：走到這裡", "Enter: move here"),
+    ("Esc：回原位", "Esc: go back"),
+    ("樹林：減傷　藍格：走得到", "Woods cut damage. Blue: reachable"),
+    ("{}要走到哪裡？（最多 {} 步）", "Where should {} go? (up to {} steps)"),
+    ("{}要怎麼做？（Esc 重新移動）", "What will {} do? (Esc to move again)"),
+    // 載具（v0.9.0，issue #42）
     ("{}不能離開這張地圖。", "The {} can't leave this map."),
     ("離開了{}。", "Got off the {}."),
     ("現在還不能使用{}。", "You can't use the {} yet."),

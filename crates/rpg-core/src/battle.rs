@@ -1,8 +1,12 @@
 //! 回合制戰鬥：隊伍依序選指令（攻擊、技能、道具、防禦、逃跑），全員行動完換敵人。
 //! 敵人下一招會先預告（`Foe::intent`）；狀態異常（中毒、麻痺、睡眠）只在戰鬥中有效。
 //! 一場最多 4 隻怪（v0.8.8，issue #38）：攻擊與單體技能要選目標，全體技能打全部。
+//! 戰術格子戰鬥（v0.9.0，issue #43）：`grid` 有值時，每位隊員先移動再選指令，
+//! 攻擊與技能只打得到距離內的敵人，怪物也會走過來；戰場在 rpg_schema::tactics。
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
+
+use rpg_schema::tactics::{dist, Grid, MEMBER_MOVE};
 
 use rpg_schema::model::{Encounter, Enemy, ItemKind, Skill, SkillKind, StatusKind, Step};
 
@@ -68,6 +72,8 @@ pub struct Intent {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BattlePhase {
+    /// 戰術戰鬥：選要走到哪一格。
+    Move,
     /// 選指令：攻擊、技能、道具、逃跑。
     Command,
     /// 選技能。
@@ -123,6 +129,10 @@ pub struct Battle {
     /// 這回合選了防禦的隊員（位元）。
     guard: u32,
     rewarded: bool,
+    /// 戰術格子戰鬥的戰場；None 是一般回合制。
+    pub grid: Option<Grid>,
+    /// 選目標時能選的怪物編號（戰術戰鬥只有距離內的）。
+    pub cands: Vec<usize>,
 }
 
 /// 技能特效：種類（fire、ice、thunder、poison、heal、slash）與打到誰。
@@ -223,7 +233,16 @@ impl Battle {
             fx_seq: 0,
             guard: 0,
             rewarded: false,
+            grid: None,
+            cands: Vec::new(),
         }
+    }
+
+    /// 改成戰術格子戰鬥（members 是隊員人數）。
+    pub fn with_grid(mut self, enc: &Encounter, members: usize, foes: &[Enemy]) -> Battle {
+        let foes = &foes[..foes.len().min(MAX_FOES)];
+        self.grid = Some(Grid::new(&enc.field, members, foes));
+        self
     }
 
     /// 還活著的怪物編號。
@@ -235,7 +254,100 @@ impl Battle {
 
     /// 選目標時游標指的怪物編號。
     pub fn target(&self) -> Option<usize> {
-        self.alive_foes().get(self.cursor).copied()
+        self.cands.get(self.cursor).copied()
+    }
+
+    /// 戰術戰鬥：從 from 算距離 r 以內、還活著的怪。一般戰鬥回傳全部活著的。
+    pub fn foes_within(&self, from: (i32, i32), r: u32) -> Vec<usize> {
+        match &self.grid {
+            None => self.alive_foes(),
+            Some(g) => self
+                .alive_foes()
+                .into_iter()
+                .filter(|&k| dist(g.foes[k], from) <= r)
+                .collect(),
+        }
+    }
+
+    /// 戰術戰鬥：這位隊員現在站的格子。
+    pub fn member_pos(&self, i: usize) -> Option<(i32, i32)> {
+        self.grid.as_ref().and_then(|g| g.members.get(i).copied())
+    }
+
+    /// 戰術戰鬥：這位隊員打得到的怪（距離 r）。一般戰鬥回傳全部活著的。
+    pub fn foes_in_reach(&self, i: usize, r: u32) -> Vec<usize> {
+        match self.member_pos(i) {
+            Some(p) => self.foes_within(p, r),
+            None => self.alive_foes(),
+        }
+    }
+
+    /// 戰術戰鬥：有人站的格子（還站著的隊員與活著的怪），不算 skip_member 與 skip_foe。
+    fn occupied(
+        &self,
+        e: &Engine,
+        skip_member: Option<usize>,
+        skip_foe: Option<usize>,
+    ) -> BTreeSet<(i32, i32)> {
+        let Some(g) = &self.grid else {
+            return BTreeSet::new();
+        };
+        let mut s: BTreeSet<(i32, i32)> = e
+            .alive_members()
+            .into_iter()
+            .filter(|&i| Some(i) != skip_member)
+            .filter_map(|i| g.members.get(i).copied())
+            .collect();
+        s.extend(
+            self.alive_foes()
+                .into_iter()
+                .filter(|&k| Some(k) != skip_foe)
+                .map(|k| g.foes[k]),
+        );
+        s
+    }
+
+    /// 戰術戰鬥：建議這位隊員走到哪一格。打得到怪就站到 HP 比例最低的那隻旁邊，不然往最近的怪靠近。
+    pub fn suggest_move(&self, e: &Engine, i: usize) -> Option<(i32, i32)> {
+        let g = self.grid.as_ref()?;
+        let reach = &g.reach;
+        let alive = self.alive_foes();
+        let ratio = |k: usize| (self.enemies[k].hp * 1000) / self.enemies[k].max_hp.max(1);
+        let near = |c: &(i32, i32)| {
+            alive
+                .iter()
+                .filter(|&&k| dist(g.foes[k], *c) <= 1)
+                .map(|&k| ratio(k))
+                .min()
+        };
+        let _ = (e, i);
+        if let Some(c) = reach
+            .iter()
+            .filter_map(|c| near(c).map(|r| (r, *c)))
+            .min_by_key(|(r, _)| *r)
+            .map(|(_, c)| c)
+        {
+            return Some(c);
+        }
+        reach
+            .iter()
+            .min_by_key(|c| {
+                alive
+                    .iter()
+                    .map(|&k| dist(g.foes[k], **c))
+                    .min()
+                    .unwrap_or(0)
+            })
+            .copied()
+    }
+
+    /// 戰術戰鬥：走完以後預設的指令（打得到就攻擊，不然防禦）。
+    fn default_command(&self) -> usize {
+        if self.grid.is_none() || !self.foes_in_reach(self.actor, 1).is_empty() {
+            0
+        } else {
+            3
+        }
     }
 
     fn say(&mut self, m: impl Into<String>) {
@@ -278,6 +390,39 @@ pub(crate) fn handle_input(e: &mut Engine, b: &mut Battle, input: Input) -> Outc
         b.actor = 0;
     }
     match b.phase {
+        BattlePhase::Move => {
+            let Some(g) = b.grid.as_mut() else {
+                b.phase = BattlePhase::Command;
+                return Outcome::Continue;
+            };
+            let (x, y) = g.cursor;
+            let next = match input {
+                Input::Up => Some((x, y - 1)),
+                Input::Down => Some((x, y + 1)),
+                Input::Left => Some((x - 1, y)),
+                Input::Right => Some((x + 1, y)),
+                _ => None,
+            };
+            match input {
+                _ if next.is_some() => {
+                    let n = next.unwrap();
+                    if g.reach.contains(&n) {
+                        g.cursor = n;
+                    }
+                }
+                Input::Confirm if g.reach.contains(&g.cursor) => {
+                    let actor = b.actor;
+                    if let Some(p) = g.members.get_mut(actor) {
+                        *p = g.cursor;
+                    }
+                    b.phase = BattlePhase::Command;
+                    b.cursor = b.default_command();
+                }
+                Input::Cancel => g.cursor = g.from,
+                _ => {}
+            }
+            Outcome::Continue
+        }
         BattlePhase::Message => {
             if matches!(input, Input::Confirm | Input::Cancel) {
                 b.messages.pop_front();
@@ -293,6 +438,17 @@ pub(crate) fn handle_input(e: &mut Engine, b: &mut Battle, input: Input) -> Outc
                     b.cursor = (b.cursor + COMMANDS.len() - 1) % COMMANDS.len()
                 }
                 Input::Down | Input::Right => b.cursor = (b.cursor + 1) % COMMANDS.len(),
+                // 戰術戰鬥：取消就回到原位重新移動
+                Input::Cancel if b.grid.is_some() => {
+                    let actor = b.actor;
+                    if let Some(g) = b.grid.as_mut() {
+                        if let Some(p) = g.members.get_mut(actor) {
+                            g.cursor = *p;
+                            *p = g.from;
+                        }
+                    }
+                    b.phase = BattlePhase::Move;
+                }
                 Input::Confirm => match b.cursor {
                     0 => choose_target(e, b, Pending::Attack),
                     1 => {
@@ -353,7 +509,7 @@ pub(crate) fn handle_input(e: &mut Engine, b: &mut Battle, input: Input) -> Outc
             Outcome::Continue
         }
         BattlePhase::Target => {
-            let alive = b.alive_foes();
+            let alive = b.cands.clone();
             match input {
                 Input::Cancel => {
                     b.cursor = match b.pending.take() {
@@ -421,7 +577,21 @@ pub(crate) fn handle_input(e: &mut Engine, b: &mut Battle, input: Input) -> Outc
 
 /// 攻擊或單體技能：只剩一隻怪就直接打，不然進入選目標。
 fn choose_target(e: &mut Engine, b: &mut Battle, what: Pending) {
-    let alive = b.alive_foes();
+    let range = match &what {
+        Pending::Attack => 1,
+        Pending::Skill(id) => e.game.project.skills.get(id).map_or(1, |s| s.range()),
+    };
+    let alive = b.foes_in_reach(b.actor, range);
+    if alive.is_empty() && b.grid.is_some() {
+        b.say(if range <= 1 {
+            "旁邊沒有敵人，先移動到敵人旁邊。"
+        } else {
+            "距離內沒有敵人。"
+        });
+        b.then(After::Command);
+        return;
+    }
+    b.cands = alive.clone();
     if alive.len() <= 1 {
         if let Some(&t) = alive.first() {
             b.cursor = 0;
@@ -471,6 +641,10 @@ fn after_hit(b: &Battle) -> After {
 
 /// 打第 t 隻怪；lead 是「某某攻擊！」這類開頭，沒有就寫成「怪物受到 N 點傷害」。
 fn hit_enemy(b: &mut Battle, t: usize, dmg: i64, lead: Option<String>) {
+    let dmg = match &b.grid {
+        Some(g) => ((dmg as f64 * g.cover(g.foes[t])).round() as i64).max(1),
+        None => dmg,
+    };
     let f = &mut b.enemies[t];
     f.hp = (f.hp - dmg).max(0);
     let (name, dead) = (f.name.clone(), f.hp == 0);
@@ -502,14 +676,20 @@ fn use_skill(e: &mut Engine, b: &mut Battle, sk: &Skill, target: Option<usize>) 
         return;
     }
     // 單體招式沒指定目標時打第一隻活著的
+    let in_reach = b.foes_in_reach(who, sk.range());
     let targets: Vec<usize> = if sk.all {
-        b.alive_foes()
+        in_reach
     } else {
         target
-            .or_else(|| b.alive_foes().first().copied())
+            .or_else(|| in_reach.first().copied())
             .into_iter()
             .collect()
     };
+    if targets.is_empty() && sk.kind != SkillKind::Heal {
+        b.say("距離內沒有敵人。");
+        b.then(After::Command);
+        return;
+    }
     match sk.kind {
         SkillKind::Attack => {
             e.member_mut(who).mp -= sk.mp;
@@ -696,8 +876,29 @@ fn start_command(e: &mut Engine, b: &mut Battle, i: usize) {
         None => {
             b.phase = BattlePhase::Command;
             b.cursor = 0;
+            enter_move(e, b, i);
         }
     }
+}
+
+/// 戰術戰鬥：算出能走的格子，游標放在建議的位置。
+fn enter_move(e: &mut Engine, b: &mut Battle, i: usize) {
+    let blocked = b.occupied(e, Some(i), None);
+    let Some(g) = b.grid.as_mut() else {
+        return;
+    };
+    let Some(&p) = g.members.get(i) else {
+        return;
+    };
+    g.from = p;
+    g.reach = g.reachable(p, MEMBER_MOVE, &blocked);
+    g.cursor = p;
+    if let Some(c) = b.suggest_move(e, i) {
+        if let Some(g) = b.grid.as_mut() {
+            g.cursor = c;
+        }
+    }
+    b.phase = BattlePhase::Move;
 }
 
 /// 怪物依序照預告出手，然後結束這回合。
@@ -715,6 +916,21 @@ fn enemy_turn(e: &mut Engine, b: &mut Battle) {
         let foe = b.enemies[k].name.clone();
         match blocked(e, &st, &foe) {
             Some(m) => b.say(m),
+            None if b.grid.is_some() => {
+                let range = foe_range(e, b, k);
+                foe_move(e, b, k, range);
+                let pos = b.grid.as_ref().map(|g| g.foes[k]).unwrap_or_default();
+                let heal = b.enemies[k].intent.as_ref().is_some_and(|i| i.heal);
+                let near: Vec<usize> = alive
+                    .into_iter()
+                    .filter(|&i| b.member_pos(i).is_some_and(|p| dist(p, pos) <= range))
+                    .collect();
+                if heal || !near.is_empty() {
+                    enemy_act(e, b, k, near);
+                } else {
+                    b.say(format!("{foe}靠近了。"));
+                }
+            }
             None => enemy_act(e, b, k, alive),
         }
     }
@@ -734,6 +950,43 @@ fn enemy_turn(e: &mut Engine, b: &mut Battle) {
     b.then(After::Begin);
 }
 
+/// 戰術戰鬥：第 k 隻怪這回合的出手距離（預告的技能或普通攻擊）。
+fn foe_range(e: &Engine, b: &Battle, k: usize) -> u32 {
+    let base = b.grid.as_ref().map_or(1, |g| g.foe_range[k]);
+    b.enemies[k]
+        .intent
+        .as_ref()
+        .and_then(|i| i.skill.as_ref())
+        .and_then(|id| e.game.project.skills.get(id))
+        .map_or(base, |s| s.range())
+}
+
+/// 戰術戰鬥：第 k 隻怪往最近的隊員走，走到打得到的地方就停。
+fn foe_move(e: &Engine, b: &mut Battle, k: usize, range: u32) {
+    let blocked = b.occupied(e, None, Some(k));
+    let targets: Vec<(i32, i32)> = e
+        .alive_members()
+        .into_iter()
+        .filter_map(|i| b.member_pos(i))
+        .collect();
+    let Some(g) = b.grid.as_mut() else {
+        return;
+    };
+    if targets.is_empty() {
+        return;
+    }
+    let reach = g.reachable(g.foes[k], g.foe_move[k], &blocked);
+    let near = |c: &(i32, i32)| targets.iter().map(|t| dist(*t, *c)).min().unwrap_or(0);
+    let best = reach
+        .iter()
+        .find(|c| near(c) <= range)
+        .or_else(|| reach.iter().min_by_key(|c| near(c)))
+        .copied();
+    if let Some(c) = best {
+        g.foes[k] = c;
+    }
+}
+
 /// 第 k 隻怪照預告出招。
 fn enemy_act(e: &mut Engine, b: &mut Battle, k: usize, alive: Vec<usize>) {
     let skill = b.enemies[k]
@@ -751,6 +1004,7 @@ fn enemy_act(e: &mut Engine, b: &mut Battle, k: usize, alive: Vec<usize>) {
             let healed = f.hp - before;
             b.say(format!("{foe}使出了{}！回復了 {healed} HP。", sk.name));
         }
+        Some(_) | None if alive.is_empty() => {}
         Some(sk) => {
             b.say(format!("{foe}使出了{}！", sk.name));
             let targets = if sk.all {
@@ -857,6 +1111,12 @@ fn hurt_member(e: &mut Engine, b: &mut Battle, t: usize, dmg: i64) {
     } else {
         dmg
     };
+    let dmg = match b.member_pos(t) {
+        Some(p) => {
+            ((dmg as f64 * b.grid.as_ref().map_or(1.0, |g| g.cover(p))).round() as i64).max(1)
+        }
+        None => dmg,
+    };
     let m = e.member_mut(t);
     m.hp = (m.hp - dmg).max(0);
     let (name, down) = (m.name.clone(), m.hp == 0);
@@ -880,7 +1140,7 @@ fn advance(e: &mut Engine, b: &mut Battle) -> Outcome {
     match b.after {
         After::Command => {
             b.phase = BattlePhase::Command;
-            b.cursor = 0;
+            b.cursor = b.default_command();
             Outcome::Continue
         }
         After::Begin => {

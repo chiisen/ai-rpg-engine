@@ -1419,6 +1419,22 @@ pub struct Enemy {
     /// 會用的技能 ID。每回合有三成機率改用其中一招（怪物不耗 MP）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<String>,
+    /// 戰術戰鬥：每回合能走幾格，預設 3。
+    #[serde(rename = "move", default, skip_serializing_if = "Option::is_none")]
+    pub moves: Option<u32>,
+    /// 戰術戰鬥：普通攻擊的距離，預設 1（相鄰）；2 以上是遠距離攻擊。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<u32>,
+}
+
+impl Enemy {
+    pub fn moves(&self) -> u32 {
+        self.moves.unwrap_or(3)
+    }
+
+    pub fn range(&self) -> u32 {
+        self.range.unwrap_or(1).max(1)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -1500,11 +1516,18 @@ pub struct Skill {
     /// 附加狀態的機率（0～1），預設 1（一定中）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inflict_rate: Option<f64>,
+    /// 戰術戰鬥：技能的距離，預設 2；all 的技能打距離內所有敵人。回復技能不看距離。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<u32>,
 }
 
 impl Skill {
     pub fn power(&self) -> f64 {
         self.power.unwrap_or(1.5)
+    }
+
+    pub fn range(&self) -> u32 {
+        self.range.unwrap_or(2).max(1)
     }
 
     pub fn inflict_rate(&self) -> f64 {
@@ -1522,6 +1545,13 @@ pub struct Encounter {
     pub can_escape: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub on_win: Vec<Step>,
+    /// 戰術格子戰鬥（戰棋，v0.9.0，issue #43）：雙方在格子上輪流移動、攻擊。預設 false 是一般回合制。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub tactics: bool,
+    /// 戰術戰場的 ASCII 格子（tactics 為 true 時才用）：`.` 平地、`T` 樹林（移動花 2 步、受到的傷害減兩成五）、
+    /// `#` 岩石、`~` 水（都不能走）、`a` 我方起始位置、`e` 敵方起始位置。不寫就用內建的 10×6 戰場。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub field: Vec<String>,
 }
 
 impl Skill {

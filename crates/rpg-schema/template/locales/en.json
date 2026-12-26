@@ -73,5 +73,10 @@
   "【引擎導覽】這是過場劇情：第一次進到地圖時自動播放，人物會走位、鏡頭會移動，按任意鍵可以快轉。": "[Engine Tour] This is a cutscene: it plays the first time you enter a map. Characters move and the camera pans. Press any key to fast-forward.",
   "【引擎導覽】夥伴寫在 project.json 的 companions，用 join_party 指令加入隊伍。\n對話框旁的頭像會自動從角色圖裁出頭部；對話寫 bust 就會顯示大張立繪，每句換圖就是換表情。": "[Engine Tour] Companions live in project.json's companions and join with the join_party command.\nThe portrait beside the dialogue box is cropped from the character sprite automatically. Add \"bust\" to a dialogue for a large standing picture; a different picture per line changes the expression.",
   "【引擎導覽】湖上的小島有寶箱：面向小船按確認坐上去，在水上移動，往岸邊走就會下船。": "[Engine Tour] The island in the lake has a chest. Face the boat and press Confirm to get in, move on the water, and walk toward the shore to get off.",
-  "小船": "Boat"
+  "小船": "Boat",
+  "【引擎導覽】戰術格子戰鬥：遇敵組合寫 \"tactics\": true，就會在格子戰場上打。\n先移動再選指令，攻擊只打得到旁邊的敵人，技能能打兩格遠；站在樹林裡受到的傷害比較少。": "[Engine Tour] Tactical grid battle: give an encounter \"tactics\": true and it is fought on a grid field.\nMove first, then choose a command. Attacks only reach adjacent enemies, skills reach two squares, and standing in the woods cuts the damage you take.",
+  "來練習吧": "Let's practice",
+  "我在這裡訓練新人打陣地戰。": "I train recruits here in field tactics.",
+  "衛兵隊長": "Guard Captain",
+  "要不要跟史萊姆和食人花練習一場？": "Want a practice match against slimes and a man-eating flower?"
 }

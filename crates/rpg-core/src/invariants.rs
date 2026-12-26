@@ -218,6 +218,29 @@ pub fn check(e: &Engine) -> Vec<Violation> {
                     format!("選目標游標 {} 沒有指到活著的怪", b.cursor),
                 ));
             }
+            // 戰術戰鬥：還站著的單位不能重疊，也不能站在岩石或水上
+            if let Some(g) = &b.grid {
+                let mut seen = std::collections::BTreeSet::new();
+                let units = e
+                    .alive_members()
+                    .into_iter()
+                    .filter_map(|i| g.members.get(i).copied())
+                    .chain(b.alive_foes().into_iter().map(|k| g.foes[k]));
+                for p in units {
+                    if !seen.insert(p) || !g.ground(p).passable() {
+                        out.push(v(
+                            "tactics_bad_position",
+                            format!("戰術戰鬥的單位位置不對：{p:?}"),
+                        ));
+                    }
+                }
+                if b.phase == crate::BattlePhase::Move && !g.reach.contains(&g.cursor) {
+                    out.push(v(
+                        "cursor_out_of_range",
+                        format!("移動游標 {:?} 在走得到的範圍外", g.cursor),
+                    ));
+                }
+            }
         }
         Mode::Message(m) if !m.choices.is_empty() && m.cursor >= m.choices.len() => {
             out.push(v(

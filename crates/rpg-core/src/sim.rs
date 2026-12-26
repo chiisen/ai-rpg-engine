@@ -316,14 +316,25 @@ impl Bot {
             }
             Mode::Menu(_) => Some(Input::Cancel),
             Mode::Battle(b) => Some(match b.phase {
+                // 戰術戰鬥：游標預設放在建議的格子，直接確定
+                BattlePhase::Move => Input::Confirm,
                 BattlePhase::Message => Input::Confirm,
                 // 選目標時游標預設指向 HP 比例最低的怪，直接確定
                 BattlePhase::Target => Input::Confirm,
                 BattlePhase::Command => {
+                    let skills = e.skills_of(b.actor);
+                    // 戰術戰鬥打不到就防禦
+                    let reach = |r: u32| !b.foes_in_reach(b.actor, r).is_empty();
                     let want = match battle_plan(e, b.actor) {
-                        Plan::Skill(_) => 1,
+                        Plan::Skill(i)
+                            if skills[i].1.kind == rpg_schema::model::SkillKind::Heal
+                                || reach(skills[i].1.range()) =>
+                        {
+                            1
+                        }
                         Plan::Item => 2,
-                        Plan::Attack => 0,
+                        _ if reach(1) => 0,
+                        _ => 3,
                     };
                     if b.cursor == want {
                         Input::Confirm
@@ -332,6 +343,13 @@ impl Bot {
                     }
                 }
                 BattlePhase::Skills => match battle_plan(e, b.actor) {
+                    Plan::Skill(i)
+                        if e.skills_of(b.actor)[i].1.kind != rpg_schema::model::SkillKind::Heal
+                            && b.foes_in_reach(b.actor, e.skills_of(b.actor)[i].1.range())
+                                .is_empty() =>
+                    {
+                        Input::Cancel
+                    }
                     Plan::Skill(i) if i == b.cursor => Input::Confirm,
                     Plan::Skill(i) => move_cursor(b.cursor, i),
                     _ => Input::Cancel,

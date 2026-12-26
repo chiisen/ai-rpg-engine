@@ -23,6 +23,7 @@ pub mod refs;
 pub mod rename;
 pub mod synth;
 pub mod table;
+pub mod tactics;
 pub mod template;
 pub mod validate;
 

@@ -21,7 +21,7 @@ rpg MCP 連上時會給一份使用指引（工具說明與 instructions），�
 2. **連接**：用 `door`（傳送到另一張地圖的 spawn）或 `neighbors`（無縫相鄰）。neighbors 兩邊都要寫，A 的 east 是 B、B 的 west 是 A。
 3. **人物與對話**：`npc` 積木的 `talk` 指到 `dialogues.json` 的對話 ID；對話用 `choices` 分支，選項的 `do` 是指令陣列。對話的 `speaker` 和 NPC 的 `name` 寫一樣，頭像就會自動出現；重要對話用 `bust` 放立繪，每句換圖換表情。
 4. **任務**：`kind=quest`，寫 giver、offer、in_progress、turn_in、objectives（defeat／collect／talk 與 count）、rewards。**offer 對話不要寫 choices**，引擎會自動加「接受／拒絕」。
-5. **戰鬥**：`encounter_zone` 指到遇敵組合（可以給陣列，隨機挑一組），組合裡寫怪物 ID，最多 4 隻同時出場；怪物、道具、技能、遇敵都可以用表格式 `{cols, rows}` 一次寫多筆。技能可以用 `inflict` 附加中毒、麻痺、睡眠；有會下毒的怪，記得在商店放解毒的道具（`cures`）。
+5. **戰鬥**：`encounter_zone` 指到遇敵組合（可以給陣列，隨機挑一組），組合裡寫怪物 ID，最多 4 隻同時出場；怪物、道具、技能、遇敵都可以用表格式 `{cols, rows}` 一次寫多筆。技能可以用 `inflict` 附加中毒、麻痺、睡眠；有會下毒的怪，記得在商店放解毒的道具（`cures`）。想要戰棋，遇敵組合加 `"tactics": true`，用 `field` 畫戰場（`.` `T` `#` `~` `a` `e`），怪物的 `move`、`range` 決定走多遠、打多遠；`field` 要讓我方走得到敵方，驗證會檢查。
 6. **商店、旅館、告示牌、存檔點**：`shop`、`inn`、`sign`、`save_point` 積木。
 7. **過場劇情**：地圖檔的 `cutscenes` 在進入地圖時自動播放（預設只播一次），用 `move`（path 寫 U、D、L、R）、`face`、`camera`、`fade`、`wait` 加上 `say` 演出。NPC 走完會留在新位置，要回原位就再走回去。
 8. **載具**：legend 寫 `vehicle` 積木（預設是小船，`on` 列出能走的圖塊，預設 water），玩家面向它按確認坐上去，往陸地走就下船。要做只有坐船到得了的地方，就把寶箱或出口放在水中央的小島上；`simulate` 會自己坐船去拿。

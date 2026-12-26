@@ -1006,6 +1006,19 @@ impl<'a> Validator<'a> {
                     .hint("把組合拆成兩個遇敵組合，放進同一個 encounter_zone"),
                 );
             }
+            for m in crate::tactics::check_field(&en.field) {
+                self.err("invalid_field", format!("{base}.field"), m);
+            }
+            if !en.field.is_empty() && !en.tactics {
+                self.report.warn(
+                    Issue::new(
+                        "field_unused",
+                        format!("{base}.field"),
+                        "寫了 field 但 tactics 不是 true，這場還是一般回合制",
+                    )
+                    .hint("要用戰術格子戰鬥就加上 \"tactics\": true"),
+                );
+            }
             for e in &en.enemies {
                 if !self.p.enemies.contains_key(e) {
                     self.missing(

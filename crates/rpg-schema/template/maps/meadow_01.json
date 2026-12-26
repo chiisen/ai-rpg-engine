@@ -10,7 +10,7 @@
     "#.......~~.#",
     "#s......~~.#",
     "::::::::::.#",
-    "#....V.....#",
+    "#....V...K.#",
     "############"
   ],
   "legend": {
@@ -24,6 +24,7 @@
     "I": { "inn": 10, "name": "旅館老闆娘" },
     "s": { "sign": "【引擎導覽】東邊的小市集：道具店能買賣、旅館能補血、水晶能存檔。\n人物是 LPC Revised 的分層素材合成的。往西走回新手村。" },
     "V": { "save_point": true },
+    "K": { "npc": "captain", "name": "衛兵隊長", "sprite": "npc_captain", "talk": "dlg_captain" },
     "R": { "npc": "traveler", "name": "旅人", "sprite": "npc_traveler", "talk": "dlg_traveler" }
   },
   "neighbors": { "west": "village_01" },

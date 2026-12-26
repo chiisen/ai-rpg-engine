@@ -23,5 +23,8 @@
       "defense": 3,
       "skills": [{ "skill": "fire" }, { "skill": "heal" }, { "skill": "sleep" }, { "skill": "heal_all", "level": 3 }]
     }
+  },
+  "characters": {
+    "npc_captain": { "skin": "tan", "hair": "helmet", "hair_color": "black", "outfit": "armor", "outfit_color": "red", "accessory": "cape" }
   }
 }

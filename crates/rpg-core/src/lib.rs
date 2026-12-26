@@ -12,6 +12,7 @@ pub mod regress;
 pub mod rng;
 pub mod savefile;
 pub mod sim;
+pub use rpg_schema::tactics;
 pub mod state;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -2410,7 +2411,8 @@ impl Engine {
 
     // ───────────────────────── 戰鬥（細節在 battle.rs） ─────────────────────────
 
-    fn start_battle(&mut self, encounter: &str) {
+    /// 用遇敵組合 ID 開戰（測試與指令 battle 用）。
+    pub fn start_battle(&mut self, encounter: &str) {
         let Some(enc) = self.game.project.encounters.get(encounter).cloned() else {
             return;
         };
@@ -2424,6 +2426,9 @@ impl Engine {
             return;
         }
         let mut b = Battle::new(encounter, &enc, &foes);
+        if enc.tactics {
+            b = b.with_grid(&enc, self.member_count(), &foes);
+        }
         battle::plan_intent(self, &mut b);
         self.mode = Mode::Battle(Box::new(b));
     }
