@@ -161,3 +161,33 @@ fn validation_catches_bad_cutscenes() {
         "{codes:?}"
     );
 }
+
+#[test]
+fn dialogue_portraits_and_bust() {
+    use rpg_core::Portrait;
+    let p = template_project(None);
+    let mut e = engine_with(&p);
+    enter_market(&mut e);
+    // 旅人的過場對話：沒寫頭像，用旅人的角色圖
+    let (portrait, bust) = e.dialogue_art();
+    assert_eq!(portrait, Some(Portrait::Character("npc_traveler".into())));
+    assert_eq!(bust, None);
+    finish(&mut e);
+    // 莉娜的對話有立繪
+    let mut p = template_project(None);
+    p.dialogues.get_mut("dlg_lina").unwrap().portrait = Some("none".into());
+    let mut e = engine_with(&p);
+    enter_market(&mut e);
+    finish(&mut e);
+    e.cut_events.clear();
+    for (x, y) in [(1, 5), (2, 5), (2, 4), (2, 3)] {
+        let path = e.path_to(x, y).unwrap();
+        e.press(path[0]);
+    }
+    e.press(Input::Up);
+    e.press(Input::Confirm);
+    assert!(matches!(e.mode, Mode::Dialogue(_)), "{:?}", e.mode);
+    let (portrait, bust) = e.dialogue_art();
+    assert_eq!(portrait, None, "寫 none 就不顯示頭像");
+    assert_eq!(bust.as_deref(), Some("npc_lina"));
+}

@@ -2469,19 +2469,50 @@ impl App {
         }
     }
 
-    fn draw_dialogue(&self) {
+    fn draw_dialogue(&mut self) {
+        let Some(e) = &self.engine else {
+            return;
+        };
+        if !matches!(e.mode, Mode::Dialogue(_)) {
+            return;
+        }
+        let Some((speaker, text)) = e.dialogue_line() else {
+            return;
+        };
+        // 頭像與立繪（issue #40）
+        let (portrait, bust) = e.dialogue_art();
+        let portrait = portrait.map(|p| match p {
+            rpg_core::Portrait::Image(n) => (self.assets.get(&n), false),
+            rpg_core::Portrait::Character(n) => (self.assets.get(&n), true),
+        });
+        let bust = bust.map(|b| self.assets.get(&b));
         let Some(e) = &self.engine else {
             return;
         };
         let Mode::Dialogue(v) = &e.mode else {
             return;
         };
-        let Some((speaker, text)) = e.dialogue_line() else {
-            return;
-        };
         let u = &self.ui;
         let (x, y, w, h) = (16.0, 254.0, VW - 32.0, 96.0);
+        if let Some(b) = &bust {
+            draw_bust(u, b, x + 8.0, y);
+        }
         u.frame(x, y, w, h);
+        let portrait = portrait.filter(|(sp, _)| !matches!(sp, Sprite::Placeholder(..)));
+        let text_x = if let Some((sp, head)) = &portrait {
+            u.rect(
+                x + 10.0,
+                y + 10.0,
+                76.0,
+                76.0,
+                Color::new(0.0, 0.0, 0.0, 0.35),
+            );
+            draw_portrait(u, sp, *head, x + 12.0, y + 12.0, 72.0);
+            x + 96.0
+        } else {
+            x + 16.0
+        };
+        let w = w - (text_x - x - 16.0);
         if let Some(s) = speaker {
             let sw = u.measure(&s, 15.0) + 20.0;
             u.frame(x + 10.0, y - 22.0, sw, 24.0);
@@ -2492,8 +2523,9 @@ impl App {
             (lines, size, gap) = (u.wrap(&text, 14.0, w - 32.0), 14.0, 19.0);
         }
         for (i, line) in lines.iter().take(4).enumerate() {
-            u.text(line, x + 16.0, y + 12.0 + i as f32 * gap, size, INK);
+            u.text(line, text_x, y + 12.0 + i as f32 * gap, size, INK);
         }
+        let w = VW - 32.0;
         if e.dialogue_showing_choices() {
             let cw = v
                 .choices
@@ -3643,6 +3675,64 @@ fn issues_to_lines(issues: &[rpg_schema::Issue]) -> Vec<String> {
         .iter()
         .map(|i| format!("[{}] {}：{}", i.code, i.path, i.message))
         .collect()
+}
+
+/// 對話頭像：角色走路圖裁出頭部（head 為 true），或整張圖縮放進方框。
+fn draw_portrait(u: &Ui, sp: &Sprite, head: bool, x: f32, y: f32, size: f32) {
+    let (tex, src) = match sp {
+        Sprite::Sheet(t, f) if head => {
+            // 64×64 一格的走路圖人物只佔中間；16×32 的頭在最上面
+            let r = if f.x == f.y {
+                Rect::new(f.x * 0.28, f.y * 0.15, f.x * 0.44, f.x * 0.44)
+            } else {
+                Rect::new(0.0, 0.0, f.x, f.x)
+            };
+            (t, r)
+        }
+        Sprite::Sheet(t, f) => (t, Rect::new(0.0, 0.0, f.x, f.y)),
+        Sprite::Texture(t, sz) if head => (t, Rect::new(0.0, 0.0, sz.x, sz.x.min(sz.y))),
+        Sprite::Texture(t, sz) => (t, Rect::new(0.0, 0.0, sz.x, sz.y)),
+        Sprite::Placeholder(..) => return,
+    };
+    let k = size / src.w.max(src.h);
+    let (dw, dh) = (src.w * k, src.h * k);
+    draw_texture_ex(
+        tex,
+        u.sx(x + (size - dw) / 2.0),
+        u.sy(y + (size - dh) / 2.0),
+        WHITE,
+        DrawTextureParams {
+            dest_size: Some(vec2(dw * u.scale, dh * u.scale)),
+            source: Some(src),
+            ..Default::default()
+        },
+    );
+}
+
+/// 對話框上方的大張立繪：高約 200，底部貼著對話框。
+fn draw_bust(u: &Ui, sp: &Sprite, x: f32, bottom: f32) {
+    let (tex, src) = match sp {
+        // 走路圖：取面向下的第一格，64×64 的去掉左右空白
+        Sprite::Sheet(t, f) if f.x == f.y => {
+            (t, Rect::new(f.x * 0.25, f.y * 0.1, f.x * 0.5, f.y * 0.9))
+        }
+        Sprite::Sheet(t, f) => (t, Rect::new(0.0, 0.0, f.x, f.y)),
+        Sprite::Texture(t, sz) => (t, Rect::new(0.0, 0.0, sz.x, sz.y)),
+        Sprite::Placeholder(..) => return,
+    };
+    let k = 200.0 / src.h;
+    let (dw, dh) = (src.w * k, src.h * k);
+    draw_texture_ex(
+        tex,
+        u.sx(x),
+        u.sy(bottom - dh),
+        WHITE,
+        DrawTextureParams {
+            dest_size: Some(vec2(dw * u.scale, dh * u.scale)),
+            source: Some(src),
+            ..Default::default()
+        },
+    );
 }
 
 /// 走路圖的列：下、右、上、左。

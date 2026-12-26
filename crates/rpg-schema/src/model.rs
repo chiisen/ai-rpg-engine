@@ -1014,9 +1014,13 @@ pub struct Dialogue {
     /// 預設說話者。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaker: Option<String>,
+    /// 對話框左邊的頭像圖片名稱（v0.8.8）。不寫就用說話者的角色圖裁出頭部；寫 "none" 不顯示。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub portrait: Option<String>,
-    /// 字串（用預設說話者）或 {speaker, text, portrait}。
+    /// 對話框上方的大張立繪圖片名稱（v0.8.8）；可以是一般圖片或角色走路圖。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bust: Option<String>,
+    /// 字串（用預設說話者）或 {speaker, text, portrait, bust}；每句換不同圖就是換表情。
     pub lines: Vec<Line>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<Choice>,
@@ -1037,6 +1041,8 @@ pub struct FullLine {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub portrait: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bust: Option<String>,
 }
 
 impl Line {
@@ -1050,6 +1056,18 @@ impl Line {
         match self {
             Line::Text(_) => None,
             Line::Full(f) => f.speaker.as_deref(),
+        }
+    }
+    pub fn portrait(&self) -> Option<&str> {
+        match self {
+            Line::Text(_) => None,
+            Line::Full(f) => f.portrait.as_deref(),
+        }
+    }
+    pub fn bust(&self) -> Option<&str> {
+        match self {
+            Line::Text(_) => None,
+            Line::Full(f) => f.bust.as_deref(),
         }
     }
 }

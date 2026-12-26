@@ -168,8 +168,15 @@ pub fn used_images(p: &Project) -> std::collections::BTreeSet<String> {
         }
     }
     for d in p.dialogues.values() {
-        if let Some(s) = &d.portrait {
-            out.insert(s.clone());
+        let lines = d.lines.iter().flat_map(|l| [l.portrait(), l.bust()]);
+        for s in [d.portrait.as_deref(), d.bust.as_deref()]
+            .into_iter()
+            .chain(lines)
+            .flatten()
+        {
+            if s != "none" {
+                out.insert(s.to_string());
+            }
         }
     }
     out

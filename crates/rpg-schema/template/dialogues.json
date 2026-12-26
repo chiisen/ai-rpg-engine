@@ -79,9 +79,10 @@
   },
   "dlg_lina": {
     "speaker": "莉娜",
+    "bust": "npc_lina",
     "lines": [
       "我是見習魔法師莉娜，會用火球和治療。",
-      "【引擎導覽】夥伴寫在 project.json 的 companions，用 join_party 指令加入隊伍。",
+      "【引擎導覽】夥伴寫在 project.json 的 companions，用 join_party 指令加入隊伍。\n對話框旁的頭像會自動從角色圖裁出頭部；對話寫 bust 就會顯示大張立繪，每句換圖就是換表情。",
       "要讓我一起去冒險嗎？"
     ],
     "choices": [

@@ -219,6 +219,13 @@ pub struct Engine {
 
 const TOAST_SECONDS: f32 = 2.6;
 
+/// 對話頭像：指定的圖片，或從角色走路圖裁出頭部。
+#[derive(Debug, Clone, PartialEq)]
+pub enum Portrait {
+    Image(String),
+    Character(String),
+}
+
 /// 過場的畫面事件（v0.8.8，issue #39）。
 #[derive(Debug, Clone, PartialEq)]
 pub enum CutEvent {
@@ -644,6 +651,50 @@ impl Engine {
             .map(|s| self.format(s));
         let text = line.map(|l| self.format(l.text())).unwrap_or_default();
         Some((speaker, text))
+    }
+
+    /// 目前這句對話的頭像與立繪（v0.8.8，issue #40）。
+    /// 頭像沒指定時，用說話者的角色圖（目前地圖上同名的 NPC、主角或夥伴）。
+    pub fn dialogue_art(&self) -> (Option<Portrait>, Option<String>) {
+        let Mode::Dialogue(v) = &self.mode else {
+            return (None, None);
+        };
+        let Some(d) = self.game.project.dialogues.get(&v.dialogue) else {
+            return (None, None);
+        };
+        let line = d.lines.get(v.line);
+        let bust = line
+            .and_then(|l| l.bust())
+            .or(d.bust.as_deref())
+            .filter(|b| *b != "none")
+            .map(str::to_string);
+        let portrait = match line.and_then(|l| l.portrait()).or(d.portrait.as_deref()) {
+            Some("none") => None,
+            Some(p) => Some(Portrait::Image(p.to_string())),
+            None => {
+                let speaker = line.and_then(|l| l.speaker()).or(d.speaker.as_deref());
+                speaker
+                    .and_then(|s| self.speaker_sprite(&self.format(s)))
+                    .map(Portrait::Character)
+            }
+        };
+        (portrait, bust)
+    }
+
+    /// 說話者名字對應的角色圖。
+    fn speaker_sprite(&self, name: &str) -> Option<String> {
+        if name == self.state.player.name {
+            return Some(self.state.player.sprite.clone());
+        }
+        if let Some(m) = self.state.party.iter().find(|m| m.stats.name == name) {
+            return Some(m.stats.sprite.clone());
+        }
+        self.map().instances.iter().find_map(|i| match &i.kind {
+            InstanceKind::Npc(n) if n.name.as_deref().unwrap_or(&n.npc) == name => {
+                Some(n.sprite.clone().unwrap_or_else(|| format!("npc_{}", n.npc)))
+            }
+            _ => None,
+        })
     }
 
     /// 對話目前是否顯示選項（最後一行且有選項）。

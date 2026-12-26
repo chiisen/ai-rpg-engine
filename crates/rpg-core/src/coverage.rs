@@ -238,6 +238,7 @@ mod tests {
             rpg_schema::model::Dialogue {
                 speaker: None,
                 portrait: None,
+                bust: None,
                 lines: vec![rpg_schema::model::Line::Text("沒人會看到".into())],
                 choices: vec![],
             },

@@ -565,7 +565,11 @@ not_started ──(接受)──▶ active ──(目標全部達成)──▶ r
 }
 ```
 
-- `lines` 的元素可以是字串（用對話層的 `speaker`），或 `{"speaker", "text", "portrait"}` 物件。
+- `lines` 的元素可以是字串（用對話層的 `speaker`），或 `{"speaker", "text", "portrait", "bust"}` 物件。
+- 頭像（v0.8.8，issue #40）：對話框左邊顯示說話者頭像。`portrait` 不寫時，自動找同名的角色（目前地圖上 `name` 相同的 NPC、主角或隊伍中的夥伴），從走路圖面向下的第一格裁出頭部；寫圖片名稱就用那張圖（整張縮放進方框）；寫 `"none"` 不顯示。找不到角色或圖片時不顯示頭像。
+- 立繪：`bust` 寫圖片名稱，就在對話框上方左側顯示大張立繪（高約 200，底部貼著對話框）；可以是一般圖片，或角色走路圖（取第一格放大）。
+- 表情：每句 `lines` 物件可以各自寫 `portrait`、`bust`，換成不同的圖就是換表情（例如 `lina_smile.png`、`lina_angry.png` 放在 `assets/sprites/`）。句子沒寫就用對話層的設定。
+- 頭像與立繪用到的圖片會算進匯出（`used_images`）；素材只能用 CC0 或可再發佈的授權，來源與授權記在 CREDITS。
 - `choices`：選擇後執行 `do`，再跳到 `next`；沒有 `next` 就結束。`when` 不成立的選項不顯示。
 - 文字內可用 `{player}` 代入玩家名稱、`{gold}` 代入金錢。
 
