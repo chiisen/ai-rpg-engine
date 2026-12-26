@@ -1,0 +1,257 @@
+//! 素材清單：列出專案可以用的圖片、音效和音樂，以及它們從哪裡來。
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use serde::Serialize;
+
+use crate::project::Project;
+use crate::refs::{find_references, used_images};
+use crate::synth::SOUND_EVENTS;
+
+/// 播放器內建的圖片（資料夾, 名稱）。rpg-player 的內建圖清單必須與這裡一致。
+pub const BUILTIN_IMAGES: &[(&str, &str)] = &[
+    ("tiles", "grass"),
+    ("tiles", "grass_tall"),
+    ("tiles", "dirt"),
+    ("tiles", "sand"),
+    ("tiles", "floor_wood"),
+    ("tiles", "floor_stone"),
+    ("tiles", "bridge"),
+    ("tiles", "wall"),
+    ("tiles", "water"),
+    ("tiles", "tree"),
+    ("tiles", "rock"),
+    ("sprites", "hero"),
+    ("sprites", "hero_down"),
+    ("sprites", "hero_up"),
+    ("sprites", "hero_left"),
+    ("sprites", "hero_right"),
+    ("sprites", "npc_elder"),
+    ("sprites", "npc_villager"),
+    ("sprites", "enemy_slime"),
+    ("sprites", "chest_closed"),
+    ("sprites", "chest_open"),
+    ("sprites", "door"),
+    ("sprites", "gate_closed"),
+    ("sprites", "npc_merchant"),
+    ("sprites", "npc_innkeeper"),
+    ("sprites", "sign"),
+    ("sprites", "save_crystal"),
+];
+
+const DIRS: [&str; 4] = ["up", "down", "left", "right"];
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AssetEntry {
+    pub name: String,
+    /// tile、sprite、sound、music。
+    pub category: &'static str,
+    /// built_in（內建）、project（專案 assets/ 裡的 PNG）、character（project.json 的參數角色）、
+    /// generated（依名稱或參數由程式產生的音效與音樂）。
+    pub source: &'static str,
+    /// 專案目前有沒有用到。
+    pub used: bool,
+    /// 角色圖：有沒有上下左右四個方向的圖。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub four_directions: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AssetList {
+    pub assets: Vec<AssetEntry>,
+    /// 專案用到、但哪裡都找不到的圖片（遊戲裡會顯示成佔位方塊）。
+    pub missing_images: Vec<String>,
+}
+
+/// 讀取專案 assets/{sprites,tiles}/ 底下的 PNG 名稱。
+pub fn project_images(root: &Path) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    for dir in ["sprites", "tiles"] {
+        let Ok(rd) = std::fs::read_dir(root.join("assets").join(dir)) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let path = e.path();
+            if path
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("png"))
+            {
+                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                    out.push((dir, stem.to_string()));
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// 列出素材。`root` 是專案根目錄（game_data 的上一層），沒有就只列內建與參數產生的。
+/// `kind` 可以是 sprites、tiles、sounds、music 或 all。
+pub fn list_assets(p: &Project, root: Option<&Path>, kind: &str) -> AssetList {
+    let used = used_images(p);
+    let mut assets = Vec::new();
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    let want = |c: &str| kind == "all" || kind.trim_end_matches('s') == c;
+    let category = |dir: &str| if dir == "tiles" { "tile" } else { "sprite" };
+
+    let proj = root.map(project_images).unwrap_or_default();
+    let all_images: BTreeSet<String> = BUILTIN_IMAGES
+        .iter()
+        .map(|(_, n)| n.to_string())
+        .chain(proj.iter().map(|(_, n)| n.clone()))
+        .chain(p.config.characters.keys().cloned())
+        .collect();
+    let has_dirs = |name: &str| {
+        DIRS.iter()
+            .all(|d| all_images.contains(&format!("{name}_{d}")))
+    };
+    let is_dir_variant = |name: &str| {
+        DIRS.iter().any(|d| {
+            name.strip_suffix(&format!("_{d}"))
+                .is_some_and(|base| all_images.contains(base))
+        })
+    };
+
+    for (dir, name) in &proj {
+        names.insert(name.clone());
+        if want(category(dir)) && !is_dir_variant(name) {
+            assets.push(AssetEntry {
+                name: name.clone(),
+                category: category(dir),
+                source: "project",
+                used: used.contains(name),
+                four_directions: (*dir == "sprites").then(|| has_dirs(name)),
+            });
+        }
+    }
+    for name in p.config.characters.keys() {
+        if names.insert(name.clone()) && want("sprite") {
+            let used =
+                used.contains(name) || DIRS.iter().any(|d| used.contains(&format!("{name}_{d}")));
+            assets.push(AssetEntry {
+                name: name.clone(),
+                category: "sprite",
+                source: "character",
+                used,
+                four_directions: Some(true),
+            });
+        }
+    }
+    for (dir, name) in BUILTIN_IMAGES {
+        if names.insert(name.to_string()) && want(category(dir)) && !is_dir_variant(name) {
+            assets.push(AssetEntry {
+                name: name.to_string(),
+                category: category(dir),
+                source: "built_in",
+                used: used.contains(*name),
+                four_directions: (*dir == "sprites").then(|| has_dirs(name)),
+            });
+        }
+    }
+
+    if want("sound") {
+        for ev in SOUND_EVENTS {
+            let custom = p.config.sounds.contains_key(*ev);
+            assets.push(AssetEntry {
+                name: ev.to_string(),
+                category: "sound",
+                source: if custom { "project" } else { "generated" },
+                used: true,
+                four_directions: None,
+            });
+        }
+        for name in p
+            .config
+            .sounds
+            .keys()
+            .filter(|n| !SOUND_EVENTS.contains(&n.as_str()))
+        {
+            assets.push(AssetEntry {
+                name: name.clone(),
+                category: "sound",
+                source: "project",
+                used: !find_references(p, name).is_empty(),
+                four_directions: None,
+            });
+        }
+    }
+    if want("music") {
+        let mut tracks: BTreeSet<String> = p.config.music.keys().cloned().collect();
+        tracks.insert("battle".into());
+        tracks.extend(p.maps.values().filter_map(|m| m.music.clone()));
+        for name in tracks {
+            let used =
+                name == "battle" || p.maps.values().any(|m| m.music.as_deref() == Some(&name));
+            assets.push(AssetEntry {
+                source: if p.config.music.contains_key(&name) {
+                    "project"
+                } else {
+                    "generated"
+                },
+                name,
+                category: "music",
+                used,
+                four_directions: None,
+            });
+        }
+    }
+
+    // 有參數角色的 _up/_down 等方向圖會自動產生，不算缺。
+    let missing_images = used
+        .iter()
+        .filter(|n| !all_images.contains(*n))
+        .filter(|n| {
+            let base = DIRS
+                .iter()
+                .find_map(|d| n.strip_suffix(&format!("_{d}")))
+                .unwrap_or(n);
+            !p.config.characters.contains_key(base)
+        })
+        .cloned()
+        .collect();
+    AssetList {
+        assets,
+        missing_images,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::template_project;
+
+    #[test]
+    fn lists_builtin_and_characters() {
+        let p = template_project(None);
+        let l = list_assets(&p, None, "all");
+        let find = |n: &str| l.assets.iter().find(|a| a.name == n).cloned();
+        let hero = find("hero").unwrap();
+        assert_eq!(hero.source, "built_in");
+        assert_eq!(hero.four_directions, Some(true));
+        assert!(hero.used);
+        assert!(find("hero_up").is_none(), "方向圖併在 hero 底下");
+        for name in p.config.characters.keys() {
+            assert_eq!(find(name).unwrap().source, "character");
+        }
+        assert!(find("battle").is_some());
+        assert!(l.missing_images.is_empty(), "{:?}", l.missing_images);
+        let only_tiles = list_assets(&p, None, "tiles");
+        assert!(only_tiles.assets.iter().all(|a| a.category == "tile"));
+    }
+
+    #[test]
+    fn finds_project_png() {
+        let dir = std::env::temp_dir().join(format!("rpg_assets_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("assets/sprites")).unwrap();
+        std::fs::write(dir.join("assets/sprites/npc_wizard.png"), b"x").unwrap();
+        let p = template_project(None);
+        let l = list_assets(&p, Some(&dir), "sprites");
+        let w = l.assets.iter().find(|a| a.name == "npc_wizard").unwrap();
+        assert_eq!(w.source, "project");
+        assert!(!w.used);
+        assert_eq!(w.four_directions, Some(false));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

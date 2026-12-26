@@ -7,6 +7,7 @@
 //! - [`compile`]：積木展開成執行期結構
 //! - [`template`]：範例專案
 
+pub mod assets;
 pub mod b64;
 pub mod charagen;
 pub mod compile;
@@ -14,6 +15,7 @@ pub mod issue;
 pub mod model;
 pub mod project;
 pub mod refs;
+pub mod rename;
 pub mod synth;
 pub mod table;
 pub mod template;

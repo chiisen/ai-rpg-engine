@@ -3,6 +3,7 @@
 //! 透過 stdio 收發 JSON-RPC 2.0（一行一則訊息），實作 MCP 的 initialize、tools/list、tools/call。
 //! 所有寫入都先合併變更再整體驗證，有錯就全部不寫。
 
+mod history;
 mod log;
 mod tools;
 
@@ -162,7 +163,7 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         )
         .unwrap();
-        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 10);
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 14);
         let r = handle(&mut s, json!({"jsonrpc": "2.0", "id": 3, "method": "nope"})).unwrap();
         assert_eq!(r["error"]["code"], -32601);
     }
@@ -239,6 +240,69 @@ mod tests {
             &mut s,
             "simulate",
             json!({"project_dir": pd, "goal": "boss:x"}),
+        );
+        assert!(err);
+        // 改名：先 dry_run，再實際改
+        let (err, v) = call(
+            &mut s,
+            "rename_id",
+            json!({"project_dir": pd, "old_id": "forest_01", "new_id": "dark_forest", "dry_run": true}),
+        );
+        assert!(!err, "{v}");
+        assert!(
+            dir.join("game_data/maps/forest_01.json").exists(),
+            "dry_run 不寫入"
+        );
+        let (err, v) = call(
+            &mut s,
+            "rename_id",
+            json!({"project_dir": pd, "old_id": "forest_01", "new_id": "dark_forest"}),
+        );
+        assert!(!err, "{v}");
+        assert!(dir.join("game_data/maps/dark_forest.json").exists());
+        assert!(!dir.join("game_data/maps/forest_01.json").exists());
+        let (err, v) = call(&mut s, "validate", json!({"project_dir": pd}));
+        assert!(!err && v["ok"] == true, "{v}");
+        let (err, _) = call(
+            &mut s,
+            "rename_id",
+            json!({"project_dir": pd, "old_id": "dark_forest", "new_id": "village_01"}),
+        );
+        assert!(err, "撞名要拒絕");
+        // 紀錄與復原：一次成功的 apply_changes + 一次 rename_id
+        let (_, v) = call(&mut s, "list_history", json!({"project_dir": pd}));
+        assert_eq!(v["history"].as_array().unwrap().len(), 2, "{v}");
+        let (err, v) = call(&mut s, "undo", json!({"project_dir": pd}));
+        assert!(!err, "{v}");
+        assert!(
+            dir.join("game_data/maps/forest_01.json").exists(),
+            "改名被復原"
+        );
+        assert!(!dir.join("game_data/maps/dark_forest.json").exists());
+        let (err, v) = call(&mut s, "undo", json!({"project_dir": pd}));
+        assert!(!err, "{v}");
+        let (_, v) = call(
+            &mut s,
+            "read_entry",
+            json!({"project_dir": pd, "kind": "dialogue", "id": "dlg_y"}),
+        );
+        assert!(v["error"].is_string(), "apply_changes 被復原：{v}");
+        // 素材清單
+        let (err, v) = call(
+            &mut s,
+            "list_assets",
+            json!({"project_dir": pd, "kind": "sprites"}),
+        );
+        assert!(!err, "{v}");
+        assert!(v["assets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["name"] == "hero"));
+        let (err, _) = call(
+            &mut s,
+            "list_assets",
+            json!({"project_dir": pd, "kind": "fonts"}),
         );
         assert!(err);
         let _ = std::fs::remove_dir_all(&dir);

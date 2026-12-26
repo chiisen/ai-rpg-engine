@@ -300,3 +300,19 @@ pub fn placeholder(name: &str) -> Sprite {
         .to_uppercase();
     Sprite::Placeholder(c, short)
 }
+
+#[cfg(test)]
+mod builtin_list_tests {
+    #[test]
+    fn matches_schema_list() {
+        let here: Vec<&str> = super::BUILTIN.iter().map(|(n, _)| *n).collect();
+        let schema: Vec<&str> = rpg_schema::assets::BUILTIN_IMAGES
+            .iter()
+            .map(|(_, n)| *n)
+            .collect();
+        assert_eq!(
+            here, schema,
+            "rpg-schema 的 BUILTIN_IMAGES 要跟內建圖清單一致"
+        );
+    }
+}

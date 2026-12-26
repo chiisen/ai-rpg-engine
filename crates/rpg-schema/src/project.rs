@@ -453,6 +453,10 @@ pub fn read_dir_files(dir: &Path) -> std::io::Result<Files> {
             let entry = entry?;
             let p = entry.path();
             if p.is_dir() {
+                // .history 這類隱藏資料夾不是專案資料
+                if entry.file_name().to_string_lossy().starts_with('.') {
+                    continue;
+                }
                 walk(base, &p, files)?;
             } else if p.extension().is_some_and(|e| e == "json") {
                 let rel = p

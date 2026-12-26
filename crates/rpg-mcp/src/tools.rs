@@ -1,4 +1,5 @@
-//! MCP 工具：init_project、get_summary、read_entry、find_references、apply_changes、validate、simulate、export_game、get_schema、launch_preview。
+//! MCP 工具：init_project、get_summary、read_entry、find_references、apply_changes、rename_id、list_assets、
+//! undo、list_history、validate、simulate、export_game、get_schema、launch_preview。
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -92,6 +93,37 @@ struct ApplyArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct RenameArgs {
+    project_dir: String,
+    /// 舊 ID：道具、NPC、對話、任務、地圖、怪物、遇敵、出生點、旗標、圖片、音樂名稱都可以。
+    old_id: String,
+    /// 新 ID（小寫英文、數字、底線，英文開頭）。
+    new_id: String,
+    /// true 時只列出會改哪些地方，不寫入。
+    #[serde(default)]
+    dry_run: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AssetArgs {
+    project_dir: String,
+    /// sprites、tiles、sounds、music 或 all（預設）。
+    #[serde(default)]
+    kind: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct UndoArgs {
+    project_dir: String,
+    /// 退回幾步，預設 1。
+    #[serde(default)]
+    steps: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SchemaArgs {
     kind: Kind,
 }
@@ -135,6 +167,26 @@ pub fn list() -> Vec<Value> {
         {\"op\":\"upsert\",\"kind\":\"item\",\"data\":{\"cols\":[\"id\",\"name\",\"kind\",\"heal\"],\"rows\":[[\"herb\",\"藥草\",\"consumable\",20]]}}；\
         {\"op\":\"delete\",\"kind\":\"dialogue\",\"id\":\"dlg_old\"}。",
             "inputSchema": schema::<ApplyArgs>(),
+        }),
+        json!({
+            "name": "rename_id",
+            "description": "把一個 ID 連同所有引用一起改名（地圖會連檔名一起改，專案 assets 裡的同名 PNG 也會改名）。改完會驗證，有錯就不寫入。可用 undo 復原。",
+            "inputSchema": schema::<RenameArgs>(),
+        }),
+        json!({
+            "name": "list_assets",
+            "description": "列出可以用的圖片、音效和音樂：名稱、類別、來源（built_in 內建、project 專案 PNG、character 參數角色、generated 程式產生）、是否已使用、角色圖是否有四方向；另外列出專案用到卻找不到的圖片。寫 sprite 或圖塊名稱前先查這裡。",
+            "inputSchema": schema::<AssetArgs>(),
+        }),
+        json!({
+            "name": "undo",
+            "description": "退回最近一次（或 steps 次）apply_changes／rename_id 的寫入。只保留最近 20 次。",
+            "inputSchema": schema::<UndoArgs>(),
+        }),
+        json!({
+            "name": "list_history",
+            "description": "列出最近的寫入紀錄（新的在前），undo 會依這個順序退回。",
+            "inputSchema": schema::<ProjectArg>(),
         }),
         json!({
             "name": "validate",
@@ -203,6 +255,37 @@ pub fn call(state: &mut State, name: &str, args: Value) -> Result<Value, Value> 
         "apply_changes" => {
             let a: ApplyArgs = parse(args)?;
             apply_changes(&a)
+        }
+        "rename_id" => {
+            let a: RenameArgs = parse(args)?;
+            rename(&a)
+        }
+        "list_assets" => {
+            let a: AssetArgs = parse(args)?;
+            let (dir, p) = load(&a.project_dir)?;
+            let kind = a.kind.as_deref().unwrap_or("all");
+            if ![
+                "all", "sprites", "tiles", "sounds", "music", "sprite", "tile", "sound",
+            ]
+            .contains(&kind)
+            {
+                return Err(json!({"error": "kind 只能是 sprites、tiles、sounds、music 或 all"}));
+            }
+            let l = rpg_schema::assets::list_assets(&p, dir.parent(), kind);
+            Ok(serde_json::to_value(l).unwrap_or_default())
+        }
+        "undo" => {
+            let a: UndoArgs = parse(args)?;
+            let dir = game_data_dir(&a.project_dir);
+            let undone = crate::history::undo(&dir, a.steps.unwrap_or(1))
+                .map_err(|e| json!({"error": e}))?;
+            let remaining = crate::history::list(&dir).len();
+            Ok(json!({"ok": true, "undone": undone, "remaining": remaining}))
+        }
+        "list_history" => {
+            let a: ProjectArg = parse(args)?;
+            let dir = game_data_dir(&a.project_dir);
+            Ok(json!({"history": crate::history::list(&dir), "keep": crate::history::KEEP}))
         }
         "validate" => {
             let a: ProjectArg = parse(args)?;
@@ -301,9 +384,73 @@ fn apply_changes(a: &ApplyArgs) -> Result<Value, Value> {
             json!({"ok": true, "dry_run": true, "changed": changed, "warnings": r.warnings}),
         );
     }
-    p.save_dir(&dir)
-        .map_err(|e| json!({"ok": false, "error": format!("寫入失敗：{e}")}))?;
+    let summary = format!("apply_changes：{}", changed.join("、"));
+    save_with_history(&dir, &p, &summary)?;
     Ok(json!({"ok": true, "changed": changed, "warnings": r.warnings}))
+}
+
+/// 有變動才備份並寫入；回傳紀錄編號（沒變動就是 None）。
+fn save_with_history(
+    dir: &std::path::Path,
+    p: &Project,
+    summary: &str,
+) -> Result<Option<String>, Value> {
+    let old = rpg_schema::project::read_dir_files(dir).unwrap_or_default();
+    if p.to_files() == old {
+        return Ok(None);
+    }
+    let id = crate::history::snapshot(dir, summary, vec![])
+        .map_err(|e| json!({"ok": false, "error": format!("備份失敗，沒有寫入：{e}")}))?;
+    p.save_dir(dir)
+        .map_err(|e| json!({"ok": false, "error": format!("寫入失敗：{e}")}))?;
+    Ok(Some(id))
+}
+
+fn rename(a: &RenameArgs) -> Result<Value, Value> {
+    let (dir, p) = load(&a.project_dir)?;
+    let (q, report) = rpg_schema::rename::rename_id(&p, &a.old_id, &a.new_id)
+        .map_err(|e| json!({"ok": false, "error": e}))?;
+    // 專案 assets 裡的同名圖片（含四方向）
+    let mut moves: Vec<(String, String)> = Vec::new();
+    if let Some(root) = dir.parent() {
+        for sub in ["sprites", "tiles"] {
+            for suffix in ["", "_up", "_down", "_left", "_right"] {
+                let old = format!("assets/{sub}/{}{suffix}.png", a.old_id);
+                let new = format!("assets/{sub}/{}{suffix}.png", a.new_id);
+                if root.join(&old).is_file() {
+                    if root.join(&new).exists() {
+                        return Err(
+                            json!({"ok": false, "error": format!("{new} 已經存在，不覆蓋")}),
+                        );
+                    }
+                    moves.push((old, new));
+                }
+            }
+        }
+    }
+    let mut out = serde_json::to_value(&report).unwrap_or_default();
+    if let Value::Object(o) = &mut out {
+        o.insert("ok".into(), json!(true));
+        o.insert("images_renamed".into(), json!(moves));
+        if a.dry_run {
+            o.insert("dry_run".into(), json!(true));
+        }
+    }
+    if a.dry_run {
+        return Ok(out);
+    }
+    let summary = format!("rename_id：{} → {}", a.old_id, a.new_id);
+    let id = save_with_history(&dir, &q, &summary)?;
+    if let (Some(root), false) = (dir.parent(), moves.is_empty()) {
+        for (old, new) in &moves {
+            std::fs::rename(root.join(old), root.join(new))
+                .map_err(|e| json!({"ok": false, "error": format!("圖片改名失敗：{old}：{e}")}))?;
+        }
+        if let Some(id) = &id {
+            crate::history::set_moved(&dir, id, moves).ok();
+        }
+    }
+    Ok(out)
 }
 
 fn read_entry(p: &Project, kind: Kind, id: Option<&str>) -> Result<Value, Value> {
