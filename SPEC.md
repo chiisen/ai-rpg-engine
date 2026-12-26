@@ -528,6 +528,17 @@ not_started ──(接受)──▶ active ──(目標全部達成)──▶ r
 - `raw_script_used`：使用了萬用後門。
 - `neighbor_one_way`：A 的 `neighbors` 指向 B，B 對面那一邊沒有接回 A。
 
+### 7.3 語意檢查（v0.6，警告）
+
+格式全對時，`validate` 會再做語意檢查（`rpg_schema::lint`），抓「資料沒錯、玩起來會出事」的地方：
+
+- `flag_never_set`：條件讀到的旗標，沒有任何 `set_flag` 設定它（條件永遠不成立）。
+- `dialogue_unused`：沒有任何 NPC、腳本、任務或選項用到的對話。
+- `soft_lock`：從起點走得到、但回不到起點的地圖（玩家會被困住）。
+- `shop_unaffordable`：沒有任何賺錢方式時，價格超過初始金錢的商品。
+
+能自動修的警告會附 `fix` 欄位，內容就是 `apply_changes` 的 `changes` 陣列，AI 可以直接套用（會進寫入紀錄，可 undo）。
+
 缺少圖片素材**永遠不是錯誤**，由播放器產生佔位圖。
 
 ---

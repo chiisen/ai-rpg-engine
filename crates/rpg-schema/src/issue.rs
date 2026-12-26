@@ -12,6 +12,9 @@ pub struct Issue {
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    /// 機器可套用的建議修法：apply_changes 的 changes 陣列。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<Box<serde_json::Value>>,
 }
 
 impl Issue {
@@ -21,7 +24,13 @@ impl Issue {
             path: path.into(),
             message: message.into(),
             hint: None,
+            fix: None,
         }
+    }
+    /// 附上建議修法（apply_changes 的 changes）。
+    pub fn fix(mut self, changes: serde_json::Value) -> Self {
+        self.fix = Some(Box::new(changes));
+        self
     }
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
         let h = hint.into();

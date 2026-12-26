@@ -10,7 +10,12 @@ use crate::project::Project;
 pub fn validate(p: &Project) -> Report {
     let mut v = Validator::new(p);
     v.run();
-    v.report
+    let mut r = v.report;
+    // 格式沒錯時再做語意檢查（軟鎖、旗標永遠不成立…），結果放在警告裡
+    if r.ok() {
+        r.warnings.extend(crate::lint::lint(p));
+    }
+    r
 }
 
 struct Validator<'a> {

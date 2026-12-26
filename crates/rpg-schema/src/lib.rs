@@ -13,6 +13,7 @@ pub mod charagen;
 pub mod compile;
 pub mod hero_sheet;
 pub mod issue;
+pub mod lint;
 pub mod mapgen;
 pub mod model;
 pub mod project;
