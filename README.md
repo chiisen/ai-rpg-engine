@@ -11,6 +11,8 @@ AI 透過 MCP 工具用「積木」（NPC、寶箱、門、遇敵區、關卡、
 | ![對話](docs/screenshots/dialogue.png) | ![選單](docs/screenshots/menu.png) | ![熱重載](docs/screenshots/hot_reload.png) |
 | **小市集（無縫相鄰、自動圖塊）** | **商店** | **存檔點** |
 | ![小市集](docs/screenshots/market.png) | ![商店](docs/screenshots/shop.png) | ![存檔點](docs/screenshots/save_point.png) |
+| **用參數產生的角色（旅人）** | | |
+| ![參數角色](docs/screenshots/character.png) | | |
 
 ## 三步開始玩（Windows）
 
@@ -19,7 +21,7 @@ AI 透過 MCP 工具用「積木」（NPC、寶箱、門、遇敵區、關卡、
 3. 跟村長說話接任務 → 開寶箱拿鐵劍並在選單裝備 → 出村到森林打 3 隻史萊姆 → 回村回報。
 4. 從村子東邊的缺口走出去，會直接走進「東邊的小市集」：道具店可以買賣、旅館可以補血、藍色水晶可以存檔。
 
-操作：方向鍵／WASD 移動，Space／Enter／Z 調查與確認，Esc／X 選單與取消，F5 存檔，F9 讀檔。手機或觸控螢幕會自動出現虛擬按鍵。
+操作：方向鍵／WASD 移動，Space／Enter／Z 調查與確認，Esc／X 選單與取消，F5 存檔，F9 讀檔，M 靜音。手機或觸控螢幕會自動出現虛擬按鍵。
 
 ## 讓 AI 用 MCP 做遊戲（Claude Code）
 
@@ -64,6 +66,20 @@ AI 每次寫入，開著的遊戲視窗會自動熱重載；有錯誤時不會�
 
 地圖還可以寫 `"neighbors": { "east": "meadow_01" }`，走出地圖邊緣就直接進到隔壁地圖，不用放門。水（`~`）和牆（`#`）的邊緣會自動畫出接合的樣子。
 
+### 沒有美術和音檔也能做
+
+在 `project.json` 寫參數，播放器就會即時產生角色圖、音效和背景音樂：
+
+```json
+"characters": { "npc_hermit": { "hair": "bald", "hair_color": "white", "outfit": "robe", "outfit_color": "purple", "accessory": "beard" } },
+"music": { "town_peaceful": { "tempo": 96, "scale": "major", "root": "C4" } }
+```
+
+- 角色：髮型 7 種、膚色 5 種、衣服 5 種、顏色 13 種、配件 5 種，自動有四個方向。NPC 的 `sprite` 寫 `npc_hermit` 就好。
+- 音樂：地圖的 `music` 寫曲名就會播放，曲名含 forest、cave、battle 會自動換風格；戰鬥時播 `battle`。
+- 音效：寶箱、門、戰鬥、升級、購買等 15 種事件都有內建音效，可以在 `sounds` 用同名覆蓋。
+- 完整欄位見 [SPEC.md](SPEC.md) 4.3.1 節。
+
 ### MCP 工具
 
 | 工具 | 用途 |
@@ -74,6 +90,8 @@ AI 每次寫入，開著的遊戲視窗會自動熱重載；有錯誤時不會�
 | `find_references` | 反向引用：某個 ID 被哪些地方用到，改名或刪除前先查 |
 | `apply_changes` | 批次新增／修改／刪除；合併後整體驗證，有錯全部不寫 |
 | `validate` | 全專案驗證 |
+| `simulate` | AI 自動試玩，確認能不能破關；卡住時說明卡在哪裡 |
+| `export_game` | 一鍵匯出 Windows 或網頁版資料夾，給別人玩 |
 | `get_schema` | 取得某種條目的 JSON Schema |
 | `launch_preview` | 開啟遊戲視窗試玩 |
 
@@ -84,7 +102,11 @@ AI 每次寫入，開著的遊戲視窗會自動熱重載；有錯誤時不會�
 .\rpg-player.exe D:\games\my_rpg      # 玩指定專案（會熱重載）
 .\rpg-player.exe new D:\games\my_rpg  # 產生範例專案到 D:\games\my_rpg\game_data
 .\rpg-player.exe verify D:\games\my_rpg   # 只驗證，不開視窗
-.\rpg-player.exe pack D:\games\my_rpg -o game.json  # 打包成單一檔
+.\rpg-player.exe pack D:\games\my_rpg -o game.json  # 打包成單一檔（附帶用到的圖片）
+.\rpg-player.exe simulate D:\games\my_rpg          # 自動試玩到完成所有任務
+.\rpg-player.exe simulate D:\games\my_rpg map:cave_01   # 自動試玩到走進 cave_01
+.\rpg-player.exe export D:\games\my_rpg D:\release\my_rpg        # 匯出 Windows 版
+.\rpg-player.exe export D:\games\my_rpg D:\release\my_rpg_web --web  # 匯出網頁版
 ```
 
 自訂圖片放在專案根目錄的 `assets\sprites\{名稱}.png` 或 `assets\tiles\{名稱}.png`（建議 16×16），會覆蓋內建圖。找不到圖時會自動畫一個帶名稱縮寫的彩色方塊，所以沒有美術也能玩。

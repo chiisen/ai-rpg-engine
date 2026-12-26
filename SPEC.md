@@ -1,6 +1,6 @@
 # 專案規格書：AI 優先的 2D RPG 引擎與 MCP Server（Rust 版）
 
-> 版本：v0.4（2026-12-26，對齊 v0.2 實作：無縫相鄰、自動圖塊、商店／旅館／告示牌／存檔點、反向引用）
+> 版本：v0.5（2026-12-26，對齊 v0.3 實作：自動試玩、一鍵匯出、參數產生角色圖、參數產生音效與音樂）
 > 本文件給 AI Coding Agent（Claude Code、OpenCode、Codex、Cursor 等）與開發者閱讀。請依「第 10 節 開發階段」逐階段實作，每階段通過驗收再進下一階段。
 
 ---
@@ -142,6 +142,45 @@ game_data/
 | `growth.hp` / `attack` / `defense` | 10 / 2 / 1 | 每升一級增加的數值，升級時補滿 HP |
 | `tiles` | `{}` | 自訂圖塊：`{"lava": {"walkable": false, "sprite": "lava", "autotile": true}}`；`autotile` 見 4.4 |
 
+### 4.3.1 用參數產生的角色、音效與音樂（v0.3）
+
+AI 沒有美術與音檔也能做出完整的遊戲：在 project.json 寫參數，播放器即時產生。
+
+```json
+"characters": {
+  "npc_hermit": { "skin": "tan", "hair": "bald", "hair_color": "white", "outfit": "robe", "outfit_color": "purple", "accessory": "beard" }
+},
+"sounds": {
+  "chest": { "wave": "square", "freq": 523, "duration": 0.3, "arpeggio": [0, 4, 7, 12] },
+  "bell": { "wave": "sine", "freq": 880, "freq_end": 440, "duration": 0.6 }
+},
+"music": {
+  "town_peaceful": { "tempo": 96, "scale": "major", "root": "C4", "wave": "square", "bars": 8, "seed": 3 }
+}
+```
+
+角色（`characters`，鍵是圖片名稱）：
+
+| 欄位 | 可用值（預設粗體） |
+|---|---|
+| `skin` | light、**fair**、tan、brown、dark |
+| `hair` | **short**、long、spiky、ponytail、bald、hood（兜帽，衣服色）、helmet（鐵盔） |
+| `hair_color`、`outfit_color` | black、**brown**、blonde、red、orange、yellow、green、teal、blue、purple、pink、white、gray |
+| `outfit` | **tunic**、robe、armor、dress、vest |
+| `accessory` | **none**、beard、glasses、cape、crown |
+
+- 產生 16×16 像素圖，自動有 `_up`、`_down`、`_left`、`_right` 四個方向；NPC 或玩家的 `sprite` 寫這個名稱即可。
+- 圖片載入順序：打包檔附帶的圖 → 專案 `assets/` 的 PNG → 參數產生 → 內建圖 → 佔位方塊。
+- 角色名稱要符合 ID 格式（`invalid_id`）。
+
+音效（`sounds`）：`wave`（**square**、triangle、saw、sine、noise）、`freq`（Hz，預設 440）、`freq_end`（滑音）、`duration`（秒，預設 0.15）、`volume`（0～1，預設 0.5）、`arpeggio`（半音陣列）。用下列事件名稱就會取代內建音效：`cursor`、`confirm`、`chest`、`door`、`encounter`、`hit`、`hurt`、`victory`、`defeat`、`level_up`、`buy`、`heal`、`save`、`quest`、`error`。其他名稱給 `sound` 指令用；指令引用不存在的音效是 `unknown_reference`。
+
+音樂（`music`，鍵是曲名）：`tempo`（預設 96）、`scale`（**major**、minor、pentatonic、harmonic）、`root`（預設 C4）、`wave`、`bars`（4～32，預設 8）、`seed`（不寫就用曲名）、`volume`、`bass`（預設 true）。
+
+- 地圖的 `music` 寫曲名就會播放；戰鬥時播 `battle`；`music` 裡有 `title` 時標題畫面也會播。
+- 沒寫參數的曲名也會播：名稱含 battle／boss 是快節奏和聲小調，含 forest／cave／dungeon／night／dark 是小調，其他是大調。
+- 同樣的參數與種子一定產生同樣的曲子；相鄰地圖用同一首曲名時，走過邊緣音樂不會中斷。
+
 ### 4.4 地圖：`maps/{id}.json`
 
 ```json
@@ -225,6 +264,7 @@ game_data/
 | `teleport` | `map`、`spawn`（預設 `default`） | |
 | `battle` | `encounter` | 進入戰鬥 |
 | `heal` | 無 | 補滿 HP |
+| `sound` | `name` | 播放音效（project.json 的 `sounds` 或內建事件音效） |
 | `if` | `when`、`then`、`else` | 條件分支 |
 
 AI 自訂的旗標可以任意命名；引擎自己的狀態（寶箱、任務進度）另外存，不佔旗標命名空間。
@@ -540,7 +580,7 @@ pub struct SaveState {
 ### 9.2 畫面與輸入
 
 - 邏輯解析度 640×360，視窗縮放時等比例置中（Letterbox）。
-- 鍵盤：方向鍵／WASD 移動，Space／Enter／Z 確認，Esc／X 取消與開選單。
+- 鍵盤：方向鍵／WASD 移動，Space／Enter／Z 確認，Esc／X 取消與開選單，M 靜音，F5／F9 存讀檔。
 - 觸控：偵測到觸控時，在左下角畫半透明方向鍵、右下角畫 A（確認）／B（取消）圓鈕。
 
 ### 9.3 素材
@@ -555,8 +595,32 @@ pub struct SaveState {
 rpg-player [game_data 目錄]            # 開視窗遊玩（預設 ./game_data）
 rpg-player verify <game_data 目錄>     # 不開視窗，驗證；通過 exit 0，失敗 exit 1 並印出錯誤 JSON
 rpg-player new <目錄>                  # 產生範例專案
-rpg-player pack <game_data> -o game.json # 驗證後打包成單一 JSON
+rpg-player pack <game_data> -o game.json # 驗證後打包成單一 JSON（附帶遊戲用到的專案圖片）
+rpg-player simulate <game_data> [目標]  # 自動試玩；成功 exit 0，沒達成 exit 1
+rpg-player export <game_data> <資料夾> [--web] # 匯出成可發佈的遊戲資料夾
 ```
+
+### 9.4.1 自動試玩（simulate）
+
+`rpg_core::sim` 用簡單策略無頭玩遊戲，給 AI 確認改完的關卡能不能破。目標：`all_quests`（預設）、`quest:ID`、`item:ID`、`map:ID`。
+
+- 每一步重新判斷：對話時優先接任務；戰鬥時 HP 低於 35% 且有藥就喝，否則攻擊；探索時依序找可回報的任務、血少時的旅館、沒開的寶箱、沒聊過的 NPC、賣著需要道具的商店、沒去過的地圖、任務要打的怪所在的遇敵格，最後才回頭聽 NPC 的新對話。
+- 自動裝備較好的武器防具，HP 低於一半時在探索中喝藥。
+- 路徑用整個世界（所有地圖、門、相鄰地圖）的廣度優先搜尋。
+- 回報：是否達成、按鍵數、步數、戰績、等級、HP、金錢、去過與沒去過的地圖、任務狀態、背包、重要事件時間軸（太長只留頭尾各 40 筆）。
+- 沒達成時 `stuck` 列出：還關著的關卡與條件、鎖住且沒鑰匙的門、走不到的寶箱、沒完成的任務與目標、沒去過的地圖、連輸 5 場。
+
+### 9.4.2 一鍵匯出（export）
+
+- `windows`：複製 rpg-player 執行檔、`game.json`、字型授權與遊戲說明；雙擊執行檔就玩 game.json。
+- `web`：複製 rpg-player 旁 `web/` 資料夾的 wasm 與載入頁，加上 `game.json`。
+- 只打包遊戲用到的圖片（`used_images`）；專案自己的 PNG 以 Base64 存在 game.json 的 `images/{名稱}.png` 鍵，舊版播放器會忽略。
+- 回報 `images_included`、`images_builtin`、`images_generated`、`images_missing`（會顯示成佔位方塊）。
+
+### 9.4.3 聲音
+
+- 引擎依按鍵前後的狀態差異推出事件音效（`Engine::sounds`），播放器取走後播放；同一次按鍵最多兩個。
+- M 鍵切換靜音；環境變數 `RPG_NO_AUDIO` 關掉聲音。沒有音效裝置時音效執行緒會停止並寫入記錄檔，遊戲照常進行。
 
 ### 9.5 熱重載（僅桌面）
 
@@ -573,7 +637,7 @@ rpg-player pack <game_data> -o game.json # 驗證後打包成單一 JSON
 
 ## 10. MCP Server（rpg-mcp）
 
-stdio 傳輸（自行實作最小 JSON-RPC 2.0：`initialize`、`tools/list`、`tools/call`、`ping`）。只暴露 8 個高階工具：
+stdio 傳輸（自行實作最小 JSON-RPC 2.0：`initialize`、`tools/list`、`tools/call`、`ping`）。只暴露 10 個高階工具：
 
 | 工具 | 輸入 | 說明 |
 |---|---|---|
@@ -583,6 +647,8 @@ stdio 傳輸（自行實作最小 JSON-RPC 2.0：`initialize`、`tools/list`、`
 | `find_references` | `project_dir`、`id` | 反向引用：列出這個 ID 被哪些地方用到（例如 `maps.village_01.legend.C.chest`、`quests.q_slime.on_accept[0].item`），以及它定義成什麼（`defined_as`）；改名或刪除前先查。條目自己的 `id` 欄位不算引用 |
 | `apply_changes` | `project_dir`、`changes`、`dry_run`（預設 false） | 批次新增／修改／刪除。先合併全部變更再整體驗證；有錯誤就全部不寫入，回傳錯誤清單；成功時原子寫入（先寫暫存檔再改名） |
 | `validate` | `project_dir` | 全專案驗證，回傳錯誤與警告 |
+| `simulate` | `project_dir`、`goal`、`max_steps`（預設 6000）、`seed`（預設 1） | 自動試玩（9.4.1），回傳是否破關與卡住的原因 |
+| `export_game` | `project_dir`、`target`（windows／web，預設 windows）、`out_dir`（預設專案根目錄 `export/{target}`） | 一鍵匯出（9.4.2），呼叫同資料夾的 rpg-player |
 | `get_schema` | `kind` | 回傳某種條目的 JSON Schema，AI 寫錯欄位時查 |
 | `launch_preview` | `project_dir` | 在背景啟動 rpg-player 視窗；已開啟就不重複開（熱重載會自動套用變更） |
 
@@ -671,10 +737,11 @@ cargo test --workspace
 | 五 rpg-mcp | 完成，8 個工具，含協定與工具測試 |
 | 六 第二版積木 | shop、inn、sign、save_point 完成（v0.2）；cutscene、skill、party 未開始 |
 | v0.2 追加 | 無縫相鄰 `neighbors`、自動圖塊、`find_references`；範例專案加上東邊的小市集 |
+| v0.3 追加 | `simulate`、`export_game`、參數產生角色（`characters`）、音效（`sounds`）與音樂（`music`）、`sound` 指令；網頁版改用 `mq_js_bundle.js` |
+| Windows 實機 | v0.2.0 由 Sam 在 Windows 實測正常 |
 
 ## 14. 不做的事（第一版）
 
 - 圖形化地圖編輯器。
 - 多人連線。
 - RPG Maker MZ 格式相容。
-- 背景音樂（`music` 欄位保留，第一版播放器忽略）。
