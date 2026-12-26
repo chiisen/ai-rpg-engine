@@ -1,38 +1,53 @@
 # ai-rpg-engine
 
-AI 優先（AI-first）的 2D RPG 製作引擎與 MCP Server，以 Rust 撰寫。
+**English** | [繁體中文](README.zh-TW.md)
 
-AI 透過 MCP 工具用「積木」（NPC、寶箱、門、遇敵區、關卡、任務……）組出可以玩的遊戲；引擎負責展開積木、驗證、渲染與熱重載（Hot Reload）。完整設計見 [SPEC.md](SPEC.md)。
+[![CI](https://github.com/chiisen/ai-rpg-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/chiisen/ai-rpg-engine/actions/workflows/ci.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license-and-asset-credits)
 
-| 標題 | 村莊 | 戰鬥 |
+An **AI-first** 2D RPG engine and MCP server, written in Rust.
+
+There is no editor. You describe the game to an AI agent (for example Claude Code), and the agent builds it through MCP tools out of high-level **blocks**: NPCs, chests, doors, encounter zones, gates, quests, shops, inns and more. The engine expands the blocks, validates every change, renders the game and hot-reloads the running window. The full design is in [SPEC.md](SPEC.md) (Traditional Chinese).
+
+| Title | Village | Battle |
 |---|---|---|
-| ![標題](docs/screenshots/title.png) | ![村莊](docs/screenshots/village.png) | ![戰鬥](docs/screenshots/battle.png) |
-| **對話** | **選單** | **AI 透過 MCP 加 NPC，視窗自動熱重載** |
-| ![對話](docs/screenshots/dialogue.png) | ![選單](docs/screenshots/menu.png) | ![熱重載](docs/screenshots/hot_reload.png) |
-| **小市集（無縫相鄰、自動圖塊）** | **商店** | **存檔點** |
-| ![小市集](docs/screenshots/market.png) | ![商店](docs/screenshots/shop.png) | ![存檔點](docs/screenshots/save_point.png) |
-| **用參數產生的角色（旅人）** | | |
-| ![參數角色](docs/screenshots/character.png) | | |
+| ![Title](docs/screenshots/title.png) | ![Village](docs/screenshots/village.png) | ![Battle](docs/screenshots/battle.png) |
+| **Dialogue** | **Menu** | **AI adds an NPC over MCP, the window hot-reloads** |
+| ![Dialogue](docs/screenshots/dialogue.png) | ![Menu](docs/screenshots/menu.png) | ![Hot reload](docs/screenshots/hot_reload.png) |
+| **Market (seamless neighbors, autotiles)** | **Shop** | **Save point** |
+| ![Market](docs/screenshots/market.png) | ![Shop](docs/screenshots/shop.png) | ![Save point](docs/screenshots/save_point.png) |
+| **Character generated from parameters** | | |
+| ![Generated character](docs/screenshots/character.png) | | |
 
-## 三步開始玩（Windows）
+> The built-in sample game and its UI text are in Traditional Chinese. Your own projects can use any language.
 
-1. 取得 `ai-rpg-engine-windows-x64.zip`（或照下方「從原始碼編譯」自己編），解壓縮到任何資料夾，例如 `D:\tools\ai-rpg-engine`。
-2. 雙擊 `rpg-player.exe`，就會開啟內建範例遊戲「史萊姆討伐」。
-3. 跟村長說話接任務 → 開寶箱拿鐵劍並在選單裝備 → 出村到森林打 3 隻史萊姆 → 回村回報。
-4. 從村子東邊的缺口走出去，會直接走進「東邊的小市集」：道具店可以買賣、旅館可以補血、藍色水晶可以存檔。
+## Why AI-first
 
-操作：方向鍵／WASD 移動，Space／Enter／Z 調查與確認，Esc／X 選單與取消，F5 存檔，F9 讀檔，M 靜音，F2 切換平滑放大（Scale2x）與原始像素，F3 效能面板（FPS、每幀時間、記憶體），F12 存除錯快照（回報問題時把 `debug_report_*.json` 傳給 Claude）。手機或觸控螢幕會自動出現虛擬按鍵。
+- **Data an AI writes correctly**: JSON with JSON Schema generated from the Rust types, ASCII maps with a legend, tables for items and enemies, string IDs everywhere.
+- **Every write is validated** against the merged result. A broken change is rejected as a whole, with the exact path and a fix hint, so the agent can correct itself.
+- **Tools that replace the editor**: rename with references, undo, map previews as PNG, map generator, balance report.
+- **The agent can test its own work**: `simulate` plays the game headlessly to the goal, `fuzz` presses random keys to find crashes and broken state, `coverage` lists what was never reached, and `diagnose` runs everything at once and auto-fixes data problems.
 
-## 讓 AI 用 MCP 做遊戲（Claude Code）
+## Play in three steps (Windows)
 
-`rpg-mcp.exe` 是 MCP Server，`rpg-player.exe` 要放在同一個資料夾（`launch_preview` 會從那裡啟動視窗）。
+1. Get `ai-rpg-engine-windows-x64.zip` (or build from source, below) and unzip it anywhere, for example `D:\tools\ai-rpg-engine`.
+2. Double-click `rpg-player.exe`. The built-in sample game "Slime Quest" (史萊姆討伐) starts.
+3. Talk to the village elder, open the chest and equip the iron sword, fight three slimes in the forest, then report back.
+4. Walk out of the village's east edge to reach the market seamlessly: buy and sell at the shop, rest at the inn, save at the crystal.
+5. The sample doubles as an engine tour. Take the "Ancient Coin" quest from the traveler in the market and head to the deep forest. The 【引擎導覽】 signs explain the feature shown in each area.
+
+Controls: arrow keys or WASD to move, Space / Enter / Z to confirm, Esc / X for the menu, F5 save, F9 load, M mute, F2 toggle smooth scaling (Scale2x), F3 performance panel (FPS, frame time, memory), F12 save a debug snapshot. Touch screens get on-screen buttons automatically.
+
+## Build games with an AI agent (Claude Code)
+
+`rpg-mcp.exe` is the MCP server. Keep `rpg-player.exe` in the same folder, because `launch_preview` starts the game window from there.
 
 ```powershell
-# 註冊 MCP Server（路徑換成你解壓縮的位置）
+# Register the MCP server (use the folder you unzipped to)
 claude mcp add rpg -- D:\tools\ai-rpg-engine\rpg-mcp.exe
 ```
 
-或寫在專案的 `.mcp.json`：
+Or add it to your project's `.mcp.json`:
 
 ```json
 {
@@ -42,149 +57,134 @@ claude mcp add rpg -- D:\tools\ai-rpg-engine\rpg-mcp.exe
 }
 ```
 
-接著對 Claude Code 說，例如：
+Then ask Claude Code, for example:
 
-> 用 rpg 工具在 D:\games\my_rpg 建立新專案並打開預覽視窗。然後在森林北邊加一個洞窟，洞窟裡放一個隱士 NPC，給一個「收集 3 個發光蘑菇」的任務，蘑菇從洞窟裡的蝙蝠掉落。
+> Use the rpg tools to create a new project in D:\games\my_rpg and open the preview window. Then add a cave north of the forest with a hermit NPC who gives a quest to collect 3 glowing mushrooms, dropped by bats in the cave.
 
-AI 每次寫入，開著的遊戲視窗會自動熱重載；有錯誤時不會寫入，AI 會拿到錯誤位置與修正提示。
+Every write hot-reloads the open game window. A write with errors is not saved, and the agent gets the error location and a hint.
 
-### 積木一覽
+### Blocks
 
-| 積木 | 寫法 |
+| Block | Example |
 |---|---|
-| NPC | `{ "npc": "elder", "name": "村長", "talk": "dlg_elder" }` |
-| 寶箱 | `{ "chest": "sword_iron" }` |
-| 門 | `{ "door": "forest_01", "spawn": "from_village" }` |
-| 出生點 | `{ "spawn": "default" }` |
-| 遇敵區 | `{ "encounter_zone": "enc_forest_slime", "rate": 0.15 }` |
-| 關卡 | `{ "gate": "village_exit", "open_when": { "has_item": "sword_iron" } }` |
-| 商店 | `{ "shop": ["potion_hp", "leather_armor"], "name": "道具店老闆" }` |
-| 旅館 | `{ "inn": 10 }` |
-| 告示牌 | `{ "sign": "往西走回新手村" }` |
-| 存檔點 | `{ "save_point": true }` |
-| 萬用後門 | `{ "script": [{ "cmd": "toast", "text": "……" }] }` |
+| NPC | `{ "npc": "elder", "name": "Elder", "talk": "dlg_elder" }` |
+| Chest | `{ "chest": "sword_iron" }` |
+| Door | `{ "door": "forest_01", "spawn": "from_village" }` |
+| Spawn point | `{ "spawn": "default" }` |
+| Encounter zone | `{ "encounter_zone": "enc_forest_slime", "rate": 0.15 }` |
+| Gate | `{ "gate": "village_exit", "open_when": { "has_item": "sword_iron" } }` |
+| Shop | `{ "shop": ["potion_hp", "leather_armor"], "name": "Shopkeeper" }` |
+| Inn | `{ "inn": 10 }` |
+| Sign | `{ "sign": "West to the village" }` |
+| Save point | `{ "save_point": true }` |
+| Script (escape hatch) | `{ "script": [{ "cmd": "toast", "text": "..." }] }` |
 
-地圖還可以寫 `"neighbors": { "east": "meadow_01" }`，走出地圖邊緣就直接進到隔壁地圖，不用放門。水（`~`）和牆（`#`）的邊緣會自動畫出接合的樣子。
+A map can also set `"neighbors": { "east": "meadow_01" }` to walk straight into the next map without a door. Water (`~`) and walls (`#`) draw their edges automatically.
 
-### 沒有美術和音檔也能做
+### No art or audio needed
 
-在 `project.json` 寫參數，播放器就會即時產生角色圖、音效和背景音樂：
+Describe characters and music with parameters in `project.json`, and the player generates sprites, sound effects and background music on the fly:
 
 ```json
 "characters": { "npc_hermit": { "hair": "bald", "hair_color": "white", "outfit": "robe", "outfit_color": "purple", "accessory": "beard" } },
 "music": { "town_peaceful": { "tempo": 96, "scale": "major", "root": "C4" } }
 ```
 
-- 角色：髮型 7 種、膚色 5 種、衣服 5 種、顏色 13 種、配件 5 種，自動有四個方向。NPC 的 `sprite` 寫 `npc_hermit` 就好。
-- 音樂：地圖的 `music` 寫曲名就會播放，曲名含 forest、cave、battle 會自動換風格；戰鬥時播 `battle`。
-- 音效：寶箱、門、戰鬥、升級、購買等 15 種事件都有內建音效，可以在 `sounds` 用同名覆蓋。
-- 完整欄位見 [SPEC.md](SPEC.md) 4.3.1 節。
+- Characters: 7 hair styles, 5 skin tones, 5 outfits, 13 colors and 5 accessories, with four-direction walking animation.
+- Music: set a map's `music` to a track name. Names containing forest, cave or battle change the style.
+- Sound effects: 15 built-in events (chest, door, battle, level up, purchase…), each can be overridden in `sounds`.
 
-### MCP 工具
+### MCP tools
 
-| 工具 | 用途 |
+| Tool | What it does |
 |---|---|
-| `init_project` | 建立可玩的範例專案 |
-| `get_summary` | 精簡索引：地圖、積木、ID 清單、任務、錯誤數 |
-| `read_entry` | 讀單一條目（地圖、對話、任務、道具……） |
-| `find_references` | 反向引用：某個 ID 被哪些地方用到，改名或刪除前先查 |
-| `apply_changes` | 批次新增／修改／刪除；合併後整體驗證，有錯全部不寫 |
-| `rename_id` | 把 ID 連同所有引用一起改名，改壞會拒絕寫入 |
-| `list_assets` | 列出可以用的圖片、音效、音樂，以及找不到的圖片 |
-| `render_preview` | 不開視窗，把地圖畫成 PNG（含座標、出生點、遇敵區） |
-| `generate_map` | 產生村莊、森林或洞窟的草稿地圖，保證走得通 |
-| `balance_report` | 數值平衡檢查：各等級打每隻怪的勝率、建議等級與警告 |
-| `replay_report` | 讀取遊戲中按 F12 存的除錯快照，重播並查看當下狀態 |
-| `fuzz` | 亂按測試，抓當機與狀態錯誤，自動縮小重現步驟 |
-| `coverage` | 覆蓋率：哪些地圖、對話、寶箱從沒被碰過 |
-| `undo` | 退回最近幾次寫入 |
-| `list_history` | 列出寫入紀錄 |
-| `diagnose` | 總檢查：所有檢查一次跑完，資料問題自動修（可 undo） |
-| `validate` | 全專案驗證 |
-| `simulate` | AI 自動試玩，確認能不能破關；卡住時說明卡在哪裡 |
-| `export_game` | 一鍵匯出 Windows 或網頁版資料夾，給別人玩 |
-| `get_schema` | 取得某種條目的 JSON Schema |
-| `launch_preview` | 開啟遊戲視窗試玩 |
+| `init_project` | Create a playable sample project |
+| `get_summary` | Compact index: maps, blocks, IDs, quests, error count |
+| `read_entry` | Read one entry (map, dialogue, quest, item…) |
+| `find_references` | Where an ID is used; check before renaming or deleting |
+| `apply_changes` | Batch add / update / delete; validated as a whole, nothing is written on error |
+| `rename_id` | Rename an ID together with every reference |
+| `list_assets` | Available images, sounds and music, plus missing images |
+| `render_preview` | Render a map to PNG without opening a window |
+| `generate_map` | Draft village, forest or cave maps that are guaranteed walkable |
+| `balance_report` | Win rates, recommended levels and warnings per enemy |
+| `replay_report` | Load an F12 debug snapshot, replay it and inspect the state |
+| `fuzz` | Random key presses to catch crashes and broken state, with minimized repro steps |
+| `coverage` | Which maps, dialogues and chests were never reached |
+| `undo` | Revert the last writes |
+| `list_history` | List the write history |
+| `diagnose` | Run every check at once and auto-fix data problems (undoable) |
+| `validate` | Validate the whole project |
+| `simulate` | Play headlessly to the goal and explain where it got stuck |
+| `export_game` | Export a Windows or web build to share |
+| `get_schema` | JSON Schema of one entry type |
+| `launch_preview` | Open the game window |
 
-## 命令列
+## Command line
 
 ```powershell
-.\rpg-player.exe                      # 找 .\game_data → game.json → 內建範例
-.\rpg-player.exe D:\games\my_rpg      # 玩指定專案（會熱重載）
-.\rpg-player.exe new D:\games\my_rpg  # 產生範例專案到 D:\games\my_rpg\game_data
-.\rpg-player.exe verify D:\games\my_rpg   # 只驗證，不開視窗
-.\rpg-player.exe pack D:\games\my_rpg -o game.json  # 打包成單一檔（附帶用到的圖片）
-.\rpg-player.exe simulate D:\games\my_rpg          # 自動試玩到完成所有任務
-.\rpg-player.exe simulate D:\games\my_rpg map:cave_01   # 自動試玩到走進 cave_01
-.\rpg-player.exe replay .\debug_report_1798254482.json   # 重播 F12 除錯快照
-.\rpg-player.exe export D:\games\my_rpg D:\release\my_rpg        # 匯出 Windows 版
-.\rpg-player.exe export D:\games\my_rpg D:\release\my_rpg_web --web  # 匯出網頁版
+.\rpg-player.exe                          # .\game_data → game.json → built-in sample
+.\rpg-player.exe D:\games\my_rpg          # play a project (hot reload)
+.\rpg-player.exe new D:\games\my_rpg      # create the sample project
+.\rpg-player.exe verify D:\games\my_rpg   # validate only
+.\rpg-player.exe simulate D:\games\my_rpg # auto-play until all quests are done
+.\rpg-player.exe fuzz D:\games\my_rpg --seconds 30   # random-input testing
+.\rpg-player.exe coverage D:\games\my_rpg            # coverage report
+.\rpg-player.exe replay .\debug_report_1798254482.json   # replay an F12 snapshot
+.\rpg-player.exe export D:\games\my_rpg D:\release\my_rpg            # Windows build
+.\rpg-player.exe export D:\games\my_rpg D:\release\my_rpg_web --web  # web build
 ```
 
-自訂圖片放在專案根目錄的 `assets\sprites\{名稱}.png` 或 `assets\tiles\{名稱}.png`（建議 16×16），會覆蓋內建圖。找不到圖時會自動畫一個帶名稱縮寫的彩色方塊，所以沒有美術也能玩。
+Custom images go in `assets\sprites\{name}.png` or `assets\tiles\{name}.png` at the project root and override the built-in ones. A missing image is drawn as a colored placeholder with its initials, so a game is playable without any art.
 
-## 除錯與回報問題
+## Testing and debugging
 
-- `rpg-player.exe` 和 `rpg-mcp.exe` 每次啟動都會在執行檔旁邊寫記錄檔：`rpg-player.log`（載入結果、換地圖、戰鬥、提示訊息、熱重載錯誤）與 `rpg-mcp.log`（每則 MCP 請求與回覆）。資料夾不能寫入時改寫到暫存資料夾（`%TEMP%`）。
-- 遇到問題時把這兩個檔案傳給 Claude 就能查。
-- 直接雙擊 `rpg-mcp.exe` 只會看到空白視窗，這是正常的：它在等 Claude Code 透過 stdio 傳訊息。
+- **Invariants** are checked after every step (HP in range, not inside walls, quests never go backwards).
+- **Save files** use checksums, atomic writes and three rotating backups; a damaged save falls back to the latest good backup.
+- **Regression snapshots** (`tests/regressions/`) and a **golden playthrough** (`tests/golden/`) are replayed on every `cargo test`.
+- **CI** runs tests, clippy, fuzzing, a web build and performance thresholds under a virtual display, and opens an issue automatically when it fails.
+- `rpg-player.log` and `rpg-mcp.log` are written next to the executables; press F12 in game to save a snapshot that reproduces the exact state.
 
-## 從原始碼編譯（Windows 11 + PowerShell 7）
+## Build from source
 
-1. 安裝 Rust：
+```powershell
+winget install Rustlang.Rustup   # on Windows; also install "Desktop development with C++"
+git clone https://github.com/chiisen/ai-rpg-engine
+cd ai-rpg-engine
+cargo test --workspace
+cargo build --release
+.\target\release\rpg-player.exe
+```
 
-   ```powershell
-   winget install Rustlang.Rustup
-   ```
-
-   安裝程式會提示需要 Visual Studio Build Tools，請勾選「使用 C++ 的桌面開發」。裝好後重開 PowerShell。
-
-2. 編譯與測試：
-
-   ```powershell
-   git clone https://github.com/chiisen/ai-rpg-engine
-   cd ai-rpg-engine
-   cargo test --workspace
-   cargo build --release
-   ```
-
-3. 執行：
-
-   ```powershell
-   .\target\release\rpg-player.exe
-   ```
-
-   執行檔在 `target\release\`：`rpg-player.exe` 與 `rpg-mcp.exe`。
-
-### 網頁版（WASM）
+Web (WASM):
 
 ```bash
 rustup target add wasm32-unknown-unknown
-tools/build_web.sh                 # 內建範例
-tools/build_web.sh path/to/game_data   # 打包自己的專案
+tools/build_web.sh                      # built-in sample
+tools/build_web.sh path/to/game_data    # your own project
 python3 -m http.server -d dist/web
 ```
 
-瀏覽器不能直接雙擊 `index.html`（`file://`）載入 wasm，會出現 CORS 錯誤，一定要用本機伺服器開。網頁版 zip 裡附了 `serve.bat`：在 Windows 上雙擊它，就會用內建的 PowerShell 開本機伺服器並打開瀏覽器，不用另外安裝東西。
+Browsers cannot load the wasm from `file://`, so serve the folder locally. The web zip includes `serve.bat` for Windows.
 
-## 專案結構
+## Project layout
 
 ```text
 crates/
-  rpg-schema/   資料結構、JSON Schema、表格式、驗證、積木展開、範例專案
-  rpg-core/     執行期邏輯：探索、對話、任務、戰鬥、存檔（無渲染，可無頭測試）
-  rpg-player/   macroquad 播放器（桌面 + WASM）與 CLI
-  rpg-mcp/      MCP Server（stdio JSON-RPC）
-assets/         內建字型與像素圖
-tools/          gen_sprites.py（產生像素圖）、subset_font.py（字型子集）、build_web.sh
-web/            WASM 載入頁
+  rpg-schema/   data types, JSON Schema, tables, validation, block expansion, sample project
+  rpg-core/     game logic: exploration, dialogue, quests, battle, saves (headless, testable)
+  rpg-player/   macroquad player (desktop + WASM) and CLI
+  rpg-mcp/      MCP server (stdio JSON-RPC)
+assets/         built-in font and pixel art
+tools/          asset import, font subsetting, web build, CI scripts
+tests/          regression snapshots and golden playthrough
+web/            WASM loader page
 ```
 
-## 授權與素材來源
+## License and asset credits
 
-- 程式碼：MIT 或 Apache-2.0 雙授權，使用者任選其一，見 `LICENSE-MIT`、`LICENSE-APACHE`。著作權 © 2026 Sam（chiisen）。
-- 除非另外說明，任何人有意送進本專案的貢獻，都依上述雙授權提供，不附加其他條款。
-- 像素圖：草地、樹、牆、地板、角色、寶箱、門、柵欄、告示牌來自 Kenney 的 [Tiny Town](https://opengameart.org/content/tiny-town) 與 [Tiny Dungeon](https://opengameart.org/content/tiny-dungeon)（CC0，作者 Kenney，www.kenney.nl），用 `tools/import_kenney.py` 換上；水、橋、岩石、存檔水晶與旅人等由 `tools/gen_sprites.py` 和參數產生器繪製。
-- 字型：Noto Sans TC 子集，SIL Open Font License 1.1，見 `assets/fonts/OFL.txt`。
-- `web/mq_js_bundle.js`：來自 [macroquad](https://github.com/not-fl3/macroquad)（含 miniquad 與音效外掛），MIT / Apache-2.0。
-- 想換成別的素材，把 PNG 依名稱放進專案的 `assets/sprites` 或 `assets/tiles`，並在這一節補上來源與授權。
+- Code: dual-licensed under MIT or Apache-2.0, at your option. See `LICENSE-MIT` and `LICENSE-APACHE`. Copyright © 2026 Sam (chiisen).
+- Unless you state otherwise, any contribution you intentionally submit is dual-licensed as above, without additional terms.
+- Pixel art: grass, trees, decorations, hero and NPC walking sprites and the stump enemy from ArMM1998's [Zelda-like tilesets and sprites](https://opengameart.org/content/zelda-like-tilesets-and-sprites) (CC0); walls, floors, chests and doors from Kenney's [Tiny Town](https://opengameart.org/content/tiny-town) and [Tiny Dungeon](https://opengameart.org/content/tiny-dungeon) (CC0); UI from Kenney's "UI Pack: RPG Expansion" (CC0); water, bridges, rocks and the save crystal are drawn by code. Per-image sources are in [assets/CREDITS.md](assets/CREDITS.md).
+- Font: Noto Sans TC subset, SIL Open Font License 1.1, see `assets/fonts/OFL.txt`.
+- `web/mq_js_bundle.js`: from [macroquad](https://github.com/not-fl3/macroquad), MIT / Apache-2.0.
