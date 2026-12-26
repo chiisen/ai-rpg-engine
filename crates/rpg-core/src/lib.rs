@@ -2,6 +2,7 @@
 //!
 //! 播放器把輸入轉成 [`Input`] 交給 [`Engine::press`]，再依 [`Engine::mode`] 畫畫面。
 
+pub mod balance;
 pub mod battle;
 pub mod rng;
 pub mod sim;

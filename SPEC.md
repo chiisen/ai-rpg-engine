@@ -638,7 +638,7 @@ rpg-player export <game_data> <資料夾> [--web] # 匯出成可發佈的遊戲�
 
 ## 10. MCP Server（rpg-mcp）
 
-stdio 傳輸（自行實作最小 JSON-RPC 2.0：`initialize`、`tools/list`、`tools/call`、`ping`）。只暴露 16 個高階工具（v0.5 起；這些工具取代人類用的編輯介面）：
+stdio 傳輸（自行實作最小 JSON-RPC 2.0：`initialize`、`tools/list`、`tools/call`、`ping`）。只暴露 17 個高階工具（v0.5 起；這些工具取代人類用的編輯介面）：
 
 | 工具 | 輸入 | 說明 |
 |---|---|---|
@@ -651,6 +651,7 @@ stdio 傳輸（自行實作最小 JSON-RPC 2.0：`initialize`、`tools/list`、`
 | `list_assets` | `project_dir`、`kind`（sprites／tiles／sounds／music／all） | 列出可用素材：名稱、類別、來源（`built_in`、`project`、`character`、`generated`）、是否已使用、角色圖是否有四方向；另列專案用到卻找不到的圖片（`missing_images`） |
 | `render_preview` | `project_dir`、`map`、`grid`（預設 true）、`markers`（預設 true） | 不開視窗，把地圖畫成 PNG 回傳（MCP image 內容），含 x／y 座標、格線、出生點（青色虛線框）、遇敵區（淡紅）與看不見的劇情觸發點（黃點）；同時存到專案根目錄 `export/preview/<地圖>.png`。圖片載入順序與播放器相同 |
 | `generate_map` | `project_dir`、`id`、`kind`（village／forest／cave）、`width`（8～64，預設 20）、`height`（6～48，預設 12）、`seed`、`exits`（north／south／east／west）、`name`、`dry_run`（預設 true） | 產生保證可通行的草稿地圖：出口在邊的正中央，旁邊有 `from_<方向>` 出生點，地圖中央有 `default` 出生點，全部用 BFS 檢查互相連通，不通就換種子重試。預設只回傳 grid、legend 和預覽圖；`dry_run=false` 才寫入 |
+| `balance_report` | `project_dir`、`levels`（預設 1、3、5、10） | 數值平衡：用戰鬥的傷害公式（玩家先攻、不用道具、不逃跑），每個組合模擬 300 場，列出勝率、平均回合、平均損血；每隻怪的建議等級＝穿最佳裝備時勝率 ≥ 90% 且平均損血 ≤ 50% 的最低等級；每張地圖的建議等級與從起始等級練上去大約要打幾場；警告代碼 `one_hit`、`no_damage`、`too_long`、`unwinnable`、`no_exp` |
 | `undo` | `project_dir`、`steps`（預設 1） | 退回最近幾次寫入（見 9.5.1） |
 | `list_history` | `project_dir` | 列出寫入紀錄，新的在前 |
 | `validate` | `project_dir` | 全專案驗證，回傳錯誤與警告 |
@@ -745,12 +746,12 @@ cargo test --workspace
 | 二 rpg-core | 完成，含整條範例流程的無頭測試 |
 | 三 rpg-player 桌面版 | 完成，Linux 實測；Windows 執行檔為交叉編譯 |
 | 四 WASM | 可編譯，`tools/build_web.sh` 打包；Sam 已在瀏覽器實測可玩 |
-| 五 rpg-mcp | 完成，16 個工具，含協定與工具測試 |
+| 五 rpg-mcp | 完成，17 個工具，含協定與工具測試 |
 | 六 第二版積木 | shop、inn、sign、save_point 完成（v0.2）；cutscene、skill、party 未開始 |
 | v0.2 追加 | 無縫相鄰 `neighbors`、自動圖塊、`find_references`；範例專案加上東邊的小市集 |
 | v0.3 追加 | `simulate`、`export_game`、參數產生角色（`characters`）、音效（`sounds`）與音樂（`music`）、`sound` 指令；網頁版改用 `mq_js_bundle.js` |
 | v0.4 追加 | 畫面提升：Scale2x 平滑放大、Kenney CC0 介面外框、角色陰影與動作、水面動畫、戰鬥數字 |
-| v0.5 追加 | AI 專用工具：`rename_id`、`list_assets`、`undo`、`list_history`、`render_preview`、`generate_map`（GitHub 里程碑「v0.5 AI 工具」，issue #1～#6）；GitHub Actions CI |
+| v0.5 追加 | AI 專用工具：`rename_id`、`list_assets`、`undo`、`list_history`、`render_preview`、`generate_map`、`balance_report`（GitHub 里程碑「v0.5 AI 工具」，issue #1～#6）；GitHub Actions CI |
 | Windows 實機 | v0.2.0 由 Sam 在 Windows 實測正常 |
 
 ## 14. 不做的事（第一版）

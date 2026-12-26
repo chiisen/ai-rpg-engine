@@ -1,5 +1,5 @@
 //! MCP 工具：init_project、get_summary、read_entry、find_references、apply_changes、rename_id、list_assets、
-//! undo、list_history、render_preview、generate_map、validate、simulate、export_game、get_schema、launch_preview。
+//! undo、list_history、render_preview、generate_map、balance_report、validate、simulate、export_game、get_schema、launch_preview。
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -157,6 +157,15 @@ struct GenArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct BalanceArgs {
+    project_dir: String,
+    /// 要列出的等級，預設 [1, 3, 5, 10]。
+    #[serde(default)]
+    levels: Vec<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct UndoArgs {
     project_dir: String,
     /// 退回幾步，預設 1。
@@ -239,6 +248,11 @@ pub fn list() -> Vec<Value> {
             "name": "generate_map",
             "description": "依種類（village、forest、cave）產生一張保證可通行的草稿地圖：所有出口和出生點都互相走得到。預設 dry_run，回傳 grid、legend 和預覽圖；確定後用 dry_run=false 寫入，再用 apply_changes 加上 NPC、門、鄰接等。",
             "inputSchema": schema::<GenArgs>(),
+        }),
+        json!({
+            "name": "balance_report",
+            "description": "數值平衡檢查：用和戰鬥相同的傷害公式，模擬各等級（沒裝備、最佳裝備）打每隻怪的勝率、回合數、損血；算出每隻怪與每張地圖的建議等級、練到那個等級大約要打幾場，並警告一擊必殺、打不動、戰鬥太久、打不贏、沒經驗值。調整怪物或裝備數值後用它檢查。",
+            "inputSchema": schema::<BalanceArgs>(),
         }),
         json!({
             "name": "validate",
@@ -372,6 +386,12 @@ pub fn call(state: &mut State, name: &str, args: Value) -> Result<Value, Value> 
         "generate_map" => {
             let a: GenArgs = parse(args)?;
             generate_map(&a)
+        }
+        "balance_report" => {
+            let a: BalanceArgs = parse(args)?;
+            let (_, p) = load(&a.project_dir)?;
+            let r = rpg_core::balance::report(&rpg_schema::compile(&p), &a.levels);
+            Ok(serde_json::to_value(r).unwrap_or_default())
         }
         "validate" => {
             let a: ProjectArg = parse(args)?;

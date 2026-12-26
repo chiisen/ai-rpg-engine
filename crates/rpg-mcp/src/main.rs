@@ -170,7 +170,7 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         )
         .unwrap();
-        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 16);
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 17);
         let r = handle(&mut s, json!({"jsonrpc": "2.0", "id": 3, "method": "nope"})).unwrap();
         assert_eq!(r["error"]["code"], -32601);
     }
@@ -315,6 +315,14 @@ mod tests {
             json!({"project_dir": pd, "id": "cave_gen", "kind": "cave"}),
         );
         assert!(err, "不覆蓋既有地圖");
+        // 平衡報告
+        let (err, v) = call(
+            &mut s,
+            "balance_report",
+            json!({"project_dir": pd, "levels": [1, 2]}),
+        );
+        assert!(!err, "{v}");
+        assert!(v["enemies"][0]["recommended_level"].is_number(), "{v}");
         // 素材清單
         let (err, v) = call(
             &mut s,
