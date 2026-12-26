@@ -448,7 +448,7 @@ not_started ──(接受)──▶ active ──(目標全部達成)──▶ r
 
 | 積木 | 主參數 | 其他欄位（選填） | 行為 |
 |---|---|---|---|
-| `shop` | 販賣的道具 ID 陣列 | `name`（預設「商人」）、`sprite`（預設 `npc_merchant`）、`buys`（預設 true） | 面對按確認開商店畫面；價格取道具 `price`，賣出價是一半，價格 0 的道具不能賣；裝備中的最後一件不能賣 |
+| `shop` | 販賣的道具 ID 陣列 | `name`（預設「商人」）、`sprite`（預設 `npc_merchant`）、`buys`（預設 true） | 面對按確認開商店畫面；價格取道具 `price`，賣出價是一半，價格 0 的道具不能賣；裝備中的最後一件不能賣；買賣前跳「是／否」確認 |
 | `inn` | 住一晚的價格 | `name`（預設「旅館老闆」）、`sprite`（預設 `npc_innkeeper`） | 詢問「住一晚／不用了」，付錢補滿 HP，錢不夠只提示 |
 | `sign` | 文字，可用 `\n` 換行，可用 `{player}`、`{gold}` | `sprite`（預設 `sign`） | 面對按確認顯示文字 |
 | `save_point` | 固定 `true` | `heal`（預設 true）、`sprite`（預設 `save_crystal`） | 詢問「記錄冒險／離開」，記錄時存檔（桌面版寫 `save_1.json`，可從標題畫面繼續），並補滿 HP |
