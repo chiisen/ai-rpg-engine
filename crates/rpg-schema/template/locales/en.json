@@ -45,7 +45,6 @@
   "【引擎導覽】這個範例會跟著引擎一起長大，每個地方展示一項功能。\n水邊和牆角是自動圖塊；往東走出缺口，就無縫走進市集。": "[Engine Tour] This sample grows with the engine. Each place shows off one feature.\nThe water edges and wall corners are autotiles. Walk out the east gap to enter the market seamlessly.",
   "【引擎導覽】高草叢是遇敵區，走進去會遇到史萊姆。\n往東的門通往森林深處。": "[Engine Tour] Tall grass is an encounter zone: walk in and slimes appear.\nThe east door leads to the deep forest.",
   "【引擎導覽】東邊的小市集：道具店能買賣、旅館能補血、水晶能存檔。\n人物是 LPC Revised 的分層素材合成的。往西走回新手村。": "[Engine Tour] East Market: buy and sell at the shop, heal at the inn, save at the crystal.\nThe characters are layered sprites from LPC Revised. Head west to return to the village.",
-  "【引擎導覽】關卡的條件可以看任務進度：完成村長的委託，柵欄就會打開。\n這裡的食人花和史萊姆是 CraftPix 的 OGA-BY 素材。": "[Engine Tour] Gates can depend on quest progress: finish the elder's request and the fence opens.\nThe man-eating plants and slimes here are OGA-BY art by CraftPix.",
   "我的樣子是用 LPC Revised 的身體、頭髮和衣服一層一層疊出來的。": "My look is built from LPC Revised layers: body, hair and clothes stacked one on another.",
   "想自己捏角色，也可以在 project.json 的 characters 用參數產生。": "If you want your own characters, you can also generate them from parameters in project.json's characters.",
   "莉娜": "Lina",
@@ -65,5 +64,10 @@
   "群體治療": "Group Heal",
   "全隊回復 25 HP": "Restores 25 HP to the whole party",
   "毒粉": "Poison Powder",
-  "撒出毒粉，攻擊全隊": "Scatters poison powder on the whole party"
+  "【引擎導覽】關卡的條件可以看任務進度：完成村長的委託，柵欄就會打開。\n這裡的食人花和史萊姆是 CraftPix 的 OGA-BY 素材。\n戰鬥時畫面會預告敵人下一招；食人花的毒粉會讓人中毒，可以先防禦或備好解毒草。": "[Engine Tour] Gates can depend on quest progress: finish the elder's request and the fence opens.\nThe man-eating plants and slimes here are OGA-BY art by CraftPix.\nIn battle the screen shows the enemy's next move. The Man-Eater's Poison Powder can poison you, so guard first or carry an Antidote.",
+  "催眠術": "Sleep",
+  "戰鬥中解除中毒": "Cures poison in battle",
+  "撒出毒粉，攻擊全隊，一半機率中毒": "Scatters poison over the whole party; half the time it poisons",
+  "解毒草": "Antidote",
+  "讓敵人睡著，被打就會醒": "Puts the enemy to sleep until it is hit"
 }

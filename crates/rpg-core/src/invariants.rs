@@ -82,6 +82,12 @@ pub fn check(e: &Engine) -> Vec<Violation> {
                 format!("戰鬥外{}的 HP 是 0", m.name),
             ));
         }
+        if !m.status.is_empty() && !matches!(e.mode, Mode::Battle(_)) {
+            out.push(v(
+                "status_outside_battle",
+                format!("戰鬥外{}還有狀態異常", m.name),
+            ));
+        }
         if m.mp < 0 || m.mp > m.max_mp {
             out.push(v(
                 "mp_out_of_range",

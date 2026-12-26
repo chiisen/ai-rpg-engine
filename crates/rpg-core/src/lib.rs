@@ -249,6 +249,7 @@ impl Engine {
                 armor: None,
                 mp: p.mp,
                 max_mp: p.mp,
+                status: Vec::new(),
             },
             inventory,
             flags: BTreeMap::new(),
@@ -400,6 +401,7 @@ impl Engine {
                 armor: None,
                 mp: max_mp,
                 max_mp,
+                status: Vec::new(),
             },
         });
         self.toast(format!("{}加入了隊伍！", c.name));
@@ -1970,32 +1972,48 @@ impl Engine {
         }
         match item.kind {
             ItemKind::Consumable => {
+                let curable = |m: &PlayerState| {
+                    m.hp > 0 && m.status.iter().any(|a| item.cures.contains(&a.kind))
+                };
                 let t = target
                     .filter(|&t| t < self.member_count())
                     .unwrap_or_else(|| {
-                        if item.heal == 0 && item.mp > 0 {
-                            self.lowest_mp_member()
-                        } else {
-                            self.weakest_member()
+                        // 只解狀態的道具給身上有那個狀態的隊員
+                        let sick = (0..self.member_count()).find(|&i| curable(self.member(i)));
+                        match sick {
+                            Some(i) if item.heal == 0 && item.mp == 0 => i,
+                            _ if item.heal == 0 && item.mp > 0 => self.lowest_mp_member(),
+                            _ => self.weakest_member(),
                         }
                     });
                 let p = self.member(t);
                 let hp_full = item.heal == 0 || p.hp >= p.max_hp;
                 let mp_full = item.mp == 0 || p.mp >= p.max_mp;
+                let cure = curable(p);
                 if p.hp == 0 && in_battle {
                     return Some(format!("{}倒下了，用不了。", p.name));
                 }
-                if hp_full && mp_full {
+                if hp_full && mp_full && !cure {
                     return Some(if item.heal > 0 {
                         format!("{}的 HP 已經是滿的。", p.name)
-                    } else {
+                    } else if item.mp > 0 {
                         format!("{}的 MP 已經是滿的。", p.name)
+                    } else {
+                        format!("{}沒有需要治療的狀態。", p.name)
                     });
                 }
                 let p = self.member_mut(t);
                 let (hp0, mp0) = (p.hp, p.mp);
                 p.hp = (p.hp + item.heal).min(p.max_hp);
                 p.mp = (p.mp + item.mp).min(p.max_mp);
+                let mut cured = Vec::new();
+                p.status.retain(|a| {
+                    let gone = item.cures.contains(&a.kind);
+                    if gone {
+                        cured.push(a.kind.name());
+                    }
+                    !gone
+                });
                 let (dh, dm, name) = (p.hp - hp0, p.mp - mp0, p.name.clone());
                 self.remove_item(id, 1);
                 self.refresh_quests(true);
@@ -2006,11 +2024,15 @@ impl Engine {
                 if dm > 0 {
                     parts.push(format!("{dm} MP"));
                 }
-                Some(format!(
-                    "{name}使用了{}，回復 {}。",
-                    item.name,
-                    parts.join("、")
-                ))
+                let (parts, cured) = (parts.join("、"), cured.join("、"));
+                Some(match (parts.is_empty(), cured.is_empty()) {
+                    (false, true) => format!("{name}使用了{}，回復 {parts}。", item.name),
+                    (true, false) => format!("{name}使用了{}，{cured}解除了。", item.name),
+                    (false, false) => {
+                        format!("{name}使用了{}，回復 {parts}，{cured}解除了。", item.name)
+                    }
+                    (true, true) => format!("{name}使用了{}。", item.name),
+                })
             }
             ItemKind::Weapon | ItemKind::Armor if !in_battle => {
                 let t = target.filter(|&t| t < self.member_count()).unwrap_or(0);
@@ -2064,7 +2086,9 @@ impl Engine {
         else {
             return;
         };
-        self.mode = Mode::Battle(Box::new(Battle::new(encounter, &enc, &enemy)));
+        let mut b = Battle::new(encounter, &enc, &enemy);
+        battle::plan_intent(self, &mut b);
+        self.mode = Mode::Battle(Box::new(b));
     }
 
     fn battle_input(&mut self, input: Input) {
@@ -2108,11 +2132,12 @@ impl Engine {
         self.mode = Mode::Explore;
     }
 
-    /// 倒下的隊員戰後（打贏或逃走）以 1 HP 爬起來。
+    /// 倒下的隊員戰後（打贏或逃走）以 1 HP 爬起來；狀態異常也一起解除。
     fn revive_downed(&mut self) {
         for i in 0..self.member_count() {
             let m = self.member_mut(i);
             m.hp = m.hp.max(1);
+            m.status.clear();
         }
     }
 
@@ -2120,6 +2145,9 @@ impl Engine {
         let start = self.game.project.config.start.clone();
         self.queue.clear();
         self.teleport(&start.map, &start.spawn);
+        for i in 0..self.member_count() {
+            self.member_mut(i).status.clear();
+        }
         self.heal_party();
         self.state.player.gold /= 2;
         self.toast("你被救回了村子，金錢少了一半……");

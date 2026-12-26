@@ -21,7 +21,7 @@
       "mp": 20,
       "attack": 8,
       "defense": 3,
-      "skills": [{ "skill": "fire" }, { "skill": "heal" }, { "skill": "heal_all", "level": 3 }]
+      "skills": [{ "skill": "fire" }, { "skill": "heal" }, { "skill": "sleep" }, { "skill": "heal_all", "level": 3 }]
     }
   }
 }

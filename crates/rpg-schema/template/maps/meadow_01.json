@@ -19,7 +19,7 @@
     "T": "tree",
     "~": "water",
     ":": "dirt",
-    "M": { "shop": ["potion_hp", "ether", "leather_armor"], "name": "道具店老闆" },
+    "M": { "shop": ["potion_hp", "ether", "antidote", "leather_armor"], "name": "道具店老闆" },
     "L": { "npc": "lina", "name": "莉娜", "sprite": "npc_lina", "talk": "dlg_lina", "hidden_when": { "in_party": "lina" } },
     "I": { "inn": 10, "name": "旅館老闆娘" },
     "s": { "sign": "【引擎導覽】東邊的小市集：道具店能買賣、旅館能補血、水晶能存檔。\n人物是 LPC Revised 的分層素材合成的。往西走回新手村。" },

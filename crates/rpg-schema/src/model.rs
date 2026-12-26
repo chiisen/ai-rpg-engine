@@ -1099,6 +1099,9 @@ pub struct Item {
     pub sprite: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+    /// 消耗品可以解除的狀態異常（例如解毒草寫 ["poison"]）；狀態只在戰鬥中有，所以要在戰鬥中用。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cures: Vec<StatusKind>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -1134,6 +1137,44 @@ pub enum SkillKind {
     Attack,
     /// 回復：回復 heal 點 HP。
     Heal,
+    /// 狀態：不造成傷害，只附加 inflict 的狀態異常（例如催眠術）。
+    Status,
+}
+
+/// 狀態異常（v0.8.8，issue #37）。只在戰鬥中有效，戰鬥結束就解除。
+#[derive(
+    Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusKind {
+    /// 中毒：每回合結束扣最大 HP 的十分之一（至少 1），持續 5 回合。
+    Poison,
+    /// 麻痺：每次輪到時一半機率動不了，持續 3 回合。
+    Paralysis,
+    /// 睡眠：動不了，2～3 回合後或被打就醒。
+    Sleep,
+}
+
+impl StatusKind {
+    pub const ALL: [StatusKind; 3] = [StatusKind::Poison, StatusKind::Paralysis, StatusKind::Sleep];
+
+    /// 顯示名稱。
+    pub fn name(self) -> &'static str {
+        match self {
+            StatusKind::Poison => "中毒",
+            StatusKind::Paralysis => "麻痺",
+            StatusKind::Sleep => "睡眠",
+        }
+    }
+
+    /// 戰鬥畫面上的一字標記。
+    pub fn tag(self) -> &'static str {
+        match self {
+            StatusKind::Poison => "毒",
+            StatusKind::Paralysis => "麻",
+            StatusKind::Sleep => "眠",
+        }
+    }
 }
 
 /// 技能（data/skills.json，表格式）。
@@ -1161,11 +1202,21 @@ pub struct Skill {
     /// 戰鬥特效：fire、ice、thunder、poison、heal、slash。不寫就依名稱與種類自動選。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effect: Option<String>,
+    /// 打中時附加的狀態異常：poison、paralysis、sleep（kind=status 一定要寫）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inflict: Option<StatusKind>,
+    /// 附加狀態的機率（0～1），預設 1（一定中）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inflict_rate: Option<f64>,
 }
 
 impl Skill {
     pub fn power(&self) -> f64 {
         self.power.unwrap_or(1.5)
+    }
+
+    pub fn inflict_rate(&self) -> f64 {
+        self.inflict_rate.unwrap_or(1.0)
     }
 }
 

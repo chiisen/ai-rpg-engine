@@ -1,11 +1,12 @@
 {
-  "cols": ["id", "name", "kind", "price", "heal", "mp", "attack", "defense", "description"],
+  "cols": ["id", "name", "kind", "price", "heal", "mp", "attack", "defense", "description", "cures"],
   "rows": [
-    ["potion_hp", "治療藥水", "consumable", 20, 40, null, null, null, "回復 40 HP"],
-    ["ether", "魔力水", "consumable", 30, null, 20, null, null, "回復 20 MP"],
-    ["sword_iron", "鐵劍", "weapon", 120, null, null, 8, null, "攻擊 +8"],
-    ["slime_jelly", "史萊姆凝膠", "material", 5, null, null, null, null, "黏黏的"],
-    ["leather_armor", "皮甲", "armor", 60, null, null, null, 3, "防禦 +3"],
-    ["ancient_coin", "古錢幣", "material", 1, null, null, null, null, "刻著看不懂的文字"]
+    ["potion_hp", "治療藥水", "consumable", 20, 40, null, null, null, "回復 40 HP", null],
+    ["ether", "魔力水", "consumable", 30, null, 20, null, null, "回復 20 MP", null],
+    ["antidote", "解毒草", "consumable", 10, null, null, null, null, "戰鬥中解除中毒", ["poison"]],
+    ["sword_iron", "鐵劍", "weapon", 120, null, null, 8, null, "攻擊 +8", null],
+    ["slime_jelly", "史萊姆凝膠", "material", 5, null, null, null, null, "黏黏的", null],
+    ["leather_armor", "皮甲", "armor", 60, null, null, null, 3, "防禦 +3", null],
+    ["ancient_coin", "古錢幣", "material", 1, null, null, null, null, "刻著看不懂的文字", null]
   ]
 }

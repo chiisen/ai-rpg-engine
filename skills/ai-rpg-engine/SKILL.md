@@ -21,7 +21,7 @@ rpg MCP 連上時會給一份使用指引（工具說明與 instructions），�
 2. **連接**：用 `door`（傳送到另一張地圖的 spawn）或 `neighbors`（無縫相鄰）。neighbors 兩邊都要寫，A 的 east 是 B、B 的 west 是 A。
 3. **人物與對話**：`npc` 積木的 `talk` 指到 `dialogues.json` 的對話 ID；對話用 `choices` 分支，選項的 `do` 是指令陣列。
 4. **任務**：`kind=quest`，寫 giver、offer、in_progress、turn_in、objectives（defeat／collect／talk 與 count）、rewards。**offer 對話不要寫 choices**，引擎會自動加「接受／拒絕」。
-5. **戰鬥**：`encounter_zone` 指到遇敵組合，組合裡寫怪物 ID；怪物、道具、技能、遇敵都可以用表格式 `{cols, rows}` 一次寫多筆。
+5. **戰鬥**：`encounter_zone` 指到遇敵組合，組合裡寫怪物 ID；怪物、道具、技能、遇敵都可以用表格式 `{cols, rows}` 一次寫多筆。技能可以用 `inflict` 附加中毒、麻痺、睡眠；有會下毒的怪，記得在商店放解毒的道具（`cures`）。
 6. **商店、旅館、告示牌、存檔點**：`shop`、`inn`、`sign`、`save_point` 積木。
 7. **開關與條件**：`gate` 的 `open_when`、NPC 的 `hidden_when`、對話與指令的條件（flag、has_item、quest、in_party）。
 8. 一次把相關的改動放進同一個 `apply_changes`；同一批裡的順序不重要，驗證看的是合併後的結果。

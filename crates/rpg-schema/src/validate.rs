@@ -885,7 +885,24 @@ impl<'a> Validator<'a> {
                     )
                     .hint("例如 \"heal\": 30"),
                 ),
+                SkillKind::Status if sk.inflict.is_none() => self.report.error(
+                    Issue::new(
+                        "invalid_value",
+                        format!("{base}.inflict"),
+                        "狀態技能要寫 inflict（附加的狀態）",
+                    )
+                    .hint("poison（中毒）、paralysis（麻痺）、sleep（睡眠）"),
+                ),
                 _ => {}
+            }
+            if let Some(r) = sk.inflict_rate {
+                if !(r > 0.0 && r <= 1.0) {
+                    self.err(
+                        "invalid_value",
+                        format!("{base}.inflict_rate"),
+                        "inflict_rate 要在 0 到 1 之間（不含 0）",
+                    );
+                }
             }
         }
         let enemies: Vec<Enemy> = self.p.enemies.values().cloned().collect();

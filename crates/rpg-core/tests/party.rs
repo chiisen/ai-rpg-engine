@@ -52,7 +52,7 @@ fn join_and_leave_party() {
     let lina = e.member(1);
     assert_eq!((lina.hp, lina.mp), (70, 20));
     let skills: Vec<String> = e.skills_of(1).into_iter().map(|(id, _)| id).collect();
-    assert_eq!(skills, ["fire", "heal"], "群體治療要 3 級才會");
+    assert_eq!(skills, ["fire", "heal", "sleep"], "群體治療要 3 級才會");
     e.leave_party("lina");
     assert_eq!(e.member_count(), 1);
 }
@@ -188,7 +188,8 @@ fn escaping_revives_downed_members() {
         if !matches!(e.mode, Mode::Battle(_)) {
             break;
         }
-        for _ in 0..3 {
+        // 逃跑是第五個指令（攻擊、技能、道具、防禦、逃跑）
+        for _ in 0..4 {
             e.press(Input::Down);
         }
         e.press(Input::Confirm);

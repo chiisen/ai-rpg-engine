@@ -48,6 +48,9 @@ pub struct PlayerState {
     pub mp: i64,
     #[serde(default)]
     pub max_mp: i64,
+    /// 戰鬥中的狀態異常；戰鬥結束就清空，所以不寫進存檔。
+    #[serde(skip)]
+    pub status: Vec<crate::battle::Affliction>,
 }
 
 /// 隊伍裡的夥伴：project.json companions 的 ID 加上自己的狀態。

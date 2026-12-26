@@ -3227,6 +3227,43 @@ impl App {
         }
         u.frame(VW / 2.0 - 110.0, 20.0, 220.0, 44.0);
         u.text_center(&b.enemy.name, VW / 2.0, 24.0, 15.0, INK);
+        let tag_x = VW / 2.0 + u.measure(&b.enemy.name, 15.0) / 2.0 + 6.0;
+        draw_status_tags(u, &b.enemy.status, tag_x, 25.0);
+        // 敵人下一招預告
+        if let Some(it) = b.intent.as_ref().filter(|_| b.enemy.hp > 0) {
+            let mut notes: Vec<&str> = Vec::new();
+            if it.all {
+                notes.push("全體");
+            }
+            if it.heal {
+                notes.push("回復");
+            }
+            if let Some(k) = it.inflict {
+                notes.push(k.name());
+            }
+            let main = format!("下一招：{}", it.label);
+            let mut w = u.measure(&main, 12.0);
+            for n in &notes {
+                w += 8.0 + u.measure(n, 11.0) + 8.0;
+            }
+            let x0 = VW / 2.0 - w / 2.0 - 8.0;
+            u.rect(x0, 67.0, w + 16.0, 18.0, Color::new(0.0, 0.0, 0.0, 0.55));
+            let danger = it.all || it.inflict.is_some() || it.skill.is_some();
+            u.text(
+                &main,
+                x0 + 8.0,
+                69.0,
+                12.0,
+                if danger { GOLD } else { WHITE },
+            );
+            let mut x = x0 + 8.0 + u.measure(&main, 12.0) + 8.0;
+            for n in notes {
+                let nw = u.measure(n, 11.0);
+                u.rect(x, 69.0, nw + 8.0, 14.0, Color::new(0.55, 0.12, 0.10, 0.9));
+                u.text(n, x + 4.0, 70.0, 11.0, WHITE);
+                x += nw + 16.0;
+            }
+        }
         u.bar(
             VW / 2.0 - 90.0,
             46.0,
@@ -3265,10 +3302,14 @@ impl App {
                 13.0,
                 col,
             );
+            draw_status_tags(u, &m.status, 128.0 + shake, y + 1.0);
+            if b.guarding(i) {
+                u.text("防", 116.0 + shake, y + 1.0, 11.0, BLUE_MP);
+            }
             u.bar(
-                160.0 + shake,
+                172.0 + shake,
                 y + 3.0,
-                110.0,
+                98.0,
                 10.0,
                 m.hp as f32 / m.max_hp.max(1) as f32,
                 GREEN,
@@ -3300,7 +3341,7 @@ impl App {
             BattlePhase::Command => {
                 u.frame(420.0, PARTY_Y - 8.0, 204.0, 352.0 - PARTY_Y + 8.0);
                 for (i, c) in COMMANDS.iter().enumerate() {
-                    let y = PARTY_Y + 2.0 + i as f32 * 30.0;
+                    let y = PARTY_Y + 2.0 + i as f32 * 27.0;
                     let col = if i == b.cursor { GOLD } else { INK };
                     if i == b.cursor {
                         u.cursor(436.0, y, 17.0);
@@ -3485,6 +3526,21 @@ fn issues_to_lines(issues: &[rpg_schema::Issue]) -> Vec<String> {
         .iter()
         .map(|i| format!("[{}] {}：{}", i.code, i.path, i.message))
         .collect()
+}
+
+/// 戰鬥中的狀態異常標記（毒、麻、眠），從 x 往右排。
+fn draw_status_tags(u: &Ui, list: &[rpg_core::battle::Affliction], x: f32, y: f32) {
+    use rpg_schema::model::StatusKind;
+    for (i, a) in list.iter().enumerate() {
+        let bg = match a.kind {
+            StatusKind::Poison => Color::new(0.45, 0.20, 0.60, 1.0),
+            StatusKind::Paralysis => Color::new(0.75, 0.60, 0.10, 1.0),
+            StatusKind::Sleep => Color::new(0.25, 0.35, 0.70, 1.0),
+        };
+        let xi = x + i as f32 * 14.0;
+        u.rect(xi, y, 13.0, 13.0, bg);
+        u.text(a.kind.tag(), xi + 1.0, y, 11.0, WHITE);
+    }
 }
 
 /// 背景下載好、還沒交給 assets 的圖片。
