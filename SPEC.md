@@ -586,7 +586,7 @@ pub struct SaveState {
 ### 9.3 素材
 
 - 圖片路徑 `assets/sprites/{name}.png`，圖塊 `assets/tiles/{name}.png`；建議 16×16，畫面以整數倍放大。
-- 內建一組程式產生的像素圖（`tools/gen_sprites.py`），涵蓋範例遊戲需要的圖塊與角色。
+- 內建圖：Kenney 的 Tiny Town 與 Tiny Dungeon（CC0）挑出的圖塊與角色（`tools/import_kenney.py`），素材包沒有的由 `tools/gen_sprites.py` 程式繪製。
 - 找不到圖片時，依名稱字串雜湊（Hash）產生穩定顏色的方塊，中央畫名稱縮寫。
 
 ### 9.4 CLI

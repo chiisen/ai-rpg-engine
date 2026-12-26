@@ -171,7 +171,7 @@ web/            WASM 載入頁
 ## 授權與素材來源
 
 - 程式碼：尚未選定授權（私人專案）。
-- 像素圖：全部由 `tools/gen_sprites.py` 程式繪製，沒有使用外部素材。
+- 像素圖：草地、樹、牆、地板、角色、寶箱、門、柵欄、告示牌來自 Kenney 的 [Tiny Town](https://opengameart.org/content/tiny-town) 與 [Tiny Dungeon](https://opengameart.org/content/tiny-dungeon)（CC0，作者 Kenney，www.kenney.nl），用 `tools/import_kenney.py` 換上；水、橋、岩石、存檔水晶與旅人等由 `tools/gen_sprites.py` 和參數產生器繪製。
 - 字型：Noto Sans TC 子集，SIL Open Font License 1.1，見 `assets/fonts/OFL.txt`。
 - `web/mq_js_bundle.js`：來自 [macroquad](https://github.com/not-fl3/macroquad)（含 miniquad 與音效外掛），MIT / Apache-2.0。
-- 想換成 CC0 素材（例如 Kenney 的 Tiny Town、Tiny Dungeon），把 PNG 依名稱放進 `assets/`，並在這一節補上來源與授權。
+- 想換成別的素材，把 PNG 依名稱放進專案的 `assets/sprites` 或 `assets/tiles`，並在這一節補上來源與授權。
