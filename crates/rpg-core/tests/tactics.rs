@@ -183,3 +183,60 @@ fn random_presses_keep_the_field_sane() {
         }
     }
 }
+
+#[test]
+fn mouse_clicks_become_inputs() {
+    use rpg_core::battle::{click_inputs, BattleClick};
+    let mut e = engine();
+    e.start_battle("enc_training");
+    until(&mut e, BattlePhase::Move);
+    let press_all = |e: &mut Engine, v: Vec<Input>| {
+        assert!(!v.is_empty());
+        for i in v {
+            e.press(i);
+        }
+    };
+    // 點走不到的格子：沒有動作
+    assert!(click_inputs(&e, BattleClick::Cell((9, 5))).is_empty());
+    // 點走得到的最遠一格：走過去，進入選指令
+    let far = *battle(&e).grid.as_ref().unwrap().reach.last().unwrap();
+    let v = click_inputs(&e, BattleClick::Cell(far));
+    press_all(&mut e, v);
+    let b = battle(&e);
+    assert_eq!(b.phase, BattlePhase::Command);
+    assert_eq!(b.grid.as_ref().unwrap().members[0], far);
+    // 點「防禦」那一列
+    let v = click_inputs(&e, BattleClick::Row(3));
+    press_all(&mut e, v);
+    assert!(battle(&e).guarding(0) || battle(&e).phase == BattlePhase::Message);
+    // 一路點到能打到怪：每回合點建議的格子，旁邊有怪就點那隻怪
+    for _ in 0..400 {
+        let Mode::Battle(b) = &e.mode else { break };
+        let v = match b.phase {
+            BattlePhase::Move => {
+                let g = b.grid.as_ref().unwrap();
+                let c = b.suggest_move(&e, b.actor).unwrap_or(g.from);
+                click_inputs(&e, BattleClick::Cell(c))
+            }
+            BattlePhase::Command => {
+                let near = b.foes_in_reach(b.actor, 1);
+                match near.first() {
+                    Some(&k) => {
+                        let p = b.grid.as_ref().unwrap().foes[k];
+                        let hp = b.enemies[k].hp;
+                        let v = click_inputs(&e, BattleClick::Cell(p));
+                        press_all(&mut e, v);
+                        if let Mode::Battle(b) = &e.mode {
+                            assert!(b.enemies[k].hp < hp, "點旁邊的怪就打它");
+                        }
+                        continue;
+                    }
+                    None => click_inputs(&e, BattleClick::Row(3)),
+                }
+            }
+            _ => vec![Input::Confirm],
+        };
+        press_all(&mut e, v);
+    }
+    assert!(matches!(e.mode, Mode::Explore), "用滑鼠也能打完");
+}

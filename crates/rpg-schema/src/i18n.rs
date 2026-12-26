@@ -145,6 +145,7 @@ pub const ENGINE_EN: &[(&str, &str)] = &[
     ("方向鍵：選格子", "Arrows: pick a square"),
     ("Enter：走到這裡", "Enter: move here"),
     ("Esc：回原位", "Esc: go back"),
+    ("滑鼠：點格子走過去，右鍵返回", "Mouse: click a square, right-click to go back"),
     ("樹林：減傷　藍格：走得到", "Woods cut damage. Blue: reachable"),
     ("{}要走到哪裡？（最多 {} 步）", "Where should {} go? (up to {} steps)"),
     ("{}要怎麼做？（Esc 重新移動）", "What will {} do? (Esc to move again)"),

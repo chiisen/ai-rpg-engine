@@ -1196,3 +1196,114 @@ fn advance(e: &mut Engine, b: &mut Battle) -> Outcome {
         After::Escaped => Outcome::Escaped,
     }
 }
+
+/// 滑鼠點了戰鬥畫面的哪裡。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BattleClick {
+    /// 選單的第幾項（指令、技能、道具），或選目標時的第幾隻怪。
+    Row(usize),
+    /// 戰術戰場的格子。
+    Cell((i32, i32)),
+}
+
+/// 把滑鼠點擊換成按鍵：移動游標到點的地方再確定。點到不能用的地方回傳空的。
+/// 用按鍵模擬，播放器的傷害數字、音效都照常運作。
+pub fn click_inputs(e: &Engine, c: BattleClick) -> Vec<Input> {
+    let crate::Mode::Battle(b) = &e.mode else {
+        return Vec::new();
+    };
+    // 游標在 n 項之間往下（或往右）繞圈到 to
+    let steps = |from: usize, to: usize, n: usize, key: Input| -> Vec<Input> {
+        let mut v = vec![key; (to + n - from % n.max(1)) % n.max(1)];
+        v.push(Input::Confirm);
+        v
+    };
+    let foe_index = |list: &[usize], p: (i32, i32)| {
+        let g = b.grid.as_ref()?;
+        list.iter().position(|&k| g.foes[k] == p)
+    };
+    match (b.phase, c) {
+        (BattlePhase::Command, BattleClick::Row(i)) if i < COMMANDS.len() => {
+            steps(b.cursor, i, COMMANDS.len(), Input::Down)
+        }
+        (BattlePhase::Skills, BattleClick::Row(i)) if i < e.skills_of(b.actor).len() => {
+            steps(b.cursor, i, e.skills_of(b.actor).len(), Input::Down)
+        }
+        (BattlePhase::Items, BattleClick::Row(i)) if i < battle_items(e).len() => {
+            steps(b.cursor, i, battle_items(e).len(), Input::Down)
+        }
+        (BattlePhase::Target, BattleClick::Row(i)) if i < b.cands.len() => {
+            steps(b.cursor, i, b.cands.len(), Input::Right)
+        }
+        (BattlePhase::Target, BattleClick::Cell(p)) => match foe_index(&b.cands, p) {
+            Some(i) => steps(b.cursor, i, b.cands.len(), Input::Right),
+            None => Vec::new(),
+        },
+        (BattlePhase::Move, BattleClick::Cell(p)) => {
+            let Some(g) = &b.grid else {
+                return Vec::new();
+            };
+            match path_within(&g.reach, g.cursor, p) {
+                Some(mut v) => {
+                    v.push(Input::Confirm);
+                    v
+                }
+                None => Vec::new(),
+            }
+        }
+        // 選指令時點旁邊的怪：攻擊它（旁邊不只一隻時接著選目標）
+        (BattlePhase::Command, BattleClick::Cell(p)) => {
+            let near = b.foes_in_reach(b.actor, 1);
+            let Some(i) = foe_index(&near, p) else {
+                return Vec::new();
+            };
+            let mut v = steps(b.cursor, 0, COMMANDS.len(), Input::Down);
+            if near.len() > 1 {
+                let first = (0..near.len())
+                    .min_by_key(|&k| {
+                        let f = &b.enemies[near[k]];
+                        (f.hp * 1000) / f.max_hp.max(1)
+                    })
+                    .unwrap_or(0);
+                v.extend(steps(first, i, near.len(), Input::Right));
+            }
+            v
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// 在 cells 裡從 from 走到 to 的方向鍵（只經過 cells 裡的格子）。
+fn path_within(cells: &[(i32, i32)], from: (i32, i32), to: (i32, i32)) -> Option<Vec<Input>> {
+    if !cells.contains(&to) {
+        return None;
+    }
+    let mut prev = std::collections::BTreeMap::from([(from, (from, Input::Confirm))]);
+    let mut q = VecDeque::from([from]);
+    while let Some(c) = q.pop_front() {
+        if c == to {
+            let mut v = Vec::new();
+            let mut at = to;
+            while at != from {
+                let (p, k) = prev[&at];
+                v.push(k);
+                at = p;
+            }
+            v.reverse();
+            return Some(v);
+        }
+        for (d, k) in [
+            ((0, -1), Input::Up),
+            ((0, 1), Input::Down),
+            ((-1, 0), Input::Left),
+            ((1, 0), Input::Right),
+        ] {
+            let n = (c.0 + d.0, c.1 + d.1);
+            if cells.contains(&n) && !prev.contains_key(&n) {
+                prev.insert(n, (c, k));
+                q.push_back(n);
+            }
+        }
+    }
+    None
+}

@@ -1563,8 +1563,21 @@ impl App {
                 Mode::Dialogue(_) if !e.dialogue_showing_choices() => inputs.push(Input::Confirm),
                 Mode::Message(m) if m.choices.is_empty() => inputs.push(Input::Confirm),
                 Mode::Battle(b) if b.phase == BattlePhase::Message => inputs.push(Input::Confirm),
+                // 戰鬥選單、目標與戰術戰場的格子：換成移動游標再確定的按鍵
+                Mode::Battle(b) => {
+                    if let Some(c) = battle_hit(e, b, p) {
+                        inputs.extend(rpg_core::battle::click_inputs(e, c));
+                    }
+                }
                 _ => {}
             }
+        }
+        // 戰鬥中按右鍵：返回（等同 Esc）
+        if matches!(e.mode, Mode::Battle(_))
+            && is_mouse_button_pressed(MouseButton::Right)
+            && self.autoplay.is_none()
+        {
+            inputs.push(Input::Cancel);
         }
         if self.warp_hold && !any_dir_held {
             self.warp_hold = false;
@@ -3653,6 +3666,13 @@ impl App {
                     11.0,
                     DIM,
                 );
+                u.text(
+                    "滑鼠：點格子走過去，右鍵返回",
+                    436.0,
+                    PARTY_Y + 118.0,
+                    11.0,
+                    DIM,
+                );
                 u.frame(16.0, 306.0, 396.0, 46.0);
                 u.text(
                     &format!(
@@ -4107,6 +4127,50 @@ fn actor_pos(e: &Engine, who: &str) -> Vec2 {
             vec2(x as f32, y as f32)
         })
         .unwrap_or_default()
+}
+
+/// 滑鼠點到戰鬥畫面的哪裡：選單的列、目標怪物或戰術戰場的格子。
+fn battle_hit(
+    e: &rpg_core::Engine,
+    b: &rpg_core::battle::Battle,
+    p: Vec2,
+) -> Option<rpg_core::battle::BattleClick> {
+    use rpg_core::battle::BattleClick;
+    let row = |top: f32, h: f32, n: usize| {
+        let i = ((p.y - top) / h).floor();
+        (i >= 0.0 && (i as usize) < n).then_some(i as usize)
+    };
+    match b.phase {
+        BattlePhase::Command if (420.0..624.0).contains(&p.x) && p.y >= PARTY_Y - 8.0 => {
+            return row(PARTY_Y - 3.0, 27.0, COMMANDS.len()).map(BattleClick::Row);
+        }
+        BattlePhase::Skills if (300.0..624.0).contains(&p.x) => {
+            let n = e.skills_of(b.actor).len().min(5);
+            return row(176.0, 24.0, n).map(BattleClick::Row);
+        }
+        BattlePhase::Items if (300.0..624.0).contains(&p.x) => {
+            let n = battle_items(e).len().min(6);
+            return row(176.0, 24.0, n).map(BattleClick::Row);
+        }
+        _ => {}
+    }
+    if let Some(g) = &b.grid {
+        let (x0, y0, c) = field_cell(g, (0, 0));
+        let (cx, cy) = (
+            ((p.x - x0) / c).floor() as i32,
+            ((p.y - y0) / c).floor() as i32,
+        );
+        return (p.x >= x0 && p.y >= y0 && g.inside((cx, cy)))
+            .then_some(BattleClick::Cell((cx, cy)));
+    }
+    // 一般戰鬥選目標：點怪物
+    if b.phase == BattlePhase::Target && p.y < 214.0 {
+        let nf = b.enemies.len();
+        let w = foe_slot_width(nf);
+        let k = (0..nf).find(|&k| (p.x - foe_slot(nf, k).0).abs() <= w / 2.0)?;
+        return b.cands.iter().position(|&c| c == k).map(BattleClick::Row);
+    }
+    None
 }
 
 /// 戰術戰場一格的左上角與邊長（畫面座標）。
