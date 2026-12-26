@@ -1,0 +1,53 @@
+name: Release
+
+# 手動觸發：Actions → Release → Run workflow，填版本（例如 v0.8.3）。
+# 編譯 Windows 版與網頁版，打包成兩個 zip，建立 GitHub Release（標籤同版本）。
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 版本（例如 v0.8.3，要和 Cargo.toml 的版本一樣）
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: 編譯、打包、建立 Release
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 檢查版本和 Cargo.toml 一致
+        run: |
+          want="v$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+          if [ "$VERSION" != "$want" ]; then
+            echo "版本 $VERSION 和 Cargo.toml 的 $want 不一致" >&2
+            exit 1
+          fi
+      - name: 安裝交叉編譯工具與音效函式庫
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 libasound2-dev zip
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu, wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: 編譯（本機版用來產生範例專案、Windows 版、網頁版）
+        run: |
+          cargo build --release -p rpg-player
+          cargo build --release -p rpg-player -p rpg-mcp --target x86_64-pc-windows-gnu
+          tools/build_web.sh
+      - name: 打包兩個 zip
+        run: tools/package_release.sh "$VERSION" release_out
+      - name: 建立 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="docs/releases/$VERSION.md"
+          if [ ! -f "$notes" ]; then
+            notes=release_out/notes.md
+            git log -n 30 --pretty='- %s' > "$notes"
+          fi
+          gh release create "$VERSION" release_out/*.zip \
+            --target "$GITHUB_SHA" --title "$VERSION" --notes-file "$notes"

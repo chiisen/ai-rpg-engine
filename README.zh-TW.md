@@ -8,6 +8,8 @@
 
 **▶ 在瀏覽器直接試玩範例遊戲：https://chiisen.github.io/ai-rpg-engine/**（方向鍵移動、Space 對話、Esc 選單；每次推 main 自動更新）
 
+**⬇ 下載 Windows 版與網頁版：[Releases](https://github.com/chiisen/ai-rpg-engine/releases/latest)**（解壓縮後看「快速開始.txt」）
+
 AI 優先（AI-first）的 2D RPG 製作引擎與 MCP Server，以 Rust 撰寫。
 
 AI 透過 MCP 工具用「積木」（NPC、寶箱、門、遇敵區、關卡、任務……）組出可以玩的遊戲；引擎負責展開積木、驗證、渲染與熱重載（Hot Reload）。完整設計見 [SPEC.md](SPEC.md)。
@@ -194,6 +196,10 @@ tools/          素材匯入、字型子集、網頁版編譯、CI 用的效能�
 tests/          回歸快照庫與黃金破關紀錄
 web/            WASM 載入頁
 ```
+
+## 發版
+
+改好 `Cargo.toml` 的版本並推上 main 後，到 Actions → Release → Run workflow 填版本（例如 `v0.8.3`）。CI 會編譯 Windows 版與網頁版、打包成兩個 zip（`tools/package_release.sh`），建立同名標籤的 GitHub Release；更新說明放在 `docs/releases/<版本>.md`，沒有就用最近的 commit 紀錄。
 
 ## 網頁版自動部署
 

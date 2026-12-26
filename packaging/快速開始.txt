@@ -1,0 +1,63 @@
+﻿AI RPG Engine {{VERSION}} 快速開始
+==========================
+
+【直接玩】
+雙擊 rpg-player.exe，會開啟內建範例「史萊姆討伐」。
+操作：方向鍵／WASD 移動，Space／Enter 調查與確認，Esc 選單，F5 存檔，F9 讀檔，M 靜音，F2 切換平滑／像素畫面，
+F12 存除錯快照（遇到問題時按一下，把產生的 debug_report_*.json 傳給 Claude）。
+v0.2 新內容：從村子東邊的缺口走出去，會直接走進「東邊的小市集」，
+有道具店（可買賣）、旅館（補血）、告示牌和存檔水晶。
+v0.3 新內容：遊戲有音效和背景音樂了（全部由程式產生）；市集裡的旅人是用參數產生的角色。
+v0.4 新內容：畫面平滑放大、角色有陰影和走路／呼吸動作、水面會閃光，
+對話框、選單和血條換成 Kenney 的 CC0 介面圖，戰鬥會跳出傷害數字。
+v0.5 新內容：給 AI 用的 MCP 工具多了 8 個（改名、素材清單、復原、地圖預覽、地圖產生器、
+數值平衡、除錯快照重播），以及 F12 除錯快照。
+v0.5.1 新內容：換上更細緻的 CC0 素材，角色有四方向走路動畫，草地有花草裝飾，走到樹後會被擋住；
+存檔有備份與檢查碼保護，最新存檔壞了會自動讀備份。
+v0.6.0 新內容：記憶體大幅降低（遊戲自己用的從約 54 MB 降到約 14 MB，主要是中文字型只載入用到的字）；
+F3 顯示效能面板（FPS、每幀時間、記憶體）；給 AI 的總檢查工具 diagnose（自動試玩、亂按測試、
+覆蓋率、語意檢查一次跑完，資料問題會自動修，可以 undo），MCP 工具共 21 個。
+v0.6.1 新內容：範例變成引擎導覽，多了「森林深處」和市集旅人的「古錢幣」任務，
+各地的【引擎導覽】告示牌會說明那裡展示的功能；程式碼採 MIT 或 Apache-2.0 雙授權。
+v0.7.0 新內容：多語系。標題畫面的「語言」選項可以切換繁體中文和英文（會記住），
+專案的翻譯放在 game_data\locales\en.json，AI 可以用 MCP 補翻譯、驗證會列出漏翻。
+v0.8.0 新內容：可以設定格子大小（project.json 的 tile_size：16、32、48）。範例改成 32 格子，
+換上 LPC Revised 的地形、大樹與分層合成的人物，水邊和泥土路自動接邊。
+這批素材授權是 OGA-BY 3.0，要標註作者，名單在「素材作者-LPC-Revised.txt」。
+v0.8.1 新內容：戰鬥的史萊姆和森林深處的食人花換成 CraftPix.net 的 32 格子素材（同樣是 OGA-BY 3.0）。
+v0.8.2 新內容：技能、MP 與隊伍。主角會「強擊」；市集的見習魔法師莉娜可以加入隊伍，
+會火球、治療，3 級學會群體治療。戰鬥中隊員輪流下指令（攻擊、技能、道具、逃跑），
+Esc 選單用左右鍵切換隊員；道具店多了回復 MP 的魔力水。舊存檔照樣能讀。
+v0.8.3 修正：記憶體。文字改由引擎自己管理貼圖，遊戲本身用的記憶體約 10 MB（之前偶爾跳到 26 MB 以上）。
+網頁版：https://chiisen.github.io/ai-rpg-engine/（推 main 時自動更新）
+
+【玩資料夾裡的範例專案（可邊改邊看）】
+在這個資料夾開 PowerShell：
+  .\rpg-player.exe .\slime_quest
+用記事本改 slime_quest\game_data 裡的 JSON 並存檔，遊戲視窗會自動熱重載。
+
+【讓 Claude Code 透過 MCP 做遊戲】
+  claude mcp add rpg -- <這個資料夾的完整路徑>\rpg-mcp.exe
+rpg-player.exe 必須和 rpg-mcp.exe 放在同一個資料夾。
+接著對 Claude Code 說：「用 rpg 工具在 D:\games\my_rpg 建立新專案並打開預覽」。
+
+【讓 AI 做總檢查】
+對 Claude Code 說：「用 rpg 的 diagnose 檢查 slime_quest」。
+
+【只驗證不開視窗】
+  .\rpg-player.exe verify .\slime_quest
+
+【讓 AI 自動試玩，看能不能破關】
+  .\rpg-player.exe simulate .\slime_quest
+
+【匯出成可以發給別人玩的資料夾】
+  .\rpg-player.exe export .\slime_quest D:\release\my_game
+  .\rpg-player.exe export .\slime_quest D:\release\my_game_web --web
+  （網頁版需要這個資料夾裡的 web 子資料夾）
+
+【回報問題】
+遊戲中按 F12，執行檔旁會產生 debug_report_*.json，裡面有當下的遊戲狀態，把它傳給 Claude 就能重現問題。
+執行檔旁邊也會產生 rpg-player.log 和 rpg-mcp.log，出問題時可以一起傳。
+直接雙擊 rpg-mcp.exe 只會看到空白視窗，這是正常的，它在等 Claude Code 連線。
+
+完整說明：https://github.com/chiisen/ai-rpg-engine

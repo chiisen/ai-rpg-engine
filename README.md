@@ -8,6 +8,8 @@
 
 **▶ Play the sample game in your browser: https://chiisen.github.io/ai-rpg-engine/** (arrow keys to move, Space to talk, Esc for the menu; rebuilt automatically on every push to main).
 
+**⬇ Download the Windows and web builds: [Releases](https://github.com/chiisen/ai-rpg-engine/releases/latest)** (the quick-start guide inside is in Traditional Chinese).
+
 An **AI-first** 2D RPG engine and MCP server, written in Rust.
 
 There is no editor. You describe the game to an AI agent (for example Claude Code), and the agent builds it through MCP tools out of high-level **blocks**: NPCs, chests, doors, encounter zones, gates, quests, shops, inns and more. The engine expands the blocks, validates every change, renders the game and hot-reloads the running window. The full design is in [SPEC.md](SPEC.md) (Traditional Chinese).
@@ -190,6 +192,10 @@ tools/          asset import, font subsetting, web build, CI scripts
 tests/          regression snapshots and golden playthrough
 web/            WASM loader page
 ```
+
+## Releases
+
+Bump the version in `Cargo.toml`, push to main, then run Actions → Release with the version (for example `v0.8.3`). CI builds the Windows and web packages (`tools/package_release.sh`) and creates a GitHub Release with the same tag; notes come from `docs/releases/<version>.md`, or the recent commit log if that file is missing.
 
 ## Web auto-deploy
 
