@@ -179,6 +179,18 @@ struct ReplayArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct DiagnoseArgs {
+    project_dir: String,
+    /// 資料問題有建議修法時自動套用（修前備份，可 undo），預設 true。
+    #[serde(default)]
+    auto_fix: Option<bool>,
+    /// 亂按測試與覆蓋率的總時間上限（秒），預設 20。
+    #[serde(default)]
+    seconds: Option<f64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct FuzzArgs {
     project_dir: String,
     /// 跑幾組亂數種子，預設 20。
@@ -296,6 +308,11 @@ pub fn list() -> Vec<Value> {
             "name": "coverage",
             "description": "覆蓋率：主線自動試玩（多種子，完成後繼續亂走）加亂按測試，統計地圖、可走的格子、對話、寶箱與一次性事件、怪物、商店有多少被碰過，列出從沒碰到的。沒碰到的通常代表走不到、條件永遠不成立，值得檢查。",
             "inputSchema": schema::<FuzzArgs>(),
+        }),
+        json!({
+            "name": "diagnose",
+            "description": "一次跑完所有檢查：驗證、語意檢查（軟鎖、旗標永遠不成立、沒用到的對話、買不起）、三個種子的自動試玩、亂按測試、覆蓋率、數值平衡。有建議修法的資料問題會自動套用（修前備份，可 undo，auto_fix=false 關掉）。回傳 ok、problems（每條附階段與說明）、fixed（自動修了什麼）與 next_steps。改完一批內容後用它做總檢查。",
+            "inputSchema": schema::<DiagnoseArgs>(),
         }),
         json!({
             "name": "validate",
@@ -523,6 +540,10 @@ pub fn call(state: &mut State, name: &str, args: Value) -> Result<Value, Value> 
             let rep = rpg_core::coverage::coverage(&rpg_schema::compile(&p), 3, &opts);
             Ok(serde_json::to_value(rep).unwrap_or_default())
         }
+        "diagnose" => {
+            let a: DiagnoseArgs = parse(args)?;
+            diagnose(&a)
+        }
         "validate" => {
             let a: ProjectArg = parse(args)?;
             let (_, p) = load(&a.project_dir)?;
@@ -623,6 +644,192 @@ fn apply_changes(a: &ApplyArgs) -> Result<Value, Value> {
     let summary = format!("apply_changes：{}", changed.join("、"));
     save_with_history(&dir, &p, &summary)?;
     Ok(json!({"ok": true, "changed": changed, "warnings": r.warnings}))
+}
+
+fn diagnose(a: &DiagnoseArgs) -> Result<Value, Value> {
+    let (dir, mut p) = load(&a.project_dir)?;
+    let mut problems: Vec<Value> = Vec::new();
+    let mut fixed: Vec<Value> = Vec::new();
+    let mut next: Vec<String> = Vec::new();
+    let prob = |stage: &str, code: &str, message: String| json!({"stage": stage, "code": code, "message": message});
+
+    // 1. 驗證：有錯誤就停在這裡，其他檢查都需要能編譯的專案
+    let r = validate(&p);
+    if !r.ok() {
+        return Ok(json!({
+            "ok": false,
+            "stopped_at": "validate",
+            "errors": r.errors,
+            "next_steps": ["先修好 errors（每條都有 path 與 hint），再跑一次 diagnose"],
+        }));
+    }
+
+    // 2. 語意檢查：有建議修法的自動套用（一條一條試，套完仍要通過驗證）
+    let mut history_id = None;
+    let auto = a.auto_fix.unwrap_or(true);
+    for w in &r.warnings {
+        let applied = auto
+            && w.fix.as_ref().is_some_and(|fix| {
+                let Ok(changes) = serde_json::from_value::<Vec<Change>>((**fix).clone()) else {
+                    return false;
+                };
+                let mut trial = p.clone();
+                if trial.apply(&changes).is_ok() && validate(&trial).ok() {
+                    p = trial;
+                    true
+                } else {
+                    false
+                }
+            });
+        if applied {
+            fixed.push(
+                json!({"code": w.code, "path": w.path, "message": w.message, "changes": w.fix}),
+            );
+        } else {
+            let mut v = prob("lint", &w.code, w.message.clone());
+            v["path"] = json!(w.path);
+            if let Some(h) = &w.hint {
+                v["hint"] = json!(h);
+            }
+            if let Some(f) = &w.fix {
+                v["suggested_changes"] = json!(f);
+            }
+            problems.push(v);
+        }
+    }
+    if !fixed.is_empty() {
+        let summary = format!(
+            "diagnose 自動修正：{}",
+            fixed
+                .iter()
+                .filter_map(|f| f["path"].as_str())
+                .collect::<Vec<_>>()
+                .join("、")
+        );
+        history_id = save_with_history(&dir, &p, &summary)?;
+        next.push("自動修正已寫入；不想要的話用 undo 退回".into());
+    }
+
+    // 3. 自動試玩（三個種子）
+    let game = rpg_schema::compile(&p);
+    let mut sims = Vec::new();
+    for seed in 1..=3u64 {
+        let opts = rpg_core::sim::SimOptions {
+            seed,
+            ..Default::default()
+        };
+        let rep = rpg_core::sim::simulate(game.clone(), &opts);
+        if !rep.goal_reached {
+            problems.push(prob(
+                "simulate",
+                "not_finishable",
+                format!("種子 {seed} 的自動試玩沒有破關：{}", rep.stuck.join("；")),
+            ));
+        }
+        for v in &rep.violations {
+            problems.push(prob("simulate", "invariant", format!("種子 {seed}：{v}")));
+        }
+        sims.push(json!({"seed": seed, "goal_reached": rep.goal_reached, "presses": rep.presses, "level": rep.level}));
+    }
+
+    // 4. 亂按測試與覆蓋率（平分時間）
+    let secs = a.seconds.unwrap_or(20.0).clamp(2.0, 600.0);
+    let fopts = rpg_core::fuzz::FuzzOptions {
+        seeds: 20,
+        steps: 5000,
+        seconds: Some(secs / 2.0),
+        ..Default::default()
+    };
+    let fz = rpg_core::fuzz::fuzz(&game, &fopts);
+    let mut reports = Vec::new();
+    for f in &fz.findings {
+        problems.push(prob(
+            "fuzz",
+            &f.code,
+            format!(
+                "{}（種子 {}，縮小後 {} 步可重現）",
+                f.message, f.seed, f.minimized_steps
+            ),
+        ));
+        if let Some(root) = dir.parent() {
+            let out = root.join("export").join("fuzz");
+            let rep = rpg_core::fuzz::finding_report(
+                &game,
+                rpg_schema::bundle(&p),
+                f,
+                env!("CARGO_PKG_VERSION"),
+            );
+            let path = out.join(format!("fuzz_report_{}_{}.json", f.code, f.seed));
+            if std::fs::create_dir_all(&out).is_ok()
+                && std::fs::write(
+                    &path,
+                    serde_json::to_string_pretty(&rep).unwrap_or_default(),
+                )
+                .is_ok()
+            {
+                reports.push(path.display().to_string());
+            }
+        }
+    }
+    if !reports.is_empty() {
+        next.push("亂按測試發現的問題存成快照了，用 replay_report 查看；修好後把快照放進 tests/regressions".into());
+    }
+    let copts = rpg_core::fuzz::FuzzOptions {
+        seeds: 10,
+        steps: 3000,
+        seconds: Some(secs / 2.0),
+        ..Default::default()
+    };
+    let cov = rpg_core::coverage::coverage(&game, 3, &copts);
+    for (name, part) in [
+        ("dialogues", &cov.dialogues),
+        ("one_time_objects", &cov.one_time_objects),
+        ("enemies", &cov.enemies),
+        ("shops", &cov.shops),
+        ("maps", &cov.maps),
+    ] {
+        if !part.missing.is_empty() {
+            problems.push(prob(
+                "coverage",
+                "never_reached",
+                format!(
+                    "{name} 有 {} 個從沒被碰到：{}",
+                    part.missing.len(),
+                    part.missing.join("、")
+                ),
+            ));
+        }
+    }
+
+    // 5. 數值平衡
+    let bal = rpg_core::balance::report(&game, &[]);
+    for w in &bal.warnings {
+        problems.push(prob(
+            "balance",
+            w.code,
+            format!("{}：{}", w.enemy, w.message),
+        ));
+    }
+
+    if problems.is_empty() {
+        next.push("全部通過，可以用 launch_preview 實際玩看看".into());
+    } else {
+        next.push("依 problems 逐條處理；有 suggested_changes 的可以直接給 apply_changes".into());
+    }
+    Ok(json!({
+        "ok": problems.is_empty(),
+        "problems": problems,
+        "fixed": fixed,
+        "history_id": history_id,
+        "simulate": sims,
+        "fuzz": {"presses": fz.presses, "seconds": fz.seconds, "reports": reports},
+        "coverage": {
+            "tiles_percent": cov.tiles.percent,
+            "dialogues_percent": cov.dialogues.percent,
+            "one_time_objects_percent": cov.one_time_objects.percent,
+        },
+        "next_steps": next,
+    }))
 }
 
 /// 有變動才備份並寫入；回傳紀錄編號（沒變動就是 None）。

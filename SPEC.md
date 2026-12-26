@@ -669,7 +669,8 @@ stdio 傳輸（自行實作最小 JSON-RPC 2.0：`initialize`、`tools/list`、`
 | `coverage` | `project_dir`、`seeds`、`steps`、`seconds` | 覆蓋率：主線試玩 3 個種子（完成後繼續亂走）加亂按，統計地圖、可走格子、對話、寶箱與一次性事件、怪物、商店的觸及比例，列出沒碰到的（CLI：`rpg-player coverage`） |
 | `undo` | `project_dir`、`steps`（預設 1） | 退回最近幾次寫入（見 9.5.1） |
 | `list_history` | `project_dir` | 列出寫入紀錄，新的在前 |
-| `validate` | `project_dir` | 全專案驗證，回傳錯誤與警告 |
+| `diagnose` | `project_dir`、`auto_fix`、`seconds` | 總檢查：驗證、語意檢查、三個種子自動試玩、亂按、覆蓋率、數值平衡一次跑完；有建議修法的資料問題自動套用（修前備份，可 undo） |
+| `validate` | `project_dir` | 全專案驗證，回傳錯誤與警告（格式全對時附語意警告） |
 | `simulate` | `project_dir`、`goal`、`max_steps`（預設 6000）、`seed`（預設 1） | 自動試玩（9.4.1），回傳是否破關與卡住的原因 |
 | `export_game` | `project_dir`、`target`（windows／web，預設 windows）、`out_dir`（預設專案根目錄 `export/{target}`） | 一鍵匯出（9.4.2），呼叫同資料夾的 rpg-player |
 | `get_schema` | `kind` | 回傳某種條目的 JSON Schema，AI 寫錯欄位時查 |

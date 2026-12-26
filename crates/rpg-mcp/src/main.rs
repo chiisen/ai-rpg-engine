@@ -17,7 +17,7 @@ const DEFAULT_PROTOCOL: &str = "2025-06-18";
 
 pub const INSTRUCTIONS: &str = "\
 這是 AI 優先的 2D RPG 引擎。你用「積木」組遊戲，引擎負責展開、驗證、熱重載。
-建議流程：init_project 建立範例 → get_summary 看全貌 → read_entry 讀要改的條目 → apply_changes 批次修改 → launch_preview 開視窗試玩。
+建議流程：init_project 建立範例 → get_summary 看全貌 → read_entry 讀要改的條目 → apply_changes 批次修改 → diagnose 總檢查（會自動修資料問題）→ launch_preview 開視窗試玩。
 重點：
 - 地圖用 ASCII grid，每個字母在 legend 定義：字串是圖塊（grass、grass_tall、dirt、sand、floor_wood、floor_stone、bridge、wall、water、tree、rock），物件是積木。
 - 地圖積木（物件剛好一個積木鍵）：{\"npc\": id, \"name\", \"talk\": 對話ID}、{\"chest\": 道具ID}、{\"door\": 目標地圖, \"spawn\": 出生點}、{\"spawn\": 名稱}、{\"encounter_zone\": 遇敵ID, \"rate\": 0.1}、{\"gate\": id, \"open_when\": 條件, \"blocked_text\"}、{\"script\": [指令]}、{\"shop\": [道具ID], \"name\"}、{\"inn\": 價格}、{\"sign\": 文字}、{\"save_point\": true}。
@@ -170,7 +170,7 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         )
         .unwrap();
-        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 20);
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 21);
         let r = handle(&mut s, json!({"jsonrpc": "2.0", "id": 3, "method": "nope"})).unwrap();
         assert_eq!(r["error"]["code"], -32601);
     }
@@ -186,6 +186,28 @@ mod tests {
         assert_eq!(v["errors"], 0);
         let (err, _) = call(&mut s, "init_project", json!({"project_dir": pd}));
         assert!(err, "不應覆蓋既有專案");
+        // diagnose：沒人用的對話會被自動刪掉，可以 undo
+        let (err, _) = call(
+            &mut s,
+            "apply_changes",
+            json!({"project_dir": pd, "changes": [{"op": "upsert", "kind": "dialogue", "id": "dlg_orphan",
+                "data": {"lines": ["沒人跟我說話"]}}]}),
+        );
+        assert!(!err);
+        let (err, v) = call(&mut s, "diagnose", json!({"project_dir": pd, "seconds": 2}));
+        assert!(!err, "{v}");
+        assert_eq!(v["fixed"][0]["code"], "dialogue_unused", "{v}");
+        assert!(
+            !dir.join("game_data/dialogues/dlg_orphan.json").exists() || {
+                let t = std::fs::read_to_string(dir.join("game_data/dialogues.json"))
+                    .unwrap_or_default();
+                !t.contains("dlg_orphan")
+            }
+        );
+        assert_eq!(v["simulate"][0]["goal_reached"], true, "{v}");
+        // 退回自動修正與剛剛加的對話，回到原狀
+        let (err, v) = call(&mut s, "undo", json!({"project_dir": pd, "steps": 2}));
+        assert!(!err, "{v}");
         // 有錯的變更不寫入
         let (err, v) = call(
             &mut s,
