@@ -9,6 +9,9 @@ on:
       soak_minutes:
         description: 長時間遊玩測試要跑幾分鐘（0 代表不跑）
         default: "30"
+      force_fail:
+        description: 故意讓 CI 失敗，測試自動開 issue（true／false）
+        default: "false"
 
 jobs:
   check:
@@ -22,6 +25,11 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+      - name: 故意失敗（測試自動開 issue 用）
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.force_fail == 'true'
+        run: |
+          echo "這是手動觸發的測試失敗"
+          exit 1
       - name: 格式檢查
         run: cargo fmt --all --check
       - name: clippy
@@ -102,3 +110,24 @@ jobs:
           name: perf-reports
           path: perf_*.json
           if-no-files-found: ignore
+
+  report:
+    name: 回報結果（失敗開 issue、恢復時關閉）
+    needs: [check, wasm, perf]
+    if: always() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: 開或關 ci-failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ contains(needs.*.result, 'failure') }}" = "true" ]; then
+            ./tools/ci_failure_issue.sh fail
+          elif [ "${{ contains(needs.*.result, 'cancelled') }}" != "true" ]; then
+            ./tools/ci_failure_issue.sh pass
+          fi
