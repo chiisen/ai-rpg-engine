@@ -925,7 +925,32 @@ enum Pending {
     Load,
 }
 
+/// 存檔欄位數（issue #57）；0 號是自動存檔。
+const SLOTS: usize = 10;
+
+/// 選存檔欄位的畫面。
+struct SlotPick {
+    saving: bool,
+    cursor: usize,
+}
+
+impl SlotPick {
+    /// 列出的欄位：讀檔時第一列是自動存檔。
+    fn entries(&self) -> Vec<usize> {
+        if self.saving {
+            (1..=SLOTS).collect()
+        } else {
+            (0..=SLOTS).collect()
+        }
+    }
+}
+
 struct App {
+    /// 目前用的存檔欄位（issue #57）；1～10，0 是自動存檔。
+    slot: usize,
+    slot_pick: Option<SlotPick>,
+    /// 上一幀所在的地圖（換地圖時自動存檔）。
+    autosave_map: String,
     /// F5／F9 等待「是／否」確認中。
     pending: Option<(rpg_core::ConfirmBox, Pending)>,
     /// 上一幀所在的地圖（換地圖時清圖片快取用）。
@@ -1020,6 +1045,7 @@ impl App {
         if let Some(p) = &self.project {
             crate::log::line("新遊戲");
             self.engine = Some(Engine::new(compile(p), seed()));
+            self.autosave_map.clear();
             self.watcher.reset();
             self.anim = None;
             self.screen = Screen::Playing;
@@ -1163,24 +1189,260 @@ impl App {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    /// 有沒有任何一格存檔（標題畫面的「繼續遊戲」）。
     fn save_exists(&self) -> bool {
-        self.save_path.is_file()
-    }
-    #[cfg(target_arch = "wasm32")]
-    fn save_exists(&self) -> bool {
-        crate::storage::get(&self.web_save_key()).is_some()
+        (0..=SLOTS).any(|s| self.slot_exists(s))
     }
 
-    /// 網頁版存檔的 localStorage 鍵：依專案標題分開，不同遊戲不會互蓋。
+    #[cfg(not(target_arch = "wasm32"))]
+    fn slot_path(&self, slot: usize) -> PathBuf {
+        let name = match slot {
+            0 => "save_auto.json".to_string(),
+            n => format!("save_{n}.json"),
+        };
+        self.save_path.with_file_name(name)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn slot_exists(&self, slot: usize) -> bool {
+        self.slot_path(slot).is_file()
+    }
     #[cfg(target_arch = "wasm32")]
-    fn web_save_key(&self) -> String {
+    fn slot_exists(&self, slot: usize) -> bool {
+        crate::storage::get(&self.web_key(slot)).is_some()
+    }
+
+    /// 某一格存檔的內容（顯示地點、等級、時間用）。
+    fn slot_meta(&self, slot: usize) -> Option<rpg_core::SaveState> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            rpg_core::savefile::read(&self.slot_path(slot))
+                .ok()
+                .map(|r| r.0)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::storage::get(&self.web_key(slot))
+                .and_then(|t| rpg_core::savefile::decode(&t).ok())
+        }
+    }
+
+    /// 網頁版存檔的 localStorage 鍵：依專案標題分開，不同遊戲不會互蓋；1 號沿用舊的鍵。
+    #[cfg(target_arch = "wasm32")]
+    fn web_key(&self, slot: usize) -> String {
         let title = self
             .project
             .as_ref()
             .map(|p| p.config.title.clone())
             .unwrap_or_default();
-        format!("ai-rpg-engine:save:{title}")
+        match slot {
+            1 => format!("ai-rpg-engine:save:{title}"),
+            0 => format!("ai-rpg-engine:save:{title}:auto"),
+            n => format!("ai-rpg-engine:save:{title}:{n}"),
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn web_save_key(&self) -> String {
+        self.web_key(self.slot)
+    }
+
+    /// 換地圖時自動存到自動存檔欄位（project.json 的 autosave 設成 false 就關掉）。
+    fn autosave_on_map_change(&mut self) {
+        let Some(e) = &self.engine else {
+            return;
+        };
+        let map = e.state.map.clone();
+        if map == self.autosave_map {
+            return;
+        }
+        let first = self.autosave_map.is_empty();
+        self.autosave_map = map;
+        let enabled = e.game.project.config.autosave != Some(false);
+        if first || !enabled || !matches!(e.mode, Mode::Explore) {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path = self.slot_path(0);
+            if let Err(err) = write_save(&path, e) {
+                crate::log::line(&format!("自動存檔失敗：{err}"));
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if rpg_core::invariants::check(e).is_empty() {
+                crate::storage::set(&self.web_key(0), &rpg_core::savefile::encode(&e.state));
+            }
+        }
+    }
+
+    /// 打開選存檔欄位的畫面。
+    fn open_slots(&mut self, saving: bool) {
+        let pick = SlotPick { saving, cursor: 0 };
+        let entries = pick.entries();
+        let cursor = if saving {
+            entries
+                .iter()
+                .position(|&s| s == self.slot.max(1))
+                .unwrap_or(0)
+        } else {
+            // 讀檔：游標放在最新的存檔
+            entries
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &s)| self.slot_meta(s).map(|m| (i, m.play_seconds)))
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|x| x.0)
+                .unwrap_or(0)
+        };
+        self.slot_pick = Some(SlotPick { saving, cursor });
+    }
+
+    /// 選了某一格：存檔時已有存檔先確認、讀檔時遊戲中先確認。
+    fn pick_slot(&mut self, slot: usize, saving: bool) {
+        self.slot_pick = None;
+        if saving {
+            self.slot = slot;
+            if self.slot_exists(slot) {
+                self.pending = Some((
+                    rpg_core::ConfirmBox::new(format!("要覆蓋存檔 {slot} 嗎？")),
+                    Pending::Save,
+                ));
+            } else {
+                self.save();
+            }
+        } else {
+            if !self.slot_exists(slot) {
+                if let Some(e) = &mut self.engine {
+                    e.toast("這一格沒有存檔");
+                } else {
+                    self.banner = vec!["這一格沒有存檔".into()];
+                }
+                return;
+            }
+            self.slot = slot;
+            if self.engine.is_some() && matches!(self.screen, Screen::Playing) {
+                self.pending = Some((
+                    rpg_core::ConfirmBox::new("要讀取存檔嗎？還沒存檔的進度會不見。".into()),
+                    Pending::Load,
+                ));
+            } else {
+                self.load();
+            }
+        }
+    }
+
+    /// 標題畫面的「繼續遊戲」：只有一格存檔就直接讀，否則選欄位。
+    fn continue_game(&mut self) {
+        let have: Vec<usize> = (0..=SLOTS).filter(|&s| self.slot_exists(s)).collect();
+        if let [only] = have[..] {
+            self.slot = only;
+            if !self.load() {
+                self.start_new();
+            }
+        } else {
+            self.open_slots(false);
+        }
+    }
+
+    /// 選存檔欄位畫面的按鍵與點擊；有處理回傳 true。
+    fn slot_input(&mut self, pressed: &[Input], click: Option<Vec2>) -> bool {
+        let Some(pick) = &mut self.slot_pick else {
+            return false;
+        };
+        let entries = pick.entries();
+        let n = entries.len();
+        let mut chosen = None;
+        for inp in pressed {
+            match inp {
+                Input::Up => pick.cursor = (pick.cursor + n - 1) % n,
+                Input::Down => pick.cursor = (pick.cursor + 1) % n,
+                Input::Confirm => chosen = Some(entries[pick.cursor]),
+                Input::Cancel => {
+                    self.slot_pick = None;
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        if let Some(p) = click {
+            let (x, y0, w, row) = slot_layout(n);
+            if p.x >= x && p.x < x + w && p.y >= y0 {
+                let i = ((p.y - y0) / row) as usize;
+                if i < n {
+                    pick.cursor = i;
+                    chosen = Some(entries[i]);
+                }
+            }
+        }
+        let saving = pick.saving;
+        if let Some(s) = chosen {
+            self.pick_slot(s, saving);
+        }
+        true
+    }
+
+    fn draw_slots(&self) {
+        let Some(pick) = &self.slot_pick else {
+            return;
+        };
+        let entries = pick.entries();
+        let (x, y0, w, row) = slot_layout(entries.len());
+        let u = &self.ui;
+        u.rect(0.0, 0.0, VW, VH, Color::new(0.0, 0.0, 0.0, 0.55));
+        u.frame(
+            x - 12.0,
+            y0 - 34.0,
+            w + 24.0,
+            row * entries.len() as f32 + 46.0,
+        );
+        let title = if pick.saving {
+            "選擇要存檔的欄位"
+        } else {
+            "選擇要讀取的存檔"
+        };
+        u.text(title, x, y0 - 26.0, 14.0, GOLD);
+        let maps = self.project.as_ref().map(|p| &p.maps);
+        for (i, &s) in entries.iter().enumerate() {
+            let y = y0 + i as f32 * row;
+            let sel = i == pick.cursor;
+            if sel {
+                u.cursor(x, y + 1.0, 12.0);
+            }
+            let label = if s == 0 {
+                "自動存檔".to_string()
+            } else {
+                format!("存檔 {s}")
+            };
+            let col = if sel { GOLD } else { INK };
+            u.text(&label, x + 16.0, y, 13.0, col);
+            let meta = match self.slot_meta(s) {
+                Some(m) => {
+                    let place = maps
+                        .and_then(|ms| ms.get(&m.map))
+                        .and_then(|d| d.name.clone())
+                        .unwrap_or(m.map.clone());
+                    let place = u.tr.t(&place);
+                    let secs = m.play_seconds as u64;
+                    format!(
+                        "{}　Lv {}　{:02}:{:02}:{:02}",
+                        place,
+                        m.player.level,
+                        secs / 3600,
+                        secs / 60 % 60,
+                        secs % 60
+                    )
+                }
+                None => "（空）".into(),
+            };
+            let meta = if meta == "（空）" {
+                u.tr.t(&meta)
+            } else {
+                meta
+            };
+            u.text_raw(&meta, x + 110.0, y, 13.0, if sel { INK } else { DIM });
+        }
     }
 
     /// 網頁版存檔：先檢查狀態，舊的存檔留一份備份（.bak1）。
@@ -1256,6 +1518,7 @@ impl App {
         self.engine = Some(e);
         self.watcher.reset();
         self.anim = None;
+        self.autosave_map.clear();
         self.screen = Screen::Playing;
         true
     }
@@ -1269,8 +1532,13 @@ impl App {
             e.toast("現在不能存檔");
             return;
         }
-        match write_save(&self.save_path, e) {
-            Ok(_) => e.toast("已存檔（F9 讀檔）"),
+        let path = self.slot_path(self.slot);
+        let slot = self.slot;
+        let Some(e) = &mut self.engine else {
+            return;
+        };
+        match write_save(&path, e) {
+            Ok(_) => e.toast(format!("已存到存檔 {slot}")),
             Err(err) => e.toast(format!("存檔失敗：{err}")),
         }
     }
@@ -1321,7 +1589,7 @@ impl App {
         let Some(p) = &self.project else {
             return false;
         };
-        match rpg_core::savefile::read(&self.save_path) {
+        match rpg_core::savefile::read(&self.slot_path(self.slot)) {
             Ok((s, from, errors)) => {
                 for err in &errors {
                     crate::log::line(&format!("存檔讀取失敗，改用備份：{err}"));
@@ -1349,6 +1617,7 @@ impl App {
                 self.engine = Some(e);
                 self.watcher.reset();
                 self.anim = None;
+                self.autosave_map.clear();
                 self.screen = Screen::Playing;
                 true
             }
@@ -1571,6 +1840,10 @@ impl App {
             }
         }
 
+        // 選存檔欄位：吃掉這一幀的按鍵
+        if self.pending.is_none() && self.slot_input(&pressed, click) {
+            return;
+        }
         // F5／F9 的確認框：吃掉這一幀的按鍵
         if let Some((c, act)) = &mut self.pending {
             let mut result = None;
@@ -1639,7 +1912,7 @@ impl App {
             }
             match choose {
                 Some(0) => self.start_new(),
-                Some(1) if !self.load() => self.start_new(),
+                Some(1) => self.continue_game(),
                 _ => {}
             }
             return;
@@ -1918,6 +2191,7 @@ impl App {
         #[cfg(target_arch = "wasm32")]
         let _ = new_violation;
         self.handle_save_point();
+        self.autosave_on_map_change();
         if let Some(e) = &mut self.engine {
             if let Some(c) = e.celebration.take() {
                 self.celebrate = Some((c, self.time));
@@ -1963,7 +2237,7 @@ impl App {
         self.audio.sync(sounds, want).await;
     }
 
-    /// 存檔點要求存檔時寫檔。
+    /// 存檔點：打開選存檔欄位的畫面（issue #57）。
     fn handle_save_point(&mut self) {
         let Some(e) = &mut self.engine else {
             return;
@@ -1972,29 +2246,7 @@ impl App {
             return;
         }
         e.save_requested = false;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            match write_save(&self.save_path, e) {
-                Ok(_) => {
-                    e.toast("冒險已記錄（下次可從標題畫面繼續）");
-                    crate::log::line(&format!("存檔點存檔：{}", self.save_path.display()));
-                }
-                Err(err) => e.toast(format!("存檔失敗：{err}")),
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let Some(e) = &self.engine else {
-                return;
-            };
-            let r = self.web_write_save(e);
-            if let Some(e) = &mut self.engine {
-                match r {
-                    Ok(_) => e.toast("冒險已記錄（存在這個瀏覽器，下次可從標題畫面繼續）"),
-                    Err(err) => e.toast(format!("存檔失敗：{err}")),
-                }
-            }
-        }
+        self.open_slots(true);
     }
 
     /// 測試用：環境變數 RPG_FONT_STRESS 有設定時，每幀用三種字級畫 8 個還沒畫過的字（透明），
@@ -2104,6 +2356,7 @@ impl App {
         if self.help {
             self.draw_help();
         }
+        self.draw_slots();
         if let Some((c, _)) = &self.pending {
             self.draw_confirm(c);
         }
@@ -3417,26 +3670,12 @@ impl App {
         if self.engine.is_none() {
             return;
         }
-        if self.save_exists() {
-            self.pending = Some((
-                rpg_core::ConfirmBox::new("要存檔嗎？之前的存檔會被取代。".into()),
-                Pending::Save,
-            ));
-        } else {
-            self.save();
-        }
+        self.open_slots(true);
     }
 
     /// 讀檔：遊戲中先確認（會丟掉還沒存的進度）。
     fn ask_load(&mut self) {
-        if self.engine.is_some() && self.save_exists() {
-            self.pending = Some((
-                rpg_core::ConfirmBox::new("要讀取存檔嗎？還沒存檔的進度會不見。".into()),
-                Pending::Load,
-            ));
-        } else {
-            self.load();
-        }
+        self.open_slots(false);
     }
 
     fn toggle_smooth(&mut self) {
@@ -5501,6 +5740,13 @@ fn foe_slot(n: usize, k: usize) -> (f32, f32) {
 }
 
 /// 每隻怪佔的寬度。
+/// 選存檔欄位畫面的位置：(x, 第一列 y, 寬, 列高)。
+fn slot_layout(n: usize) -> (f32, f32, f32, f32) {
+    let row = 22.0;
+    let h = row * n as f32;
+    (120.0, (VH - h) / 2.0 + 14.0, 400.0, row)
+}
+
 fn foe_slot_width(n: usize) -> f32 {
     let w: f32 = match n {
         0 | 1 => 240.0,
@@ -5748,6 +5994,9 @@ pub async fn run(source: Source) {
         reload_at: None,
         #[cfg(not(target_arch = "wasm32"))]
         save_path,
+        slot: 1,
+        slot_pick: None,
+        autosave_map: String::new(),
     };
 
     if let Some(p) = &app.project {

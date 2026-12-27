@@ -499,7 +499,7 @@ not_started ──(接受)──▶ active ──(目標全部達成)──▶ r
 | `shop` | 販賣的道具 ID 陣列 | `name`（預設「商人」）、`sprite`（預設 `npc_merchant`）、`buys`（預設 true） | 面對按確認開商店畫面；價格取道具 `price`，賣出價是一半，價格 0 的道具不能賣；裝備中的最後一件不能賣；買賣前跳「是／否」確認 |
 | `inn` | 住一晚的價格 | `name`（預設「旅館老闆」）、`sprite`（預設 `npc_innkeeper`） | 詢問「住一晚／不用了」，選住一晚再跳「是／否」確認價錢，付錢補滿 HP 與 MP，錢不夠只提示 |
 | `sign` | 文字，可用 `\n` 換行，可用 `{player}`、`{gold}` | `sprite`（預設 `sign`） | 面對按確認顯示文字 |
-| `save_point` | 固定 `true` | `heal`（預設 true）、`sprite`（預設 `save_crystal`） | 詢問「記錄冒險／離開」，選記錄冒險再跳「是／否」確認，記錄時存檔（桌面版寫 `save_1.json`，可從標題畫面繼續），並補滿 HP |
+| `save_point` | 固定 `true` | `heal`（預設 true）、`sprite`（預設 `save_crystal`） | 詢問「記錄冒險／離開」，選記錄冒險再跳「是／否」確認，記錄時選存檔欄位（v0.12：10 格加 1 格自動存檔，桌面版寫 `save_1.json`～`save_10.json`，可從標題畫面繼續），並補滿 HP |
 
 四個積木都擋路、都可以重複出現、都可加 `id` 與 `tile`。驗證：`shop` 引用的道具要存在且不能是空陣列、`inn` 價格不能是負數、`sign` 不能是空字串（皆為 `unknown_reference` 或 `invalid_value`）。`shop` 販賣的道具算是「拿得到的來源」，不會觸發 `item_no_source`。
 
@@ -678,6 +678,7 @@ pub struct SaveState {
 
 - 熱重載、存檔、無頭測試都用同一個結構。
 - 第一版：桌面端按 F5 存到 `save_1.json`、F9 讀檔（已有存檔時先跳「是／否」確認，v0.8.5）；WASM 端存到瀏覽器 localStorage（v0.8.6：鍵 `ai-rpg-engine:save:<專案標題>`，另留一份 `.bak1`；語言設定在 `ai-rpg-engine:settings`；JS 外掛在 `web/index.html`，Rust 端在 `storage.rs`）。第二版改由 `save_point` 積木觸發。
+- 第三版（issue #57）：10 個存檔欄位加 1 格自動存檔。F5／F9 先選欄位，欄位顯示地點、等級與遊玩時間；換地圖時自動存到 `save_auto.json`（網頁版鍵尾加 `:auto`，2～10 號加 `:N`，1 號沿用舊鍵），`project.json` 寫 `"autosave": false` 可關掉。標題畫面「繼續遊戲」只有一格存檔時直接讀，否則選欄位。
 - 讀檔時，存檔中已不存在的地圖、道具、任務自動略過，玩家位置不可通行時移到起點。
 - 存檔版本 2（v0.8）加入 MP 與隊伍；版本 1 的存檔照樣能讀，主角的最大 MP 依專案設定補上。
 

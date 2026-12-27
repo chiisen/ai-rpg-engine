@@ -65,6 +65,9 @@ pub struct ProjectConfig {
     /// 翻譯放在 locales/{語言}.json：{"原文": "譯文"}，原文可以含 {player} 之類的空位。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// 換地圖時自動存檔（issue #57）；不寫就是開著，false 關掉。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autosave: Option<bool>,
     /// 一格幾像素：16（預設）、32 或 48。設成 32 或 48 時，內建圖塊與角色換成 32×32 的版本
     /// （LPC Revised，OGA-BY 3.0）；專案自己的圖照原尺寸畫，比一格大的圖底部對齊格子、往上長。
     #[serde(default, skip_serializing_if = "Option::is_none")]
