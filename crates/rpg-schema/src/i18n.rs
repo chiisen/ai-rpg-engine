@@ -315,6 +315,17 @@ fn parse_template(src: &str) -> Option<(Vec<String>, Vec<String>)> {
             if !closed || name.contains(char::is_whitespace) {
                 return None;
             }
+            // 文字控制碼（{color:red}、{/color}、{icon:…}…）是原文的一部分，不是空位
+            let is_code =
+                name.starts_with('/') || (name.contains(':') && !name.starts_with("var:"));
+            if is_code {
+                if let Some(l) = lits.last_mut() {
+                    l.push('{');
+                    l.push_str(&name);
+                    l.push('}');
+                }
+                continue;
+            }
             if name.is_empty() {
                 name = names.len().to_string();
             }

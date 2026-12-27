@@ -106,7 +106,8 @@
     "lines": [
       "我在這裡訓練新人打陣地戰。",
       "【引擎導覽】戰術格子戰鬥：遇敵組合寫 \"tactics\": true，就會在格子戰場上打。\n先移動再選指令，攻擊只打得到旁邊的敵人，技能能打兩格遠；站在樹林裡受到的傷害比較少。",
-      "要不要跟史萊姆和食人花練習一場？"
+      "【引擎導覽】對話文字可以加控制碼：大括號裡寫 color:red 換{color:red}顏色{/color}、icon:道具ID 插入圖示、wait:0.5 停頓、speed:fast 換速度，顏色用斜線 /color 結束。",
+      "要不要跟{color:green}史萊姆{/color}和{color:red}食人花{/color}練習一場？{wait:0.4}打贏三場送你{icon:ether}{color:blue}魔力水{/color}。"
     ],
     "choices": [
       {

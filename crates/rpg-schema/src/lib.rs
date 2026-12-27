@@ -21,6 +21,7 @@ pub mod model;
 pub mod project;
 pub mod refs;
 pub mod rename;
+pub mod richtext;
 pub mod synth;
 pub mod table;
 pub mod tactics;

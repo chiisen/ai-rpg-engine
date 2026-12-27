@@ -78,10 +78,11 @@
   "來練習吧": "Let's practice",
   "我在這裡訓練新人打陣地戰。": "I train recruits here in field tactics.",
   "衛兵隊長": "Guard Captain",
-  "要不要跟史萊姆和食人花練習一場？": "Want a practice match against slimes and a man-eating flower?",
   "你已經在這裡打贏 {var:practice_wins} 場了。": "You've won {var:practice_wins} practice matches here.",
   "還要再練一場嗎？": "Another round?",
   "【引擎導覽】數值變數：遇敵組合的 on_win 用 set_var 加一，對話用 {var:名稱} 顯示，NPC 的 talk 用 var 和 at_least 換台詞。\n打贏三場會呼叫共用事件 practice_reward（call 指令）送你一瓶魔力水。": "[Engine Tour] Variables: the encounter's on_win adds one with set_var, dialogue shows it with {var:name}, and the NPC's talk switches lines with var and at_least.\nWin three and the common event practice_reward (the call command) gives you an Ether.",
   "衛兵隊長：「打贏三場了，這瓶魔力水送你。」": "Guard Captain: \"Three wins! Take this Ether.\"",
-  "【引擎導覽】我會在附近走來走去：NPC 加上 movement（random 隨機走、patrol 照路線巡邏）就會自己動，說話時會轉向你。": "[Engine Tour] I wander around here: give an NPC movement (random to wander, patrol to follow a route) and it moves on its own, turning to face you when you talk."
+  "【引擎導覽】我會在附近走來走去：NPC 加上 movement（random 隨機走、patrol 照路線巡邏）就會自己動，說話時會轉向你。": "[Engine Tour] I wander around here: give an NPC movement (random to wander, patrol to follow a route) and it moves on its own, turning to face you when you talk.",
+  "要不要跟{color:green}史萊姆{/color}和{color:red}食人花{/color}練習一場？{wait:0.4}打贏三場送你{icon:ether}{color:blue}魔力水{/color}。": "Want a practice match against a {color:green}slime{/color} and a {color:red}man-eating flower{/color}?{wait:0.4} Win three and I'll give you an {icon:ether}{color:blue}Ether{/color}.",
+  "【引擎導覽】對話文字可以加控制碼：大括號裡寫 color:red 換{color:red}顏色{/color}、icon:道具ID 插入圖示、wait:0.5 停頓、speed:fast 換速度，顏色用斜線 /color 結束。": "[Engine Tour] Dialogue text can use control codes in curly braces: color:red changes the {color:red}color{/color}, icon:itemID adds an icon, wait:0.5 pauses, speed:fast changes speed, and /color ends a color."
 }

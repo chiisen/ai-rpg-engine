@@ -143,6 +143,37 @@ pub fn lint(p: &Project) -> Vec<Issue> {
         }
     }
 
+    // 6. 文字控制碼拼錯（{color:…}、{icon:…}、{wait:…}、{speed:…}）
+    for text in crate::i18n::display_strings(p) {
+        let probs = crate::richtext::check(&text);
+        if probs.is_empty() {
+            continue;
+        }
+        let shown: String = text.chars().take(30).collect();
+        out.push(
+            Issue::new(
+                "text_code_invalid",
+                "texts",
+                format!("「{shown}」：{}", probs.join("；")),
+            )
+            .hint("控制碼寫法：{color:red}…{/color}、{icon:道具ID}、{wait:0.5}、{speed:fast}"),
+        );
+    }
+    // {icon:…} 要指到存在的道具
+    for text in crate::i18n::display_strings(p) {
+        for sp in crate::richtext::parse(&text) {
+            if let crate::richtext::Span::Icon(id) = sp {
+                if !p.items.contains_key(&id) {
+                    out.push(Issue::new(
+                        "text_code_invalid",
+                        "texts",
+                        format!("{{icon:{id}}} 找不到道具 {id}"),
+                    ));
+                }
+            }
+        }
+    }
+
     // 5. 漏翻：有翻譯檔的語言，列出還沒翻的句子
     if !p.locales.is_empty() {
         let texts = crate::i18n::display_strings(p);

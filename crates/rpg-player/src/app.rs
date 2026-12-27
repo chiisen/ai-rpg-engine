@@ -64,6 +64,8 @@ struct Theme {
     font_scale: f32,
     dialogue_top: bool,
     dialogue_font: f32,
+    /// 逐字顯示每秒幾個字（無限大＝一次顯示）。
+    text_cps: f32,
     hud_show: bool,
     hud_bottom: bool,
     quest: bool,
@@ -102,6 +104,12 @@ impl Theme {
             font_scale: c.font_scale.unwrap_or(1.0).clamp(0.8, 1.3),
             dialogue_top: c.dialogue.position == Some(VPos::Top),
             dialogue_font: c.dialogue.font_size.unwrap_or(17.0).clamp(12.0, 24.0),
+            text_cps: c
+                .dialogue
+                .text_speed
+                .as_deref()
+                .and_then(rpg_schema::richtext::speed_cps)
+                .unwrap_or(40.0),
             hud_show: c.hud.show.unwrap_or(true),
             hud_bottom: c.hud.position == Some(VPos::Bottom),
             quest: c.hud.quest.unwrap_or(true),
@@ -289,8 +297,11 @@ impl Ui {
     }
     /// y 是文字頂端。
     fn text(&self, s: &str, x: f32, y: f32, size: f32, c: Color) {
+        self.text_raw(&self.tr.t(s), x, y, size, c);
+    }
+    /// 畫已經翻譯好的文字。
+    fn text_raw(&self, s: &str, x: f32, y: f32, size: f32, c: Color) {
         crate::perf::count_draw();
-        let s = &self.tr.t(s);
         let size = size * self.theme.font_scale;
         let c = self.theme.color(c);
         let b = Self::font_bucket(size);
@@ -932,6 +943,8 @@ struct App {
     hurt_row: usize,
     /// 正在播的技能特效與開始時間；fx_seen 是看過的特效序號。
     fx: Option<(rpg_core::battle::SkillFx, f32)>,
+    /// 對話逐字顯示：（哪一句、開始時間、按過確認全部顯示）。
+    typing: (String, f32, bool),
     /// NPC 自主移動的補間：ID →（起點、終點、開始時間）。
     npc_tween: HashMap<String, (Vec2, Vec2, f32)>,
     fx_seen: u32,
@@ -1636,6 +1649,31 @@ impl App {
                 (e.state.x, e.state.y),
                 self.anim.is_some()
             );
+        }
+        // 對話逐字顯示中：確認或取消先把整句顯示出來，不換下一句
+        if let Mode::Dialogue(v) = &e.mode {
+            let key = format!("{}#{}", v.dialogue, v.line);
+            if key != self.typing.0 {
+                self.typing = (key, self.time, false);
+            }
+            let text = e.dialogue_line().map(|(_, t)| t).unwrap_or_default();
+            let units = rich_units(&self.ui.tr.t(&text));
+            let done = revealed(
+                &units,
+                self.time - self.typing.1,
+                self.typing.2,
+                self.ui.theme.text_cps,
+            ) >= units.len();
+            if !done
+                && inputs
+                    .iter()
+                    .any(|i| matches!(i, Input::Confirm | Input::Cancel))
+            {
+                self.typing.2 = true;
+                inputs.retain(|i| !matches!(i, Input::Confirm | Input::Cancel));
+            }
+        } else {
+            self.typing.0.clear();
         }
         for inp in inputs {
             let party_hp: Vec<i64> = (0..e.member_count()).map(|i| e.member(i).hp).collect();
@@ -2607,7 +2645,10 @@ impl App {
         let u = &self.ui;
         for (i, t) in e.toasts.iter().enumerate() {
             let a = t.ttl.min(0.4) / 0.4;
-            let w = u.measure(&t.text, 14.0) + 24.0;
+            // 提示訊息不顯示控制碼（顏色、圖示只在對話框裡畫）
+            let plain = u.tr.t(&t.text);
+            let plain = rpg_schema::richtext::plain(&plain);
+            let w = u.measure_raw(&plain, 14.0) + 24.0;
             let n = e.toasts.len() as f32;
             let y = VH - 54.0 - (n - i as f32) * 26.0;
             u.rect(
@@ -2617,8 +2658,8 @@ impl App {
                 22.0,
                 Color::new(0.05, 0.05, 0.12, 0.85 * a),
             );
-            u.text(
-                &t.text,
+            u.text_raw(
+                &plain,
                 (VW - w) / 2.0 + 12.0,
                 y + 3.0,
                 14.0,
@@ -2644,6 +2685,26 @@ impl App {
             rpg_core::Portrait::Character(n) => (self.assets.get(&n), true),
         });
         let bust = bust.map(|b| self.assets.get(&b));
+        // {icon:道具} 用的圖：道具有寫 sprite 就用它，沒有就畫內建的小圖示
+        let icon_sprites: HashMap<String, Sprite> = rpg_schema::richtext::parse(&text)
+            .into_iter()
+            .filter_map(|sp| match sp {
+                rpg_schema::richtext::Span::Icon(id) => Some(id),
+                _ => None,
+            })
+            .filter_map(|id| {
+                let name = self
+                    .engine
+                    .as_ref()?
+                    .game
+                    .project
+                    .items
+                    .get(&id)?
+                    .sprite
+                    .clone()?;
+                Some((id, self.assets.get(&name)))
+            })
+            .collect();
         let Some(e) = &self.engine else {
             return;
         };
@@ -2679,17 +2740,49 @@ impl App {
             u.frame(x + 10.0, ly, sw, 24.0);
             u.text(&s, x + 20.0, ly + 3.0, 15.0, GOLD);
         }
+        // 控制碼（issue #60）：顏色、道具圖示；逐字顯示
         let f = u.theme.dialogue_font;
-        let (mut lines, mut size, mut gap) = (u.wrap(&text, f, w - 32.0), f, f * 1.47);
+        let units = rich_units(&u.tr.t(&text));
+        let shown = revealed(
+            &units,
+            self.time - self.typing.1,
+            self.typing.2,
+            u.theme.text_cps,
+        );
+        let (mut lines, mut size, mut gap) = (rich_layout(u, &units, f, w - 32.0), f, f * 1.47);
         if lines.len() > 3 {
             let small = (f * 0.82).max(12.0);
-            (lines, size, gap) = (u.wrap(&text, small, w - 32.0), small, small * 1.36);
+            (lines, size, gap) = (rich_layout(u, &units, small, w - 32.0), small, small * 1.36);
         }
         for (i, line) in lines.iter().take(4).enumerate() {
-            u.text(line, text_x, y + 12.0 + i as f32 * gap, size, INK);
+            for &(k, ox) in line {
+                if k >= shown {
+                    break;
+                }
+                let ly = y + 12.0 + i as f32 * gap;
+                match &units[k] {
+                    RichUnit::Ch(c, col) => {
+                        u.text_raw(c, text_x + ox, ly, size, col.unwrap_or(INK))
+                    }
+                    RichUnit::Icon(id) => match icon_sprites.get(id) {
+                        Some(sp) => u.sprite(sp, text_x + ox, ly + 1.0, size, size, WHITE),
+                        None => draw_item_glyph(
+                            u,
+                            e.game.project.items.get(id),
+                            text_x + ox,
+                            ly + 1.0,
+                            size,
+                        ),
+                    },
+                    _ => {}
+                }
+            }
         }
+        let typing_done = shown >= units.len();
         let w = VW - 32.0;
-        if e.dialogue_showing_choices() {
+        if !typing_done {
+            // 還在逐字顯示：不畫選項和「下一頁」記號
+        } else if e.dialogue_showing_choices() {
             let cw = v
                 .choices
                 .iter()
@@ -4144,6 +4237,190 @@ fn actor_pos(e: &Engine, who: &str) -> Vec2 {
         .unwrap_or_default()
 }
 
+/// 對話文字的一個單位（issue #60）：一個字、道具圖示、停頓、換速度、換行。
+#[derive(Debug, Clone)]
+enum RichUnit {
+    Ch(String, Option<Color>),
+    Icon(String),
+    Wait(f32),
+    Speed(f32),
+    Break,
+}
+
+/// 把（已翻譯、已代入變數的）文字拆成一個一個字。
+fn rich_units(text: &str) -> Vec<RichUnit> {
+    use rpg_schema::richtext::Span;
+    let mut out = Vec::new();
+    for sp in rpg_schema::richtext::parse(text) {
+        match sp {
+            Span::Text { s, color } => {
+                let col = color.map(|c| Color::new(c[0], c[1], c[2], c[3]));
+                for ch in s.chars() {
+                    if ch == '\n' {
+                        out.push(RichUnit::Break);
+                    } else {
+                        out.push(RichUnit::Ch(ch.to_string(), col));
+                    }
+                }
+            }
+            Span::Icon(id) => out.push(RichUnit::Icon(id)),
+            Span::Wait(t) => out.push(RichUnit::Wait(t)),
+            Span::Speed(v) => out.push(RichUnit::Speed(v)),
+        }
+    }
+    out
+}
+
+/// 逐字顯示：開始後 elapsed 秒顯示到第幾個單位。skipped（按過確認）就全部顯示。
+fn revealed(units: &[RichUnit], elapsed: f32, skipped: bool, cps: f32) -> usize {
+    if skipped {
+        return units.len();
+    }
+    let (mut t, mut cps) = (0.0f32, cps);
+    for (i, u) in units.iter().enumerate() {
+        match u {
+            RichUnit::Ch(..) | RichUnit::Icon(_) => {
+                if t > elapsed {
+                    return i;
+                }
+                if cps.is_finite() && cps > 0.0 {
+                    t += 1.0 / cps;
+                }
+            }
+            RichUnit::Wait(w) => {
+                if t > elapsed {
+                    return i;
+                }
+                t += w;
+            }
+            RichUnit::Speed(v) => cps = *v,
+            RichUnit::Break => {}
+        }
+    }
+    units.len()
+}
+
+/// 排版：回傳每一行的（單位編號、x 位移）。中文逐字換行，英文單字不拆開。
+fn rich_layout(u: &Ui, units: &[RichUnit], size: f32, max_w: f32) -> Vec<Vec<(usize, f32)>> {
+    let width = |k: usize| match &units[k] {
+        RichUnit::Ch(c, _) => u.measure_raw(c, size),
+        RichUnit::Icon(_) => size * 1.1,
+        _ => 0.0,
+    };
+    let is_word = |k: usize| matches!(&units[k], RichUnit::Ch(c, _) if c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch.is_ascii_punctuation()));
+    let is_space = |k: usize| matches!(&units[k], RichUnit::Ch(c, _) if c == " ");
+    let mut lines: Vec<Vec<(usize, f32)>> = Vec::new();
+    let mut cur: Vec<(usize, f32)> = Vec::new();
+    let mut x = 0.0;
+    for (k, unit) in units.iter().enumerate() {
+        if matches!(unit, RichUnit::Break) {
+            lines.push(std::mem::take(&mut cur));
+            x = 0.0;
+            continue;
+        }
+        let w = width(k);
+        if x + w > max_w && !cur.is_empty() && w > 0.0 {
+            // 英文：把半個單字搬到下一行
+            let split = if is_word(k) {
+                cur.iter()
+                    .rposition(|&(j, _)| is_space(j))
+                    .filter(|&p| cur[p + 1..].iter().all(|&(j, _)| is_word(j)))
+            } else {
+                None
+            };
+            let carry: Vec<usize> = match split {
+                Some(p) => {
+                    let moved: Vec<usize> = cur[p + 1..].iter().map(|&(j, _)| j).collect();
+                    cur.truncate(p);
+                    moved
+                }
+                None => Vec::new(),
+            };
+            lines.push(std::mem::take(&mut cur));
+            x = 0.0;
+            for j in carry {
+                cur.push((j, x));
+                x += width(j);
+            }
+            if is_space(k) {
+                continue;
+            }
+        }
+        cur.push((k, x));
+        x += w;
+    }
+    lines.push(cur);
+    lines
+}
+
+/// 沒有圖的道具：依種類畫一個小圖示（藥水、劍、盾、鑰匙、寶石）。
+fn draw_item_glyph(u: &Ui, item: Option<&rpg_schema::model::Item>, x: f32, y: f32, s: f32) {
+    use rpg_schema::model::ItemKind;
+    let (kind, mp) = item.map_or((ItemKind::Material, false), |i| (i.kind, i.mp > 0));
+    let c = s / 2.0;
+    match kind {
+        ItemKind::Consumable => {
+            let col = if mp {
+                Color::new(0.3, 0.5, 0.95, 1.0)
+            } else {
+                Color::new(0.9, 0.25, 0.25, 1.0)
+            };
+            u.rect(
+                x + c - s * 0.1,
+                y + s * 0.08,
+                s * 0.2,
+                s * 0.25,
+                Color::new(0.85, 0.85, 0.9, 1.0),
+            );
+            u.circle(x + c, y + s * 0.6, s * 0.32, col);
+        }
+        ItemKind::Weapon => {
+            u.rect(
+                x + c - s * 0.06,
+                y + s * 0.05,
+                s * 0.12,
+                s * 0.65,
+                Color::new(0.85, 0.88, 0.95, 1.0),
+            );
+            u.rect(
+                x + c - s * 0.25,
+                y + s * 0.68,
+                s * 0.5,
+                s * 0.1,
+                Color::new(0.75, 0.55, 0.2, 1.0),
+            );
+        }
+        ItemKind::Armor => {
+            u.rect(
+                x + s * 0.2,
+                y + s * 0.12,
+                s * 0.6,
+                s * 0.5,
+                Color::new(0.55, 0.6, 0.7, 1.0),
+            );
+            u.circle(x + c, y + s * 0.6, s * 0.3, Color::new(0.55, 0.6, 0.7, 1.0));
+        }
+        ItemKind::Key => {
+            u.circle(
+                x + s * 0.32,
+                y + c,
+                s * 0.18,
+                Color::new(0.93, 0.75, 0.2, 1.0),
+            );
+            u.rect(
+                x + s * 0.4,
+                y + c - s * 0.05,
+                s * 0.5,
+                s * 0.1,
+                Color::new(0.93, 0.75, 0.2, 1.0),
+            );
+        }
+        ItemKind::Material => {
+            u.circle(x + c, y + c, s * 0.3, Color::new(0.4, 0.8, 0.7, 1.0));
+        }
+    }
+}
+
 /// 滑鼠點到戰鬥畫面的哪裡：選單的列、目標怪物或戰術戰場的格子。
 fn battle_hit(
     e: &rpg_core::Engine,
@@ -4577,6 +4854,7 @@ pub async fn run(source: Source) {
         hurt_row: 0,
         fx: None,
         npc_tween: HashMap::new(),
+        typing: (String::new(), 0.0, false),
         fx_seen: 0,
         time: 0.0,
         #[cfg(not(target_arch = "wasm32"))]

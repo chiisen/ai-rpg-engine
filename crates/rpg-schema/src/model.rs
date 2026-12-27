@@ -184,6 +184,9 @@ pub struct DialogueUi {
     /// 對話文字字級，12～24，預設 17。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_size: Option<f32>,
+    /// 逐字顯示的速度：slow、normal（預設）、fast、instant（一次全部顯示）。文字裡的 {speed:…} 可以局部改。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_speed: Option<String>,
 }
 
 impl DialogueUi {
