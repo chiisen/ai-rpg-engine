@@ -4160,6 +4160,24 @@ impl App {
         if b.grid.is_none() && side_view() {
             self.draw_side_party(&b);
         }
+        // 時間制戰鬥（issue #53）：接下來的行動順序
+        if b.time && b.grid.is_none() {
+            if let Some(e) = &self.engine {
+                let names: Vec<String> = b
+                    .time_order(e, 6)
+                    .into_iter()
+                    .map(|t| match t {
+                        rpg_core::battle::Turn::Member(i) => e.member(i).name.clone(),
+                        rpg_core::battle::Turn::Foe(k) => b.enemies[k].name.clone(),
+                    })
+                    .collect();
+                let line = format!("行動順序：{}", names.join(" → "));
+                let u = &self.ui;
+                let w = u.measure_raw(&u.tr.t(&line), 11.0) + 16.0;
+                u.rect(8.0, 184.0, w, 18.0, Color::new(0.0, 0.0, 0.0, 0.5));
+                u.text(&line, 16.0, 186.0, 11.0, INK);
+            }
+        }
         let Some(e) = &self.engine else {
             return;
         };

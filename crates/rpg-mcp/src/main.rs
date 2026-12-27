@@ -48,6 +48,7 @@ pub const INSTRUCTIONS: &str = "\
 - 地圖上層：地圖檔加 \"overlay\"：和 grid 一樣大小的字串陣列，字母照用 legend（只能對到圖塊），. 或空白是沒有東西；上層畫在角色上面（屋頂、樹冠、拱門），不影響通行，通行由 grid 決定。render_preview 會一起畫出來。
 - 地形屬性：project.json 的 tiles 每個圖塊可以寫 \"ladder\": true（只能上下走）、\"bush\": true（站上去腳被蓋住；內建 grass_tall 就是）、\"damage\": N（每走一步全隊扣 N，最低剩 1）。區域：地圖檔加 \"regions\"（和 grid 同大小，字母是區域、. 沒有）與 \"region\": {字母: {\"encounters\": [...], \"rate\": 0.1, \"on_enter\": [指令...], \"once\": false}}；區域的遇敵會取代遇敵區，on_enter 從區域外走進來時執行。
 - 戰鬥畫面：project.json 寫 \"battle_view\": \"side\" 變側視戰鬥（隊伍站右邊，輪到的人往前一步、受傷會晃、倒下躺平）；遇敵組合的 \"background\" 或地圖的 \"battle_background\" 指定背景：內建 grass、forest、cave、shore、town，或專案圖片 ID（assets/pictures，鋪滿畫面）；都沒寫就依地圖地形自動挑。
+- 時間制戰鬥：project.json 或遇敵組合寫 \"battle_mode\": \"time\"，每個人依速度 agility 累積行動值，滿了就輪到他（敵我交錯，畫面顯示行動順序）；player、companions、enemies 都可以寫 agility（預設 10，隊員每升一級加 1）。預設 turn（回合制）；戰術格子戰鬥不受影響。balance_report 會把速度算進去。
 - 隊伍：project.json 的 companions 定義夥伴，指令 join_party／leave_party 加入或離開（最多 4 人）。
 - 同一批 changes 裡的順序不重要，引擎驗證的是合併後的結果。
 - 不確定欄位時用 get_schema 取得該種類的 JSON Schema。";

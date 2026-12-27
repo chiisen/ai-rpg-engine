@@ -105,6 +105,8 @@ struct FoeStats {
     atk: i64,
     def: i64,
     skills: Vec<(f64, bool)>,
+    /// 時間制戰鬥：隊伍每行動一輪，這隻怪平均行動幾次（速度比；回合制是 1）。
+    acts: f64,
 }
 
 fn attack_skills(p: &Project, learn: &[SkillLearn], level: u32) -> Vec<(i64, f64)> {
@@ -168,6 +170,8 @@ fn simulate(team: &[Stats], foes: &[FoeStats], seed: u64) -> (f64, f64, f64) {
         let mut hp: Vec<i64> = team.iter().map(|m| m.hp).collect();
         let mut mp: Vec<i64> = team.iter().map(|m| m.mp).collect();
         let mut ehp: Vec<i64> = foes.iter().map(|f| f.hp).collect();
+        // 時間制：速度快的怪一輪可能動兩次，慢的偶爾跳過
+        let mut charge: Vec<f64> = vec![0.0; foes.len()];
         let mut r = 0;
         'fight: while r < MAX_ROUNDS {
             r += 1;
@@ -203,26 +207,32 @@ fn simulate(team: &[Stats], foes: &[FoeStats], seed: u64) -> (f64, f64, f64) {
                 if ehp[k] <= 0 {
                     continue;
                 }
-                let alive: Vec<usize> = (0..team.len()).filter(|&i| hp[i] > 0).collect();
-                if alive.is_empty() {
-                    break;
-                }
-                let (power, all) =
-                    if !foe.skills.is_empty() && rng.chance(crate::battle::ENEMY_SKILL_CHANCE) {
+                charge[k] += foe.acts;
+                while charge[k] >= 1.0 - 1e-9 {
+                    charge[k] -= 1.0;
+                    let alive: Vec<usize> = (0..team.len()).filter(|&i| hp[i] > 0).collect();
+                    if alive.is_empty() {
+                        break;
+                    }
+                    let (power, all) = if !foe.skills.is_empty()
+                        && rng.chance(crate::battle::ENEMY_SKILL_CHANCE)
+                    {
                         let j = ((rng.next_f64() * foe.skills.len() as f64) as usize)
                             .min(foe.skills.len() - 1);
                         foe.skills[j]
                     } else {
                         (1.0, false)
                     };
-                let targets = if all {
-                    alive
-                } else {
-                    let j = ((rng.next_f64() * alive.len() as f64) as usize).min(alive.len() - 1);
-                    vec![alive[j]]
-                };
-                for t in targets {
-                    hp[t] -= damage(&mut rng, foe.atk, power, team[t].def);
+                    let targets = if all {
+                        alive
+                    } else {
+                        let j =
+                            ((rng.next_f64() * alive.len() as f64) as usize).min(alive.len() - 1);
+                        vec![alive[j]]
+                    };
+                    for t in targets {
+                        hp[t] -= damage(&mut rng, foe.atk, power, team[t].def);
+                    }
                 }
             }
             if hp.iter().all(|h| *h <= 0) {
@@ -304,7 +314,14 @@ pub fn report(game: &CompiledGame, levels: &[u32]) -> BalanceReport {
         }
     }
 
+    let time = p.config.battle_mode == Some(rpg_schema::model::BattleMode::Time);
+    let hero_agi = p.config.player.agility.unwrap_or(10).max(1) as f64;
     let foe_stats = |e: &rpg_schema::model::Enemy| FoeStats {
+        acts: if time {
+            e.agility.unwrap_or(10).max(1) as f64 / hero_agi
+        } else {
+            1.0
+        },
         hp: e.hp,
         atk: e.attack,
         def: e.defense,

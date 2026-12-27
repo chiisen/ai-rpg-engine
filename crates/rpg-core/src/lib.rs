@@ -470,6 +470,22 @@ impl Engine {
         }
     }
 
+    /// 隊員的速度（issue #53）：設定值（預設 10）加上等級減一。
+    pub fn member_agility(&self, i: usize) -> i64 {
+        let cfg = &self.game.project.config;
+        let base = match i {
+            0 => cfg.player.agility,
+            _ => self
+                .state
+                .party
+                .get(i - 1)
+                .and_then(|m| cfg.companions.get(&m.id))
+                .and_then(|c| c.agility),
+        }
+        .unwrap_or(10);
+        base + self.member(i).level as i64 - 1
+    }
+
     pub fn member_mut(&mut self, i: usize) -> &mut PlayerState {
         match i {
             0 => &mut self.state.player,
@@ -3095,6 +3111,9 @@ impl Engine {
         let mut b = Battle::new(encounter, &enc, &foes);
         if enc.tactics {
             b = b.with_grid(&enc, self.member_count(), &foes);
+        } else {
+            let mode = enc.battle_mode.or(self.game.project.config.battle_mode);
+            b.time = mode == Some(rpg_schema::model::BattleMode::Time);
         }
         battle::plan_intent(self, &mut b);
         self.mode = Mode::Battle(Box::new(b));

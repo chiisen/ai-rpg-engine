@@ -78,6 +78,9 @@ pub struct ProjectConfig {
     /// 戰鬥畫面視角（v0.10.0，issue #52）：front（預設）或 side。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub battle_view: Option<BattleView>,
+    /// 戰鬥方式（v0.10.0，issue #53）：turn（預設，隊伍選完換怪物）或 time（依速度輪流行動）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battle_mode: Option<BattleMode>,
     /// 共用事件（v0.10.0，issue #46）：可重複呼叫的指令組，用 {"cmd": "call", "event": ID} 執行。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub common_events: BTreeMap<String, CommonEvent>,
@@ -353,6 +356,9 @@ pub struct PlayerInit {
     /// 會的技能與學會的等級，例如 [{"skill": "power_strike", "level": 1}]。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<SkillLearn>,
+    /// 速度（v0.10.0，issue #53）：時間制戰鬥裡越快越常行動；預設 10，每升一級加 1。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agility: Option<i64>,
 }
 
 impl Default for PlayerInit {
@@ -368,6 +374,7 @@ impl Default for PlayerInit {
             items: Vec::new(),
             mp: 0,
             skills: Vec::new(),
+            agility: None,
         }
     }
 }
@@ -408,6 +415,9 @@ pub struct Companion {
     pub defense: i64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<SkillLearn>,
+    /// 速度（見 player 的 agility）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agility: Option<i64>,
 }
 
 /// 隊伍最多幾人（含主角）。
@@ -1759,6 +1769,9 @@ pub struct Enemy {
     /// 戰術戰鬥：普通攻擊的距離，預設 1（相鄰）；2 以上是遠距離攻擊。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<u32>,
+    /// 速度（時間制戰鬥用），預設 10。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agility: Option<i64>,
 }
 
 impl Enemy {
@@ -1886,10 +1899,24 @@ pub struct Encounter {
     /// `#` 岩石、`~` 水（都不能走）、`a` 我方起始位置、`e` 敵方起始位置。不寫就用內建的 10×6 戰場。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub field: Vec<String>,
+    /// 這場的戰鬥方式，沒寫就用 project.json 的 battle_mode（戰術格子戰鬥不受影響）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battle_mode: Option<BattleMode>,
     /// 戰鬥背景（v0.10.0，issue #52）：內建 grass、forest、cave、shore、town，或專案圖片 ID（assets/pictures）。
     /// 不寫就用地圖的 battle_background，再沒有就依地圖地形自動挑。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+}
+
+/// 戰鬥方式。
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BattleMode {
+    /// 回合制：隊伍依序選指令，選完換怪物。
+    #[default]
+    Turn,
+    /// 時間制：每個人依速度累積行動值，滿了就輪到他（敵我交錯）。
+    Time,
 }
 
 /// 戰鬥畫面的視角。

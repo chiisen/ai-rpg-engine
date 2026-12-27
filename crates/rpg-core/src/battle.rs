@@ -27,6 +27,8 @@ pub struct Foe {
     pub drop_rate: f64,
     /// 會用的技能 ID（每回合三成機率改用其中一招，不耗 MP）。
     pub skills: Vec<String>,
+    /// 速度（時間制戰鬥，issue #53）。
+    pub agility: i64,
     /// 身上的狀態異常。
     pub status: Vec<Affliction>,
     /// 預告的下一招。
@@ -128,6 +130,12 @@ pub struct Battle {
     pub fx_seq: u32,
     /// 這回合選了防禦的隊員（位元）。
     guard: u32,
+    /// 時間制戰鬥（issue #53）：每個人的行動值，滿 100 就輪到他。
+    pub time: bool,
+    pub member_ct: Vec<f64>,
+    pub foe_ct: Vec<f64>,
+    /// 時間制：距離上次「回合結束」（中毒、狀態倒數）行動了幾次。
+    acts: u32,
     rewarded: bool,
     /// 戰術格子戰鬥的戰場；None 是一般回合制。
     pub grid: Option<Grid>,
@@ -199,6 +207,7 @@ impl Battle {
                 drop: e.drop.clone(),
                 drop_rate: e.drop_rate.unwrap_or(0.0),
                 skills: e.skills.clone(),
+                agility: e.agility.unwrap_or(10).max(1),
                 status: Vec::new(),
                 intent: None,
             })
@@ -214,6 +223,7 @@ impl Battle {
             .iter()
             .map(|f| format!("{}出現了！", f.name))
             .collect();
+        let enemies_len = enemies.len();
         Battle {
             encounter: encounter.to_string(),
             enemies,
@@ -232,6 +242,10 @@ impl Battle {
             fx: None,
             fx_seq: 0,
             guard: 0,
+            time: false,
+            member_ct: vec![0.0; rpg_schema::model::MAX_PARTY],
+            foe_ct: vec![0.0; enemies_len],
+            acts: 0,
             rewarded: false,
             grid: None,
             cands: Vec::new(),
@@ -768,9 +782,16 @@ fn pick(e: &mut Engine, n: usize) -> usize {
 /// 每隻活著的怪決定下一招並預告（戰鬥開始與每回合結束時）。
 pub(crate) fn plan_intent(e: &mut Engine, b: &mut Battle) {
     for k in 0..b.enemies.len() {
+        plan_one(e, b, k);
+    }
+}
+
+/// 第 k 隻怪的下一招。
+fn plan_one(e: &mut Engine, b: &mut Battle, k: usize) {
+    {
         if b.enemies[k].hp == 0 {
             b.enemies[k].intent = None;
-            continue;
+            return;
         }
         let skills = b.enemies[k].skills.clone();
         let skill = if !skills.is_empty() && e.rng().chance(ENEMY_SKILL_CHANCE) {
@@ -908,31 +929,10 @@ fn enemy_turn(e: &mut Engine, b: &mut Battle) {
         return;
     }
     for k in b.alive_foes() {
-        let alive = e.alive_members();
-        if alive.is_empty() {
+        if e.alive_members().is_empty() {
             break;
         }
-        let st = b.enemies[k].status.clone();
-        let foe = b.enemies[k].name.clone();
-        match blocked(e, &st, &foe) {
-            Some(m) => b.say(m),
-            None if b.grid.is_some() => {
-                let range = foe_range(e, b, k);
-                foe_move(e, b, k, range);
-                let pos = b.grid.as_ref().map(|g| g.foes[k]).unwrap_or_default();
-                let heal = b.enemies[k].intent.as_ref().is_some_and(|i| i.heal);
-                let near: Vec<usize> = alive
-                    .into_iter()
-                    .filter(|&i| b.member_pos(i).is_some_and(|p| dist(p, pos) <= range))
-                    .collect();
-                if heal || !near.is_empty() {
-                    enemy_act(e, b, k, near);
-                } else {
-                    b.say(format!("{foe}靠近了。"));
-                }
-            }
-            None => enemy_act(e, b, k, alive),
-        }
+        foe_step(e, b, k);
     }
     end_round(e, b);
     if e.alive_members().is_empty() {
@@ -948,6 +948,145 @@ fn enemy_turn(e: &mut Engine, b: &mut Battle) {
     }
     plan_intent(e, b);
     b.then(After::Begin);
+}
+
+/// 第 k 隻怪照預告出手（被睡眠、麻痺擋住就跳過）。
+fn foe_step(e: &mut Engine, b: &mut Battle, k: usize) {
+    let alive = e.alive_members();
+    let st = b.enemies[k].status.clone();
+    let foe = b.enemies[k].name.clone();
+    match blocked(e, &st, &foe) {
+        Some(m) => b.say(m),
+        None if b.grid.is_some() => {
+            let range = foe_range(e, b, k);
+            foe_move(e, b, k, range);
+            let pos = b.grid.as_ref().map(|g| g.foes[k]).unwrap_or_default();
+            let heal = b.enemies[k].intent.as_ref().is_some_and(|i| i.heal);
+            let near: Vec<usize> = alive
+                .into_iter()
+                .filter(|&i| b.member_pos(i).is_some_and(|p| dist(p, pos) <= range))
+                .collect();
+            if heal || !near.is_empty() {
+                enemy_act(e, b, k, near);
+            } else {
+                b.say(format!("{foe}靠近了。"));
+            }
+        }
+        None => enemy_act(e, b, k, alive),
+    }
+}
+
+/// 時間制戰鬥：行動值累積到有人滿 100，輪到他（隊員選指令、怪物出手）。
+fn time_next(e: &mut Engine, b: &mut Battle) {
+    if e.alive_members().is_empty() {
+        b.then(After::Lose);
+        return;
+    }
+    if b.alive_foes().is_empty() {
+        b.then(After::Win);
+        return;
+    }
+    // 每個人都行動過一次就算一回合：中毒、狀態倒數
+    let people = (e.alive_members().len() + b.alive_foes().len()) as u32;
+    if b.acts >= people {
+        b.acts = 0;
+        let guard = b.guard;
+        end_round(e, b);
+        b.guard = guard;
+        if e.alive_members().is_empty() {
+            b.then(After::Lose);
+            return;
+        }
+        if b.alive_foes().is_empty() {
+            b.then(After::Win);
+            return;
+        }
+    }
+    let who = time_advance(e, b);
+    b.acts += 1;
+    match who {
+        Turn::Member(i) => {
+            b.guard &= !(1 << i.min(31));
+            start_command(e, b, i);
+        }
+        Turn::Foe(k) => {
+            foe_step(e, b, k);
+            plan_one(e, b, k);
+            if e.alive_members().is_empty() {
+                if e.member_count() > 1 {
+                    b.say("隊伍全滅了……");
+                }
+                b.then(After::Lose);
+            } else if b.alive_foes().is_empty() {
+                b.then(After::Win);
+            } else {
+                b.then(After::NextActor);
+            }
+        }
+    }
+}
+
+/// 時間制：誰的回合。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    Member(usize),
+    Foe(usize),
+}
+
+/// 推進行動值到有人滿 100，扣掉 100 後回傳是誰（同時滿的話速度快的優先，再來隊員優先）。
+fn time_advance(e: &Engine, b: &mut Battle) -> Turn {
+    let mut cands: Vec<(Turn, f64, f64)> = e
+        .alive_members()
+        .into_iter()
+        .map(|i| {
+            (
+                Turn::Member(i),
+                b.member_ct[i],
+                e.member_agility(i).max(1) as f64,
+            )
+        })
+        .chain(b.alive_foes().into_iter().map(|k| {
+            (
+                Turn::Foe(k),
+                b.foe_ct[k],
+                b.enemies[k].agility.max(1) as f64,
+            )
+        }))
+        .collect();
+    if cands.is_empty() {
+        return Turn::Member(0);
+    }
+    let wait = cands
+        .iter()
+        .map(|(_, ct, agi)| ((100.0 - ct) / agi).max(0.0))
+        .fold(f64::INFINITY, f64::min);
+    for c in &mut cands {
+        c.1 += c.2 * wait;
+    }
+    let mut best = 0;
+    for i in 1..cands.len() {
+        let (a, b2) = (&cands[i], &cands[best]);
+        let better = a.1 > b2.1 + 1e-9 || ((a.1 - b2.1).abs() <= 1e-9 && a.2 > b2.2);
+        if better {
+            best = i;
+        }
+    }
+    for (i, &(t, ct, _)) in cands.iter().enumerate() {
+        let v = if i == best { ct - 100.0 } else { ct };
+        match t {
+            Turn::Member(m) => b.member_ct[m] = v,
+            Turn::Foe(k) => b.foe_ct[k] = v,
+        }
+    }
+    cands[best].0
+}
+
+impl Battle {
+    /// 時間制：接下來 n 個行動的順序（畫面顯示用，不改狀態）。
+    pub fn time_order(&self, e: &Engine, n: usize) -> Vec<Turn> {
+        let mut b = self.clone();
+        (0..n).map(|_| time_advance(e, &mut b)).collect()
+    }
 }
 
 /// 戰術戰鬥：第 k 隻怪這回合的出手距離（預告的技能或普通攻擊）。
@@ -1141,6 +1280,10 @@ fn advance(e: &mut Engine, b: &mut Battle) -> Outcome {
         After::Command => {
             b.phase = BattlePhase::Command;
             b.cursor = b.default_command();
+            Outcome::Continue
+        }
+        After::Begin | After::NextActor | After::EnemyTurn if b.time => {
+            time_next(e, b);
             Outcome::Continue
         }
         After::Begin => {
