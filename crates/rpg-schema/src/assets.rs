@@ -116,6 +116,8 @@ pub struct AssetEntry {
 #[derive(Debug, Clone, Serialize)]
 pub struct AssetList {
     pub assets: Vec<AssetEntry>,
+    /// 可以用參數產生的圖（issue #67）：怪物外形與圖塊花紋，寫在 project.json 的 monsters、tile_gen。
+    pub generators: serde_json::Value,
     /// 專案用到、但哪裡都找不到的圖片（遊戲裡會顯示成佔位方塊）。
     pub missing_images: Vec<String>,
 }
@@ -222,6 +224,8 @@ pub fn list_assets(p: &Project, root: Option<&Path>, kind: &str) -> AssetList {
         .map(|(_, n)| n.to_string())
         .chain(proj.iter().map(|(_, n)| n.clone()))
         .chain(p.config.characters.keys().cloned())
+        .chain(p.config.monsters.keys().cloned())
+        .chain(p.config.tile_gen.keys().cloned())
         .collect();
     let has_dirs = |name: &str| {
         DIRS.iter()
@@ -256,6 +260,24 @@ pub fn list_assets(p: &Project, root: Option<&Path>, kind: &str) -> AssetList {
                 source: "character",
                 used,
                 four_directions: Some(true),
+            });
+        }
+    }
+    // 參數產生的怪物與圖塊（issue #67）
+    for (name, cat) in p
+        .config
+        .monsters
+        .keys()
+        .map(|n| (n, "sprite"))
+        .chain(p.config.tile_gen.keys().map(|n| (n, "tile")))
+    {
+        if names.insert(name.clone()) && want(cat) {
+            assets.push(AssetEntry {
+                name: name.clone(),
+                category: cat,
+                source: "generated_image",
+                used: used.contains(name),
+                four_directions: None,
             });
         }
     }
@@ -365,6 +387,18 @@ pub fn list_assets(p: &Project, root: Option<&Path>, kind: &str) -> AssetList {
     AssetList {
         assets,
         missing_images,
+        generators: serde_json::json!({
+            "characters": "project.json 的 characters：髮型、膚色、衣服、顏色、配件（四方向走路圖）",
+            "monsters": {
+                "shape": crate::spritegen::MONSTER_SHAPES,
+                "fields": "color #RRGGBB（身體）、color2（花瓣、翅膀、虹膜，可省略）",
+            },
+            "tile_gen": {
+                "pattern": crate::spritegen::TILE_PATTERNS,
+                "fields": "color #RRGGBB、color2（縫隙、紋路，可省略）；在 tiles 宣告同名圖塊才能放進地圖",
+            },
+            "bake_image": "產生的圖可以用 MCP 的 bake_image 存成專案 PNG 再手改（PNG 優先）",
+        }),
     }
 }
 

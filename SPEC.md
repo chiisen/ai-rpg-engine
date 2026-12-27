@@ -983,3 +983,10 @@ cargo test --workspace
 - 粒子位置由 `rpg_schema::effects` 的純函式算，播放器與 MCP 共用；`render_preview` 給 `effect` 參數就把特效畫成 1～12 張畫格。
 - 效能：CI 壓力地圖同時播 200 顆粒子的特效（`RPG_FX_STRESS`）。範例：戰吼用金色光環。
 
+## 用參數產生怪物圖與圖塊（issue #67）
+
+- `project.json` 的 `monsters`：圖片名稱 → `{shape（slime／bat／skeleton／ghost／plant／eye）, color, color2}`，怪物的 `sprite` 寫圖片名稱。
+- `tile_gen`：圖片名稱 → `{pattern（floor／wall／roof／grass／water／wood／sand）, color, color2}`；在 `tiles` 宣告同名圖塊（例如 `{"blue_floor": {}}`、牆寫 `walkable: false`）就能放進地圖。
+- 產生 32×32 的圖（`rpg_schema::spritegen`，純函式），播放器、MCP 預覽共用；專案有同名 PNG 時以 PNG 為準。
+- MCP：`list_assets` 多了 `generators`（可用的外形與花紋），產生的圖 source 是 `generated_image`；`bake_image` 把產生的圖存成專案 PNG 方便手改。範例：頭目戰的巨大食人花用參數產生（紫色花身、紅色花瓣）。
+

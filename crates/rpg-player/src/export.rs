@@ -226,7 +226,11 @@ pub fn export(
             continue;
         }
         let (base, _) = rpg_schema::charagen::CharFacing::split(&name);
-        if p.config.characters.contains_key(&name) || p.config.characters.contains_key(base) {
+        if p.config.characters.contains_key(&name)
+            || p.config.characters.contains_key(base)
+            || p.config.monsters.contains_key(&name)
+            || p.config.tile_gen.contains_key(&name)
+        {
             generated.push(name);
         } else if crate::assets::is_builtin(&name) {
             builtin.push(name);

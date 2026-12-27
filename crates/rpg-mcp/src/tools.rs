@@ -1,4 +1,4 @@
-//! MCP 工具：init_project、get_summary、read_entry、find_references、apply_changes、rename_id、list_assets、
+//! MCP 工具：init_project、get_summary、read_entry、find_references、apply_changes、rename_id、list_assets、bake_image、
 //! undo、list_history、render_preview、generate_map、balance_report、replay_report、fuzz、coverage、validate、simulate、export_game、get_schema、launch_preview。
 
 use std::path::PathBuf;
@@ -214,6 +214,17 @@ struct FuzzArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct BakeArgs {
+    project_dir: String,
+    /// project.json 的 monsters 或 tile_gen 裡的名稱。
+    name: String,
+    /// 已經有同名 PNG 時覆蓋，預設 false。
+    #[serde(default)]
+    overwrite: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct UndoArgs {
     project_dir: String,
     /// 退回幾步，預設 1。
@@ -276,6 +287,11 @@ pub fn list() -> Vec<Value> {
             "name": "list_assets",
             "description": "列出可以用的圖片、音效和音樂：名稱、類別、來源（built_in 內建、project 專案 PNG、character 參數角色、generated 程式產生、project_file 專案 assets/audio 的 ogg／wav 音檔）、是否已使用、角色圖是否有四方向；另外列出專案用到卻找不到的圖片。音檔類別：music（地圖 music 用到）、ambient（地圖 ambient 環境音）、audio（其他，可當 sound 指令的音效）。寫 sprite、圖塊或音樂名稱前先查這裡。",
             "inputSchema": schema::<AssetArgs>(),
+        }),
+        json!({
+            "name": "bake_image",
+            "description": "把 project.json 的 monsters 或 tile_gen 用參數產生的圖存成專案 PNG（怪物放 assets/sprites，圖塊放 assets/tiles），之後可以手改；同名 PNG 會優先於參數。回傳存檔位置和圖片。",
+            "inputSchema": schema::<BakeArgs>(),
         }),
         json!({
             "name": "undo",
@@ -413,6 +429,48 @@ pub fn call(state: &mut State, name: &str, args: Value) -> Result<Value, Value> 
             }
             let l = rpg_schema::assets::list_assets(&p, dir.parent(), kind);
             Ok(serde_json::to_value(l).unwrap_or_default())
+        }
+        "bake_image" => {
+            let a: BakeArgs = parse(args)?;
+            let (dir, p) = load(&a.project_dir)?;
+            let c = &p.config;
+            let sub = if c.monsters.contains_key(&a.name) {
+                "sprites"
+            } else if c.tile_gen.contains_key(&a.name) {
+                "tiles"
+            } else {
+                return Err(json!({"error": format!("monsters 和 tile_gen 裡都沒有 {}", a.name)}));
+            };
+            let rgba = rpg_schema::spritegen::generated_rgba(&c.monsters, &c.tile_gen, &a.name)
+                .unwrap_or_default();
+            let s = rpg_schema::spritegen::SIZE;
+            let img = image::RgbaImage::from_raw(s, s, rgba)
+                .ok_or_else(|| json!({"error": "產生圖片失敗"}))?;
+            let mut png = Vec::new();
+            image::DynamicImage::ImageRgba8(img)
+                .write_to(
+                    &mut std::io::Cursor::new(&mut png),
+                    image::ImageOutputFormat::Png,
+                )
+                .map_err(|e| json!({"error": format!("PNG 編碼失敗：{e}")}))?;
+            let root = dir
+                .parent()
+                .ok_or_else(|| json!({"error": "找不到專案根目錄"}))?;
+            let out = root.join("assets").join(sub);
+            let path = out.join(format!("{}.png", a.name));
+            if path.exists() && !a.overwrite {
+                return Err(
+                    json!({"error": format!("{} 已經存在；要覆蓋請加 overwrite: true", path.display())}),
+                );
+            }
+            std::fs::create_dir_all(&out)
+                .and_then(|_| std::fs::write(&path, &png))
+                .map_err(|e| json!({"error": format!("寫入失敗：{e}")}))?;
+            Ok(json!({
+                "saved": path.display().to_string(),
+                "note": "PNG 會優先於參數；想回到參數產生就刪掉這個 PNG",
+                IMAGE_KEY: rpg_schema::b64::encode(&png),
+            }))
         }
         "undo" => {
             let a: UndoArgs = parse(args)?;

@@ -234,6 +234,9 @@ pub struct Assets {
     pub smooth: bool,
     /// project.json 的 characters：用參數產生的角色。
     characters: HashMap<String, rpg_schema::model::CharacterSpec>,
+    /// project.json 的 monsters、tile_gen。
+    gen_monsters: std::collections::BTreeMap<String, rpg_schema::spritegen::MonsterSpec>,
+    gen_tiles: std::collections::BTreeMap<String, rpg_schema::spritegen::TileGenSpec>,
     cache: HashMap<String, Sprite>,
     /// 這張地圖期間用過的圖（換地圖時沒用過的會被移除）。
     touched: std::collections::HashSet<String>,
@@ -251,6 +254,8 @@ impl Assets {
             embedded: HashMap::new(),
             smooth: true,
             characters: HashMap::new(),
+            gen_monsters: Default::default(),
+            gen_tiles: Default::default(),
             cache: HashMap::new(),
             touched: Default::default(),
             evicted: 0,
@@ -264,6 +269,8 @@ impl Assets {
             embedded: HashMap::new(),
             smooth: true,
             characters: HashMap::new(),
+            gen_monsters: Default::default(),
+            gen_tiles: Default::default(),
             cache: HashMap::new(),
             touched: Default::default(),
             evicted: 0,
@@ -286,6 +293,15 @@ impl Assets {
             any = true;
         }
         if any {
+            self.cache.clear();
+        }
+    }
+
+    /// 換上專案的參數怪物與圖塊（issue #67）；有變才清快取。
+    pub fn set_generated(&mut self, c: &rpg_schema::model::ProjectConfig) {
+        if c.monsters != self.gen_monsters || c.tile_gen != self.gen_tiles {
+            self.gen_monsters = c.monsters.clone();
+            self.gen_tiles = c.tile_gen.clone();
             self.cache.clear();
         }
     }
@@ -407,6 +423,18 @@ impl Assets {
                     return s;
                 }
             }
+        }
+        // 用參數產生的怪物與圖塊（issue #67）
+        if let Some(bytes) =
+            rpg_schema::spritegen::generated_rgba(&self.gen_monsters, &self.gen_tiles, name)
+        {
+            let s = rpg_schema::spritegen::SIZE as u16;
+            let img = Image {
+                bytes,
+                width: s,
+                height: s,
+            };
+            return Sprite::Texture(make_texture(img, self.smooth), vec2(s as f32, s as f32));
         }
         // 用參數產生的角色、內建角色：走路圖
         {

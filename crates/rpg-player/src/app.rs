@@ -1193,6 +1193,7 @@ impl App {
                 self.warm_font_cache_with(&p);
             }
             self.assets.set_characters(&p.config.characters);
+            self.assets.set_generated(&p.config);
             self.assets.set_tile_size(p.config.tile_size());
             if let Some(e) = &mut self.engine {
                 e.reload(compile(&p));
@@ -6349,6 +6350,7 @@ pub async fn run(source: Source) {
     }
     if let Some(p) = &project {
         assets.set_characters(&p.config.characters);
+        assets.set_generated(&p.config);
         assets.set_tile_size(p.config.tile_size());
     }
 

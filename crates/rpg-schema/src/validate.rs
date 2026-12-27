@@ -245,6 +245,31 @@ impl<'a> Validator<'a> {
     fn check_config(&mut self) {
         self.check_ui();
         self.check_common_events();
+        let gen_colors: Vec<(String, Option<String>)> = self
+            .p
+            .config
+            .monsters
+            .iter()
+            .flat_map(|(n, m)| {
+                [
+                    (format!("project.monsters.{n}.color"), Some(m.color.clone())),
+                    (format!("project.monsters.{n}.color2"), m.color2.clone()),
+                ]
+            })
+            .chain(self.p.config.tile_gen.iter().flat_map(|(n, t)| {
+                [
+                    (format!("project.tile_gen.{n}.color"), Some(t.color.clone())),
+                    (format!("project.tile_gen.{n}.color2"), t.color2.clone()),
+                ]
+            }))
+            .collect();
+        for (path, c) in gen_colors {
+            if let Some(c) = c {
+                if crate::effects::parse_color(&c).is_none() {
+                    self.err("invalid_value", path, format!("顏色 {c} 要寫成 #RRGGBB"));
+                }
+            }
+        }
         let effects = self.p.config.effects.clone();
         for (name, fx) in &effects {
             let base = format!("project.effects.{name}");

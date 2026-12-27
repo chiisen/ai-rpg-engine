@@ -163,6 +163,13 @@ impl Loader<'_> {
             }
         }
         let chars = &self.project.config.characters;
+        let c = &self.project.config;
+        if let Some(px) = rpg_schema::spritegen::generated_rgba(&c.monsters, &c.tile_gen, name) {
+            let s = rpg_schema::spritegen::SIZE;
+            if let Some(i) = RgbaImage::from_raw(s, s, px) {
+                return i;
+            }
+        }
         if self.tile_size >= 32 && !chars.contains_key(name) {
             if let Some((_, bytes)) = BUILTIN32.iter().find(|(n, _)| *n == name) {
                 if let Ok(i) = image::load_from_memory(bytes) {

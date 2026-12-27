@@ -53,6 +53,14 @@ pub struct ProjectConfig {
     /// 並自動有 _up、_down、_left、_right 四個方向。專案 assets 裡有同名 PNG 時以 PNG 為準。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub characters: BTreeMap<String, CharacterSpec>,
+    /// 用參數產生的怪物圖（issue #67）：鍵是圖片名稱（怪物的 sprite 寫這個），
+    /// shape：slime、bat、skeleton、ghost、plant、eye，加 color（與 color2）。專案有同名 PNG 時以 PNG 為準。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub monsters: BTreeMap<String, crate::spritegen::MonsterSpec>,
+    /// 用參數產生的圖塊圖（issue #67）：鍵是圖片名稱，pattern：floor、wall、roof、grass、water、wood、sand，
+    /// 加 color（與 color2）。在 tiles 宣告同名圖塊（例如 {"blue_floor": {}}）就能放進地圖。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tile_gen: BTreeMap<String, crate::spritegen::TileGenSpec>,
     /// 用參數產生的音效。鍵是音效名稱；用內建事件名稱（cursor、confirm、chest、door、encounter、hit、hurt、
     /// victory、defeat、level_up、buy、heal、save、quest、error）就會取代內建音效，其他名稱給 sound 指令用。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

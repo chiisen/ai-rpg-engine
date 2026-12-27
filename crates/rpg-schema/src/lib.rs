@@ -23,6 +23,7 @@ pub mod project;
 pub mod refs;
 pub mod rename;
 pub mod richtext;
+pub mod spritegen;
 pub mod synth;
 pub mod table;
 pub mod tactics;
