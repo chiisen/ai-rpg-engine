@@ -74,6 +74,9 @@ pub struct ProjectConfig {
     /// 全滅時（issue #58）：rescue（預設，救回起點、金錢減半）或 game_over（遊戲結束畫面，可讀檔或回標題）。
     #[serde(default, skip_serializing_if = "DefeatRule::is_rescue")]
     pub on_defeat: DefeatRule,
+    /// 自訂技能特效（issue #66）：名稱 → 粒子參數，技能的 effect 寫這個名稱。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub effects: BTreeMap<String, crate::effects::EffectSpec>,
     /// 製作人員名單（結局捲動、匯出時寫進素材作者檔）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub credits: Vec<String>,
@@ -2060,7 +2063,8 @@ pub struct Skill {
     pub all: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
-    /// 戰鬥特效：fire、ice、thunder、poison、heal、slash。不寫就依名稱與種類自動選。
+    /// 戰鬥特效：內建 fire、ice、thunder、poison、heal、slash，或 project.json 的 effects 裡的名稱。
+    /// 不寫就依名稱與種類自動選。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effect: Option<String>,
     /// 打中時附加的狀態異常：poison、paralysis、sleep（kind=status 一定要寫）。

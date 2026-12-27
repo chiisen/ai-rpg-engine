@@ -118,8 +118,15 @@ struct AssetArgs {
 #[serde(deny_unknown_fields)]
 struct PreviewArgs {
     project_dir: String,
-    /// 地圖 ID。
-    map: String,
+    /// 地圖 ID（和 effect 二選一）。
+    #[serde(default)]
+    map: Option<String>,
+    /// 特效名稱（project.json 的 effects）：畫成幾張畫格給你檢查（issue #66）。
+    #[serde(default)]
+    effect: Option<String>,
+    /// 特效要畫幾格，1～12，預設 6。
+    #[serde(default)]
+    frames: Option<u32>,
     /// 畫格線，預設 true。
     #[serde(default)]
     grid: Option<bool>,
@@ -282,7 +289,7 @@ pub fn list() -> Vec<Value> {
         }),
         json!({
             "name": "render_preview",
-            "description": "把一張地圖畫成 PNG 圖片回傳（不用開視窗），含座標、格線、出生點與遇敵區標記；也會存一份到專案根目錄 export/preview/<地圖>.png。改完地圖後用它檢查排版。",
+            "description": "把一張地圖畫成 PNG 圖片回傳（不用開視窗），含座標、格線、出生點與遇敵區標記；也會存一份到專案根目錄 export/preview/<地圖>.png。改完地圖後用它檢查排版。給 effect（project.json 的 effects 名稱）就改成把技能特效畫成幾張畫格，檢查顏色、範圍、動法。",
             "inputSchema": schema::<PreviewArgs>(),
         }),
         json!({
@@ -423,16 +430,34 @@ pub fn call(state: &mut State, name: &str, args: Value) -> Result<Value, Value> 
         "render_preview" => {
             let a: PreviewArgs = parse(args)?;
             let (dir, p) = load(&a.project_dir)?;
+            if let Some(name) = &a.effect {
+                let Some(spec) = p.config.effects.get(name) else {
+                    return Err(
+                        json!({"error": format!("project.json 的 effects 裡沒有 {name}"),
+                        "effects": p.config.effects.keys().collect::<Vec<_>>()}),
+                    );
+                };
+                let (png, notes) = crate::preview::render_effect(spec, a.frames.unwrap_or(6))
+                    .map_err(|e| json!({"error": e}))?;
+                return Ok(json!({
+                    "effect": name,
+                    "notes": notes,
+                    IMAGE_KEY: rpg_schema::b64::encode(&png),
+                }));
+            }
+            let Some(map) = a.map.clone() else {
+                return Err(json!({"error": "要給 map（地圖 ID）或 effect（特效名稱）"}));
+            };
             let opt = crate::preview::Options {
                 grid: a.grid.unwrap_or(true),
                 markers: a.markers.unwrap_or(true),
             };
-            let (png, notes) = crate::preview::render_map(&p, dir.parent(), &a.map, &opt)
+            let (png, notes) = crate::preview::render_map(&p, dir.parent(), &map, &opt)
                 .map_err(|e| json!({"error": e}))?;
             let mut saved = None;
             if let Some(root) = dir.parent() {
                 let out = root.join("export").join("preview");
-                let path = out.join(format!("{}.png", a.map));
+                let path = out.join(format!("{map}.png"));
                 if std::fs::create_dir_all(&out)
                     .and_then(|_| std::fs::write(&path, &png))
                     .is_ok()
@@ -441,7 +466,7 @@ pub fn call(state: &mut State, name: &str, args: Value) -> Result<Value, Value> 
                 }
             }
             Ok(json!({
-                "map": a.map,
+                "map": map,
                 "notes": notes,
                 "saved": saved,
                 IMAGE_KEY: rpg_schema::b64::encode(&png),

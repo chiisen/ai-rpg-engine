@@ -1,6 +1,9 @@
 {
   "title": "史萊姆討伐",
   "credits": ["企劃、地圖與劇本：AI RPG Engine 範例專案"],
+  "effects": {
+    "war_cry_fx": { "color": "#ffcc33", "color2": "#ff6633", "count": 5, "shape": "ring", "motion": "burst", "seconds": 0.9, "spread": 110, "sound": "level_up" }
+  },
   "tile_size": 32,
   "start": { "map": "village_01" },
   "player": {

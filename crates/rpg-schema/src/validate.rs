@@ -245,6 +245,31 @@ impl<'a> Validator<'a> {
     fn check_config(&mut self) {
         self.check_ui();
         self.check_common_events();
+        let effects = self.p.config.effects.clone();
+        for (name, fx) in &effects {
+            let base = format!("project.effects.{name}");
+            for (field, c) in [("color", Some(&fx.color)), ("color2", fx.color2.as_ref())] {
+                if let Some(c) = c {
+                    if crate::effects::parse_color(c).is_none() {
+                        self.err(
+                            "invalid_value",
+                            format!("{base}.{field}"),
+                            format!("顏色 {c} 要寫成 #RRGGBB"),
+                        );
+                    }
+                }
+            }
+            if fx
+                .count
+                .is_some_and(|n| n == 0 || n > crate::effects::MAX_PARTICLES)
+            {
+                self.err(
+                    "invalid_value",
+                    format!("{base}.count"),
+                    format!("粒子數量要在 1 到 {} 之間", crate::effects::MAX_PARTICLES),
+                );
+            }
+        }
         if let Some(col) = self
             .p
             .config
@@ -1524,6 +1549,26 @@ impl<'a> Validator<'a> {
         for sk in skills {
             let base = format!("data/skills.{}", sk.id);
             self.check_id(&sk.id, &base);
+            if let Some(fx) = &sk.effect {
+                let builtin = ["fire", "ice", "thunder", "poison", "heal", "slash"];
+                if !builtin.contains(&fx.as_str()) && !self.p.config.effects.contains_key(fx) {
+                    let hint = suggest(
+                        fx,
+                        builtin
+                            .iter()
+                            .copied()
+                            .chain(self.p.config.effects.keys().map(String::as_str)),
+                    );
+                    self.report.error(
+                        Issue::new(
+                            "unknown_ref",
+                            format!("{base}.effect"),
+                            format!("找不到特效 {fx}：內建 fire、ice、thunder、poison、heal、slash，或寫在 project.json 的 effects"),
+                        )
+                        .hint(hint),
+                    );
+                }
+            }
             if sk.mp < 0 {
                 self.err("invalid_value", format!("{base}.mp"), "mp 不能是負數");
             }

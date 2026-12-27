@@ -12,6 +12,7 @@ pub mod autotile;
 pub mod b64;
 pub mod charagen;
 pub mod compile;
+pub mod effects;
 pub mod hero_sheet;
 pub mod i18n;
 pub mod issue;

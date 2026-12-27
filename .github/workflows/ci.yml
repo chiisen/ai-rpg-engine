@@ -182,10 +182,11 @@ jobs:
         run: |
           xvfb-run -s "-screen 0 1920x1080x24" ./target/release/rpg-player /tmp/perf_game
           python3 tools/check_perf.py perf_font.json 字型壓力
-      - name: 壓力地圖（64×48、60 個 NPC）自動遊玩
+      - name: 壓力地圖（64×48、60 個 NPC，同時播 200 顆粒子的特效）自動遊玩
         env:
           RPG_NO_AUDIO: "1"
           RPG_AUTOPLAY: "2400"
+          RPG_FX_STRESS: "1"
           RPG_PERF_OUT: perf_stress.json
         run: |
           ./target/release/rpg-player stress /tmp/stress

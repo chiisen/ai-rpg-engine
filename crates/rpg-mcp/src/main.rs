@@ -55,6 +55,7 @@ pub const INSTRUCTIONS: &str = "\
 - 標題與結局：project.json 的 \"title_screen\": {\"background\": 圖片ID, \"subtitle\": 副標題, \"color\": \"#RRGGBB\", \"hide_characters\": true}、\"credits\": [製作人員名單]、\"on_defeat\": \"rescue\"（預設，救回起點）或 \"game_over\"（遊戲結束畫面）；標題音樂寫 music 的 title。指令 {\"cmd\": \"ending\", \"lines\": [結語]} 播製作人員名單後回標題（匯出時附素材作者檔）。
 - 音檔：ogg 或 wav 放專案 assets/audio，地圖 music、sound 指令直接寫檔名（不含副檔名）就播音檔，沒有音檔才用參數產生；地圖 \"ambient\": 檔名 是環境音（風聲、雨聲），和背景音樂分開循環。匯出只帶用到的音檔。
 - 衝刺：玩家按住 Shift 或手把衝刺鍵會走快一點；室內或劇情場景不想讓人衝刺就在地圖寫 \"no_dash\": true。
+- 技能特效：project.json 的 \"effects\": {名稱: {\"color\": \"#RRGGBB\", \"color2\", \"count\": 1～200, \"shape\": circle|square|spark|ring, \"motion\": burst|rise|fall|converge|spiral, \"seconds\", \"size\", \"spread\", \"flash\": true, \"sound\": 音效名稱}}，技能的 effect 寫名稱；改完用 render_preview 的 effect 參數看畫格。
 - 隊伍：project.json 的 companions 定義夥伴，指令 join_party／leave_party 加入或離開（最多 4 人）。
 - 同一批 changes 裡的順序不重要，引擎驗證的是合併後的結果。
 - 不確定欄位時用 get_schema 取得該種類的 JSON Schema。";

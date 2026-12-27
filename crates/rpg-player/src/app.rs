@@ -2227,6 +2227,15 @@ impl App {
                         self.fx = Some((f.clone(), self.time));
                     }
                 }
+                // 自訂特效的音效（issue #66）
+                if let Some(snd) =
+                    b.fx.as_ref()
+                        .filter(|_| self.fx.as_ref().is_some_and(|x| x.1 == self.time))
+                        .and_then(|f| e.game.project.config.effects.get(&f.style))
+                        .and_then(|s| s.sound.clone())
+                {
+                    e.sounds.push(snd);
+                }
             } else {
                 self.fx_seen = 0;
             }
@@ -2517,6 +2526,7 @@ impl App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         self.font_stress();
+        self.fx_stress();
         if self.perf.show {
             let lines = self.perf.panel_lines();
             let h = 12.0 + lines.len() as f32 * 15.0;
@@ -4128,18 +4138,81 @@ impl App {
         );
     }
 
-    /// 技能特效（0.7 秒）：依種類畫在敵人或隊員那一列上。
+    /// 畫一個資料化的特效（issue #66）：中心 (x, y)，sc 是大小倍率。
+    fn draw_custom_fx(
+        &self,
+        spec: &rpg_schema::effects::EffectSpec,
+        t: f32,
+        x: f32,
+        y: f32,
+        sc: f32,
+    ) {
+        use rpg_schema::effects::ParticleShape;
+        let u = &self.ui;
+        let fa = spec.flash_alpha(t);
+        if fa > 0.0 {
+            u.rect(0.0, 0.0, VW, VH, Color::new(1.0, 1.0, 1.0, fa));
+        }
+        for p in spec.particles(t, sc) {
+            let c = Color::new(p.rgba[0], p.rgba[1], p.rgba[2], p.rgba[3]);
+            let (px, py) = (x + p.x, y + p.y);
+            match p.shape {
+                ParticleShape::Circle => u.circle(px, py, p.size, c),
+                ParticleShape::Square => {
+                    u.rect(px - p.size, py - p.size, p.size * 2.0, p.size * 2.0, c)
+                }
+                ParticleShape::Spark => {
+                    let (dx, dy) = (p.angle.cos() * p.size, p.angle.sin() * p.size);
+                    u.line(px - dx, py - dy, px + dx, py + dy, 2.0, c)
+                }
+                ParticleShape::Ring => {
+                    let n = 24;
+                    for i in 0..n {
+                        let a0 = i as f32 / n as f32 * std::f32::consts::TAU;
+                        let a1 = (i + 1) as f32 / n as f32 * std::f32::consts::TAU;
+                        u.line(
+                            x + a0.cos() * p.size,
+                            y + a0.sin() * p.size * 0.7,
+                            x + a1.cos() * p.size,
+                            y + a1.sin() * p.size * 0.7,
+                            2.0,
+                            c,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// 效能測試用：環境變數 RPG_FX_STRESS 有設定時，每幀在畫面中央播 200 顆粒子的特效。
+    fn fx_stress(&self) {
+        if std::env::var_os("RPG_FX_STRESS").is_none() {
+            return;
+        }
+        let spec: rpg_schema::effects::EffectSpec = serde_json::from_str(
+            r##"{"color":"#ff8800","color2":"#66ccff","count":200,"shape":"spark","motion":"spiral","seconds":1.5,"spread":160}"##,
+        )
+        .expect("固定的特效參數");
+        self.draw_custom_fx(&spec, self.time % spec.seconds(), VW / 2.0, VH / 2.0, 1.0);
+    }
+
+    /// 技能特效（內建 0.7 秒，自訂的照參數）：依種類畫在敵人或隊員那一列上。
     fn draw_skill_fx(&mut self) {
-        const DUR: f32 = 0.7;
         let Some((fx, t0)) = &self.fx else {
             return;
         };
+        let custom = self
+            .project
+            .as_ref()
+            .and_then(|p| p.config.effects.get(&fx.style))
+            .cloned();
+        let dur = custom.as_ref().map(|c| c.seconds()).unwrap_or(0.7);
         let t = self.time - t0;
-        if t > DUR {
+        if t > dur {
             self.fx = None;
             return;
         }
-        let k = t / DUR;
+        let k = t / dur;
         let u = &self.ui;
         let (nf, grid) = match self.engine.as_ref().map(|e| &e.mode) {
             Some(Mode::Battle(b)) => (b.enemies.len(), b.grid.clone()),
@@ -4181,6 +4254,12 @@ impl App {
                 .collect()
         };
         let fade = 1.0 - k;
+        if let Some(spec) = &custom {
+            for (x, y, sc) in targets {
+                self.draw_custom_fx(spec, t, x, y, sc);
+            }
+            return;
+        }
         for (x, y, sc) in targets {
             match fx.style.as_str() {
                 "fire" => {

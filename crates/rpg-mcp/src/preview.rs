@@ -555,9 +555,125 @@ pub fn render_map(
     Ok((png, notes))
 }
 
+/// 把資料化特效（issue #66）畫成幾張畫格，左右排成一張 PNG。每格 200×150，深色背景，
+/// 中間的灰框是敵人的位置。回傳 PNG 和說明。
+pub fn render_effect(
+    spec: &rpg_schema::effects::EffectSpec,
+    frames: u32,
+) -> Result<(Vec<u8>, Vec<String>), String> {
+    use rpg_schema::effects::ParticleShape;
+    const W: u32 = 200;
+    const H: u32 = 150;
+    let frames = frames.clamp(1, 12);
+    let mut img = RgbaImage::from_pixel(W * frames, H, Rgba([24, 24, 36, 255]));
+    let blend = |img: &mut RgbaImage, x: i64, y: i64, c: [f32; 4]| {
+        if x < 0 || y < 0 || x >= img.width() as i64 || y >= img.height() as i64 {
+            return;
+        }
+        let p = img.get_pixel_mut(x as u32, y as u32);
+        let a = c[3].clamp(0.0, 1.0);
+        for i in 0..3 {
+            p.0[i] = (p.0[i] as f32 * (1.0 - a) + c[i] * 255.0 * a) as u8;
+        }
+    };
+    let dur = spec.seconds();
+    let mut notes = Vec::new();
+    for f in 0..frames {
+        let t = dur * (f as f32 + 0.5) / frames as f32;
+        let (ox, oy) = ((f * W) as f32 + W as f32 / 2.0, H as f32 / 2.0 + 10.0);
+        // 敵人位置（64×64 的灰框）與畫格分隔線
+        for i in 0..64 {
+            for (x, y) in [
+                (ox - 32.0 + i as f32, oy - 32.0),
+                (ox - 32.0 + i as f32, oy + 31.0),
+                (ox - 32.0, oy - 32.0 + i as f32),
+                (ox + 31.0, oy - 32.0 + i as f32),
+            ] {
+                blend(&mut img, x as i64, y as i64, [0.5, 0.5, 0.55, 0.6]);
+            }
+        }
+        for y in 0..H {
+            blend(&mut img, (f * W) as i64, y as i64, [0.4, 0.4, 0.5, 1.0]);
+        }
+        let fa = spec.flash_alpha(t);
+        if fa > 0.0 {
+            for y in 0..H {
+                for x in 0..W {
+                    blend(&mut img, (f * W + x) as i64, y as i64, [1.0, 1.0, 1.0, fa]);
+                }
+            }
+        }
+        for p in spec.particles(t, 0.5) {
+            let (cx, cy) = (ox + p.x, oy + p.y);
+            match p.shape {
+                ParticleShape::Circle | ParticleShape::Square => {
+                    let r = p.size.max(1.0);
+                    for dy in -(r as i64)..=(r as i64) {
+                        for dx in -(r as i64)..=(r as i64) {
+                            let inside = p.shape == ParticleShape::Square
+                                || ((dx * dx + dy * dy) as f32) <= r * r;
+                            if inside {
+                                blend(&mut img, cx as i64 + dx, cy as i64 + dy, p.rgba);
+                            }
+                        }
+                    }
+                }
+                ParticleShape::Spark => {
+                    let (dx, dy) = (p.angle.cos() * p.size, p.angle.sin() * p.size);
+                    for s in 0..=20 {
+                        let k = s as f32 / 20.0 * 2.0 - 1.0;
+                        blend(&mut img, (cx + dx * k) as i64, (cy + dy * k) as i64, p.rgba);
+                    }
+                }
+                ParticleShape::Ring => {
+                    for s in 0..96 {
+                        let a = s as f32 / 96.0 * std::f32::consts::TAU;
+                        blend(
+                            &mut img,
+                            (ox + a.cos() * p.size) as i64,
+                            (oy + a.sin() * p.size * 0.7) as i64,
+                            p.rgba,
+                        );
+                    }
+                }
+            }
+        }
+        notes.push(format!("第 {} 格：{:.2} 秒", f + 1, t));
+    }
+    notes.insert(
+        0,
+        format!(
+            "特效全長 {:.2} 秒、{} 顆粒子，由左到右 {frames} 格，灰框是敵人（縮小一半）",
+            dur,
+            spec.count()
+        ),
+    );
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(
+            &mut std::io::Cursor::new(&mut png),
+            image::ImageOutputFormat::Png,
+        )
+        .map_err(|e| format!("PNG 編碼失敗：{e}"))?;
+    Ok((png, notes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effect_frames_render() {
+        let p = rpg_schema::template_project(None);
+        let spec = &p.config.effects["war_cry_fx"];
+        let (png, notes) = render_effect(spec, 6).unwrap();
+        let img = image::load_from_memory(&png).unwrap();
+        assert_eq!((img.width(), img.height()), (1200, 150));
+        assert_eq!(notes.len(), 7);
+        if let Ok(dir) = std::env::var("RPG_PREVIEW_OUT") {
+            std::fs::write(std::path::Path::new(&dir).join("effect.png"), &png).unwrap();
+        }
+    }
     use rpg_schema::template_project;
 
     #[test]

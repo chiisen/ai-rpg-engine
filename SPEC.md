@@ -976,3 +976,10 @@ cargo test --workspace
 - `export --target windows|linux|macos|web`（`--web` 等於 `--target web`），預設是這台電腦的平台。要匯出其他平台，播放器旁邊要有 `players/<平台>/rpg-player`（Windows 是 `rpg-player.exe`），從該平台的 Release zip 拿。MCP `export_game` 同樣支援四個目標。
 - Release 多了 Linux（x64）與 macOS（Apple 晶片與 Intel 通用執行檔，沒有簽章，第一次要按右鍵「打開」）的 zip。CI 在 macOS 上編譯、驗證、試玩、匯出範例。
 - Android：評估見 docs/android.md，實作在 #83。
+
+## 資料化的技能特效（issue #66）
+
+- `project.json` 的 `effects`：名稱 → `{color, color2, count（1～200）, shape（circle／square／spark／ring）, motion（burst／rise／fall／converge／spiral）, seconds（0.2～3）, size, spread, flash, sound}`。技能的 `effect` 寫內建六種或這裡的名稱，驗證會擋找不到的名稱與錯的顏色。
+- 粒子位置由 `rpg_schema::effects` 的純函式算，播放器與 MCP 共用；`render_preview` 給 `effect` 參數就把特效畫成 1～12 張畫格。
+- 效能：CI 壓力地圖同時播 200 顆粒子的特效（`RPG_FX_STRESS`）。範例：戰吼用金色光環。
+
