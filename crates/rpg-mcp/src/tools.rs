@@ -991,6 +991,15 @@ fn read_entry(p: &Project, kind: Kind, id: Option<&str>) -> Result<Value, Value>
             let id = need_id()?;
             serde_json::to_value(p.skills.get(id).ok_or_else(|| not_found(id))?)
         }
+        Kind::CommonEvent => match id {
+            Some(id) => serde_json::to_value(
+                p.config
+                    .common_events
+                    .get(id)
+                    .ok_or_else(|| not_found(id))?,
+            ),
+            None => serde_json::to_value(&p.config.common_events),
+        },
     };
     v.map_err(|e| json!({"error": e.to_string()}))
 }

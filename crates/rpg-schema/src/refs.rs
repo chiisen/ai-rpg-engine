@@ -95,6 +95,9 @@ pub fn defined_as(p: &Project, id: &str) -> Vec<&'static str> {
     if p.config.companions.contains_key(id) {
         v.push("companion");
     }
+    if p.config.common_events.contains_key(id) {
+        v.push("common_event");
+    }
     let npc_or_gate = p.maps.values().any(|m| {
         m.legend.values().any(|e| match e {
             crate::model::LegendEntry::Block(crate::model::Block::Npc(n)) => n.npc == id,

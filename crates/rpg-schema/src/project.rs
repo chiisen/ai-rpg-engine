@@ -304,6 +304,7 @@ impl Project {
                         self.config.ui = Default::default();
                         true
                     }
+                    Kind::CommonEvent => self.config.common_events.remove(&id).is_some(),
                     Kind::Map => self.maps.remove(&id).is_some(),
                     Kind::Dialogue => self.dialogues.remove(&id).is_some(),
                     Kind::Quest => self.quests.remove(&id).is_some(),
@@ -344,6 +345,19 @@ impl Project {
                     Kind::Ui => {
                         self.config.ui = serde_json::from_value(data).map_err(parse_err)?;
                         Ok(vec!["ui".into()])
+                    }
+                    Kind::CommonEvent => {
+                        let Some(id) = c.id.clone() else {
+                            return Err(Issue::new(
+                                "change_shape",
+                                at,
+                                "common_event 的 upsert 要寫 id",
+                            ));
+                        };
+                        let x: crate::model::CommonEvent =
+                            serde_json::from_value(data).map_err(parse_err)?;
+                        self.config.common_events.insert(id.clone(), x);
+                        Ok(vec![format!("common_event:{id}")])
                     }
                     Kind::Locale => {
                         let lang = c.id.clone().ok_or_else(|| {
@@ -581,6 +595,8 @@ pub enum Kind {
     Locale,
     /// 介面外觀（project.json 的 ui）：只換這一段，不用重送整份 project（v0.8.8）。
     Ui,
+    /// 共用事件（project.json 的 common_events）：id 是事件 ID，data 是 {steps, auto_when}（v0.10.0）。
+    CommonEvent,
 }
 
 impl Kind {
@@ -596,6 +612,7 @@ impl Kind {
             Kind::Skill => "skill",
             Kind::Locale => "locale",
             Kind::Ui => "ui",
+            Kind::CommonEvent => "common_event",
         }
     }
 }
@@ -627,6 +644,7 @@ pub fn schema_for_kind(kind: Kind) -> Value {
         Kind::Skill => schemars::schema_for!(Skill),
         Kind::Locale => schemars::schema_for!(BTreeMap<String, String>),
         Kind::Ui => schemars::schema_for!(crate::model::UiConfig),
+        Kind::CommonEvent => schemars::schema_for!(crate::model::CommonEvent),
     };
     serde_json::to_value(s).unwrap_or(Value::Null)
 }

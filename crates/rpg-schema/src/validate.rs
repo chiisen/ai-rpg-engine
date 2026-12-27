@@ -140,6 +140,71 @@ impl<'a> Validator<'a> {
     }
 
     /// 介面設定（v0.8.8）：顏色格式與數值範圍。
+    /// 共用事件：ID、指令、自動條件，以及互相呼叫的無限迴圈。
+    fn check_common_events(&mut self) {
+        let events = self.p.config.common_events.clone();
+        for (id, ce) in &events {
+            let base = format!("project.common_events.{id}");
+            self.check_id(id, &base);
+            self.check_steps(&ce.steps, &format!("{base}.steps"));
+            if let Some(w) = &ce.auto_when {
+                self.check_condition(w, &format!("{base}.auto_when"));
+            }
+        }
+        // 找環：A 呼叫 B、B 又呼叫 A
+        fn calls(steps: &[Step], out: &mut Vec<String>) {
+            for s in steps {
+                match s {
+                    Step::Call { event } => out.push(event.clone()),
+                    Step::If {
+                        then, otherwise, ..
+                    }
+                    | Step::Random {
+                        then, otherwise, ..
+                    } => {
+                        calls(then, out);
+                        calls(otherwise, out);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let graph: BTreeMap<String, Vec<String>> = events
+            .iter()
+            .map(|(id, ce)| {
+                let mut v = Vec::new();
+                calls(&ce.steps, &mut v);
+                (id.clone(), v)
+            })
+            .collect();
+        for start in graph.keys() {
+            let mut stack = vec![(start.clone(), vec![start.clone()])];
+            let mut seen = BTreeSet::new();
+            while let Some((at, path)) = stack.pop() {
+                for next in graph.get(&at).into_iter().flatten() {
+                    if next == start {
+                        let mut chain = path.clone();
+                        chain.push(next.clone());
+                        self.report.error(
+                            Issue::new(
+                                "call_loop",
+                                format!("project.common_events.{start}"),
+                                format!("共用事件會無限互相呼叫：{}", chain.join(" → ")),
+                            )
+                            .hint("把其中一個 call 改成條件成立才呼叫（if），或拆掉這個環"),
+                        );
+                        return;
+                    }
+                    if seen.insert(next.clone()) {
+                        let mut p = path.clone();
+                        p.push(next.clone());
+                        stack.push((next.clone(), p));
+                    }
+                }
+            }
+        }
+    }
+
     fn check_ui(&mut self) {
         let ui = self.p.config.ui.clone();
         for (k, v) in ui.colors.entries() {
@@ -178,6 +243,7 @@ impl<'a> Validator<'a> {
 
     fn check_config(&mut self) {
         self.check_ui();
+        self.check_common_events();
         let c = &self.p.config;
         if let Some(t) = c.tile_size {
             if !crate::model::TILE_SIZES.contains(&t) {
@@ -740,6 +806,16 @@ impl<'a> Validator<'a> {
                 Step::SetFlag { flag, .. } => {
                     if flag.is_empty() {
                         self.err("invalid_value", sp, "flag 不能是空字串");
+                    }
+                }
+                Step::Call { event } => {
+                    if !self.p.config.common_events.contains_key(event) {
+                        self.missing(
+                            "共用事件",
+                            event,
+                            &sp,
+                            self.p.config.common_events.keys().map(String::as_str),
+                        );
                     }
                 }
                 Step::SetVar { var, .. } => {

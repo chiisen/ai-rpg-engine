@@ -5,6 +5,6 @@
     ["enc_forest_slimes", ["slime_green", "slime_green"], true],
     ["enc_forest_deep", ["stump"], true],
     ["enc_forest_mix", ["stump", "slime_green"], true],
-    ["enc_training", ["slime_green", "stump"], true, true, ["..T.......", ".a....#.e.", ".a..T...e.", "...~~.T...", "........#e", "....T....."], [{"cmd": "set_var", "var": "practice_wins", "op": "add", "value": 1}]]
+    ["enc_training", ["slime_green", "stump"], true, true, ["..T.......", ".a....#.e.", ".a..T...e.", "...~~.T...", "........#e", "....T....."], [{"cmd": "set_var", "var": "practice_wins", "op": "add", "value": 1}, {"cmd": "call", "event": "practice_reward"}]]
   ]
 }

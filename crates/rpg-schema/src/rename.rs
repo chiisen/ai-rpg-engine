@@ -110,7 +110,14 @@ pub fn rename_id(
             renamed_keys.push(format!("{col}.{old_id}"));
         }
     }
-    for col in ["tiles", "characters", "music", "sounds", "companions"] {
+    for col in [
+        "tiles",
+        "characters",
+        "music",
+        "sounds",
+        "companions",
+        "common_events",
+    ] {
         let slot = tree.get_mut("project").and_then(|v| v.get_mut(col));
         if slot.is_some_and(|v| rename_key(v, old_id, new_id)) {
             renamed_keys.push(format!("project.{col}.{old_id}"));

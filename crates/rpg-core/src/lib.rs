@@ -1527,7 +1527,6 @@ impl Engine {
 
     // ───────────────────────── 指令執行 ─────────────────────────
 
-    /// 在探索模式下依序執行佇列，直到遇到會停下來的指令（對話、戰鬥）。
     /// 執行一串指令（共用事件、測試與除錯用），跟 NPC 的腳本一樣排進佇列。
     pub fn run_script(&mut self, steps: Vec<Step>) {
         for st in steps {
@@ -1536,11 +1535,20 @@ impl Engine {
         self.pump();
     }
 
+    /// 在探索模式下依序執行佇列，直到遇到會停下來的指令（對話、戰鬥）。
     fn pump(&mut self) {
+        // 保險：共用事件互相呼叫之類的無限迴圈，跑太多步就整個丟掉（驗證會先擋）
+        let mut budget = 10_000u32;
         while matches!(self.mode, Mode::Explore) {
             let Some(a) = self.queue.pop_front() else {
                 break;
             };
+            budget -= 1;
+            if budget == 0 {
+                self.queue.clear();
+                self.toast("指令太多，可能有無限迴圈，已停止。");
+                break;
+            }
             self.run_action(a);
         }
     }
@@ -1570,7 +1578,7 @@ impl Engine {
         }
     }
 
-    /// 把目前地圖上條件成立、還沒播過的過場排進佇列。
+    /// 把目前地圖上條件成立、還沒播過的過場排進佇列；共用事件的 auto_when 成立也一起執行。
     fn queue_cutscenes(&mut self) {
         let Some(m) = self.game.project.maps.get(&self.state.map) else {
             return;
@@ -1578,6 +1586,18 @@ impl Engine {
         let list = m.cutscenes.clone();
         let map = self.state.map.clone();
         let mut steps = Vec::new();
+        let autos: Vec<Vec<Step>> = self
+            .game
+            .project
+            .config
+            .common_events
+            .values()
+            .filter(|c| c.auto_when.as_ref().is_some_and(|w| self.check(w)))
+            .map(|c| c.steps.clone())
+            .collect();
+        for a in autos {
+            steps.extend(a);
+        }
         for c in list {
             let key = format!("cutscene:{map}:{}", c.id);
             if c.once && self.used(&key) {
@@ -1727,6 +1747,13 @@ impl Engine {
                     VarOp::Sub => now.saturating_sub(value),
                 };
                 self.state.flags.insert(var, FlagValue::Int(v));
+            }
+            Step::Call { event } => {
+                if let Some(c) = self.game.project.config.common_events.get(&event) {
+                    for st in c.steps.clone().into_iter().rev() {
+                        self.queue.push_front(Action::Step(st));
+                    }
+                }
             }
             Step::Random {
                 chance,

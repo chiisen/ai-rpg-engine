@@ -24,6 +24,16 @@
       "skills": [{ "skill": "fire" }, { "skill": "heal" }, { "skill": "sleep" }, { "skill": "heal_all", "level": 3 }]
     }
   },
+  "common_events": {
+    "practice_reward": {
+      "steps": [
+        { "cmd": "if", "when": { "var": "practice_wins", "equals": 3 }, "then": [
+          { "cmd": "give_item", "item": "ether" },
+          { "cmd": "toast", "text": "衛兵隊長：「打贏三場了，這瓶魔力水送你。」" }
+        ] }
+      ]
+    }
+  },
   "characters": {
     "npc_captain": { "skin": "tan", "hair": "helmet", "hair_color": "black", "outfit": "armor", "outfit_color": "red", "accessory": "cape" }
   }

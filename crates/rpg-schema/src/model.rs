@@ -75,6 +75,18 @@ pub struct ProjectConfig {
     /// 介面外觀（v0.8.8，issue #41）：顏色、字級、對話框與狀態框的位置。
     #[serde(default, skip_serializing_if = "UiConfig::is_default")]
     pub ui: UiConfig,
+    /// 共用事件（v0.10.0，issue #46）：可重複呼叫的指令組，用 {"cmd": "call", "event": ID} 執行。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub common_events: BTreeMap<String, CommonEvent>,
+}
+
+/// 共用事件：一組指令。auto_when 有寫時，每次進入地圖（包含開新遊戲、讀檔後）條件成立就自動執行。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CommonEvent {
+    pub steps: Vec<Step>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_when: Option<Condition>,
 }
 
 /// 介面外觀設定。都可省略，沒寫就用預設。
@@ -667,6 +679,10 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "VarOp::is_set")]
         op: VarOp,
         value: i64,
+    },
+    /// 執行共用事件（project.json 的 common_events）。
+    Call {
+        event: String,
     },
     /// 隨機分支：chance（0～1）的機率執行 then，否則執行 else。
     Random {

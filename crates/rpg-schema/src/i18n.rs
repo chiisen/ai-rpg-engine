@@ -137,6 +137,8 @@ pub const ENGINE_EN: &[(&str, &str)] = &[
     ("{}使用了{}，{}解除了。", "{} used {}. Cured {}."),
     ("{}使用了{}，回復 {}，{}解除了。", "{} used {}. Restored {}, cured {}."),
     ("{}使用了{}。", "{} used {}."),
+    // 變數與共用事件（v0.10.0，issue #45、#46）
+    ("指令太多，可能有無限迴圈，已停止。", "Too many commands; this may be an endless loop, so it was stopped."),
     // 戰術格子戰鬥（v0.9.0，issue #43）
     ("旁邊沒有敵人，先移動到敵人旁邊。", "No enemy is next to you. Move beside one first."),
     ("距離內沒有敵人。", "No enemy is in range."),
@@ -576,7 +578,7 @@ pub fn display_strings(p: &Project) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let tree = serde_json::json!({
         "project": p.config, "maps": p.maps, "dialogues": p.dialogues, "quests": p.quests,
-        "items": p.items, "enemies": p.enemies, "skills": p.skills,
+        "items": p.items, "enemies": p.enemies, "skills": p.skills, "encounters": p.encounters,
     });
     walk(&tree, None, false, &mut out);
     out

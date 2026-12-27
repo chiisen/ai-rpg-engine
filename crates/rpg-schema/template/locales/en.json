@@ -80,6 +80,7 @@
   "衛兵隊長": "Guard Captain",
   "要不要跟史萊姆和食人花練習一場？": "Want a practice match against slimes and a man-eating flower?",
   "你已經在這裡打贏 {var:practice_wins} 場了。": "You've won {var:practice_wins} practice matches here.",
-  "【引擎導覽】數值變數：遇敵組合的 on_win 用 set_var 加一，對話用 {var:名稱} 顯示，NPC 的 talk 用 var 和 at_least 換台詞。": "[Engine Tour] Variables: the encounter's on_win adds one with set_var, dialogue shows it with {var:name}, and the NPC's talk switches lines with var and at_least.",
-  "還要再練一場嗎？": "Another round?"
+  "還要再練一場嗎？": "Another round?",
+  "【引擎導覽】數值變數：遇敵組合的 on_win 用 set_var 加一，對話用 {var:名稱} 顯示，NPC 的 talk 用 var 和 at_least 換台詞。\n打贏三場會呼叫共用事件 practice_reward（call 指令）送你一瓶魔力水。": "[Engine Tour] Variables: the encounter's on_win adds one with set_var, dialogue shows it with {var:name}, and the NPC's talk switches lines with var and at_least.\nWin three and the common event practice_reward (the call command) gives you an Ether.",
+  "衛兵隊長：「打贏三場了，這瓶魔力水送你。」": "Guard Captain: \"Three wins! Take this Ether.\""
 }
