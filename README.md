@@ -8,7 +8,7 @@
 
 **▶ Play the sample game in your browser: https://chiisen.github.io/ai-rpg-engine/** (arrow keys or mouse clicks to move, Space to talk, Esc for the menu, F5 to save in the browser; rebuilt automatically on every push to main).
 
-**⬇ Download the Windows and web builds: [Releases](https://github.com/chiisen/ai-rpg-engine/releases/latest)** (the quick-start guide inside is in Traditional Chinese).
+**⬇ Download the Windows, Linux, macOS and web builds: [Releases](https://github.com/chiisen/ai-rpg-engine/releases/latest)** (the quick-start guide inside is in Traditional Chinese).
 
 An **AI-first** 2D RPG engine and MCP server, written in Rust.
 
@@ -132,7 +132,7 @@ Describe characters and music with parameters in `project.json`, and the player 
 | `diagnose` | Run every check at once and auto-fix data problems (undoable) |
 | `validate` | Validate the whole project |
 | `simulate` | Play headlessly to the goal and explain where it got stuck |
-| `export_game` | Export a Windows or web build to share |
+| `export_game` | Export a Windows, Linux, macOS or web build to share |
 | `get_schema` | JSON Schema of one entry type |
 | `launch_preview` | Open the game window |
 
@@ -149,6 +149,7 @@ Describe characters and music with parameters in `project.json`, and the player 
 .\rpg-player.exe replay .\debug_report_1798254482.json   # replay an F12 snapshot
 .\rpg-player.exe export D:\games\my_rpg D:\release\my_rpg            # Windows build
 .\rpg-player.exe export D:\games\my_rpg D:\release\my_rpg_web --web  # web build
+.\rpg-player.exe export D:\games\my_rpg D:\release\my_rpg_mac --target macos  # needs players\macos\rpg-player from the macOS zip
 ```
 
 Custom images go in `assets\sprites\{name}.png` or `assets\tiles\{name}.png` at the project root and override the built-in ones. A missing image is drawn as a colored placeholder with its initials, so a game is playable without any art.
@@ -203,7 +204,7 @@ The rpg MCP server already describes its tools to the agent, so this is optional
 
 ## Releases
 
-Bump the version in `Cargo.toml`, push to main, then run Actions → Release with the version (for example `v0.8.3`). CI builds the Windows and web packages (`tools/package_release.sh`) and creates a GitHub Release with the same tag; notes come from `docs/releases/<version>.md`, or the recent commit log if that file is missing.
+Bump the version in `Cargo.toml`, push to main, then run Actions → Release with the version (for example `v0.8.3`). CI builds the Windows, Linux, macOS (universal, unsigned) and web packages (`tools/package_release.sh`) and creates a GitHub Release with the same tag; notes come from `docs/releases/<version>.md`, or the recent commit log if that file is missing.
 
 ## Web auto-deploy
 

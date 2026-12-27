@@ -57,12 +57,56 @@ fn web_source() -> Option<PathBuf> {
         .find(|d| d.join("rpg-player.wasm").is_file())
 }
 
+/// 匯出目標（issue #63）：windows、linux、macos 或 web。
+pub const TARGETS: &[&str] = &["windows", "linux", "macos", "web"];
+
+/// 這台電腦的作業系統對應的匯出目標。
+pub fn host_target() -> &'static str {
+    if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    }
+}
+
+/// 匯出用的播放器執行檔：目標和這台電腦一樣就用自己，否則找旁邊的 players/<目標>/。
+fn player_for(target: &str) -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("找不到 rpg-player 執行檔：{e}"))?;
+    if target == host_target() {
+        return Ok(exe);
+    }
+    let name = if target == "windows" {
+        "rpg-player.exe"
+    } else {
+        "rpg-player"
+    };
+    let dir = exe.parent().unwrap_or(Path::new("."));
+    [dir.join("players").join(target), dir.join("..").join("players").join(target)]
+        .into_iter()
+        .map(|d| d.join(name))
+        .find(|p| p.is_file())
+        .ok_or_else(|| {
+            format!(
+                "這台電腦是 {}，要匯出 {target} 版需要 rpg-player 旁邊有 players/{target}/{name}（從該平台的 Release zip 拿），或直接在 {target} 上匯出",
+                host_target()
+            )
+        })
+}
+
 pub fn export(
     game_data: &Path,
     p: &Project,
     out: &Path,
-    web: bool,
+    target: &str,
 ) -> Result<ExportReport, String> {
+    if !TARGETS.contains(&target) {
+        return Err(format!(
+            "匯出目標只能是 windows、linux、macos 或 web，收到 {target}"
+        ));
+    }
+    let web = target == "web";
     std::fs::create_dir_all(out).map_err(|e| format!("建立 {} 失敗：{e}", out.display()))?;
     let images = project_images(game_data, p);
     let mut files = Vec::new();
@@ -148,7 +192,7 @@ pub fn export(
             write(name, &bytes)?;
         }
     } else {
-        let exe = std::env::current_exe().map_err(|e| format!("找不到 rpg-player 執行檔：{e}"))?;
+        let exe = player_for(target)?;
         let name = exe
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -161,8 +205,15 @@ pub fn export(
             let _ =
                 std::fs::set_permissions(out.join(&name), std::fs::Permissions::from_mode(0o755));
         }
+        let how = match target {
+            "macos" => format!(
+                "在 Finder 對 {name} 按右鍵選「打開」（第一次會問要不要開啟，沒有簽章的程式都會這樣）；或在終端機執行 ./{name}。"
+            ),
+            "linux" => format!("在終端機執行 ./{name}（需要能顯示視窗的桌面環境）。"),
+            _ => format!("雙擊 {name} 開始玩。"),
+        };
         let readme = format!(
-            "{}\r\n\r\n雙擊 {name} 開始玩。\r\n操作：方向鍵／WASD 或滑鼠點擊移動，Space／Enter 調查與確認，Esc 選單，Tab 系統選單（存檔、音效），F5 存檔，F9 讀檔。\r\n\r\n用 AI RPG Engine 製作。\r\n",
+            "{}\r\n\r\n{how}\r\n操作：方向鍵／WASD 或滑鼠點擊移動，Space／Enter 調查與確認，Esc 選單，Tab 系統選單（存檔、音效），F5 存檔，F9 讀檔。\r\n\r\n用 AI RPG Engine 製作。\r\n",
             p.config.title
         );
         write("遊戲說明.txt", readme.as_bytes())?;
@@ -189,7 +240,7 @@ pub fn export(
         }
     }
     Ok(ExportReport {
-        target: if web { "web" } else { "windows" }.into(),
+        target: target.into(),
         out_dir: out.display().to_string(),
         files,
         images_included: images.into_keys().collect(),

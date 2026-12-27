@@ -1,7 +1,7 @@
 //! 手把（issue #62）：Xbox／PlayStation 手把的方向、確認、取消、選單與衝刺。
 //!
-//! Windows 版用 gilrs（XInput 等）；網頁版用瀏覽器的 Gamepad API（web/index.html 的
-//! `rpg_gamepad` 外掛）。Linux 與 macOS 目前沒有手把。
+//! Windows 與 macOS 版用 gilrs；網頁版用瀏覽器的 Gamepad API（web/index.html 的
+//! `rpg_gamepad` 外掛）。Linux 目前沒有手把（gilrs 在 Linux 要 libudev）。
 //! 按鍵位置：A／✕ 確認、B／○ 取消、Start／Options 系統選單、X／□ 或 RB／R1 按住衝刺，
 //! 十字鍵或左類比移動。
 
@@ -19,7 +19,7 @@ extern "C" {
 
 #[derive(Default)]
 pub struct Gamepad {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     gilrs: Option<gilrs::Gilrs>,
     now: u32,
     prev: u32,
@@ -28,7 +28,7 @@ pub struct Gamepad {
 impl Gamepad {
     pub fn new() -> Self {
         Gamepad {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             gilrs: gilrs::Gilrs::new().ok(),
             ..Default::default()
         }
@@ -49,7 +49,7 @@ impl Gamepad {
         unsafe { rpg_gamepad_state() }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     fn read(&mut self) -> u32 {
         use gilrs::{Axis, Button};
         let Some(g) = &mut self.gilrs else {
@@ -81,7 +81,7 @@ impl Gamepad {
         bits
     }
 
-    #[cfg(not(any(windows, target_arch = "wasm32")))]
+    #[cfg(not(any(windows, target_os = "macos", target_arch = "wasm32")))]
     fn read(&mut self) -> u32 {
         0
     }

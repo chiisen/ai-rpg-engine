@@ -8,7 +8,7 @@
 
 **▶ 在瀏覽器直接試玩範例遊戲：https://chiisen.github.io/ai-rpg-engine/**（方向鍵或滑鼠點擊移動、Space 對話、Esc 選單、F5 存檔在瀏覽器裡；每次推 main 自動更新）
 
-**⬇ 下載 Windows 版與網頁版：[Releases](https://github.com/chiisen/ai-rpg-engine/releases/latest)**（解壓縮後看「快速開始.txt」）
+**⬇ 下載 Windows、Linux、macOS 與網頁版：[Releases](https://github.com/chiisen/ai-rpg-engine/releases/latest)**（解壓縮後看「快速開始.txt」）
 
 AI 優先（AI-first）的 2D RPG 製作引擎與 MCP Server，以 Rust 撰寫。
 
@@ -122,7 +122,7 @@ AI 每次寫入，開著的遊戲視窗會自動熱重載；有錯誤時不會�
 | `diagnose` | 總檢查：所有檢查一次跑完，資料問題自動修（可 undo） |
 | `validate` | 全專案驗證 |
 | `simulate` | AI 自動試玩，確認能不能破關；卡住時說明卡在哪裡 |
-| `export_game` | 一鍵匯出 Windows 或網頁版資料夾，給別人玩 |
+| `export_game` | 一鍵匯出 Windows、Linux、macOS 或網頁版資料夾，給別人玩 |
 | `get_schema` | 取得某種條目的 JSON Schema |
 | `launch_preview` | 開啟遊戲視窗試玩 |
 
@@ -139,6 +139,7 @@ AI 每次寫入，開著的遊戲視窗會自動熱重載；有錯誤時不會�
 .\rpg-player.exe replay .\debug_report_1798254482.json   # 重播 F12 除錯快照
 .\rpg-player.exe export D:\games\my_rpg D:\release\my_rpg        # 匯出 Windows 版
 .\rpg-player.exe export D:\games\my_rpg D:\release\my_rpg_web --web  # 匯出網頁版
+.\rpg-player.exe export D:\games\my_rpg D:\release\my_rpg_mac --target macos  # 匯出 macOS 版（要把 macOS zip 的 rpg-player 放到 players\macos\）
 ```
 
 自訂圖片放在專案根目錄的 `assets\sprites\{名稱}.png` 或 `assets\tiles\{名稱}.png`（建議 16×16），會覆蓋內建圖。找不到圖時會自動畫一個帶名稱縮寫的彩色方塊，所以沒有美術也能玩。

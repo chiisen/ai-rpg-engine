@@ -970,3 +970,9 @@ cargo test --workspace
 - 衝刺：按住 Shift 或手把衝刺鍵，走一格的時間從 0.13 秒變 0.07 秒。地圖 `no_dash: true` 禁止衝刺。
 - 接上手把時畫面下方提示改成手把按鍵；按鍵說明列出手把按鍵。
 
+
+## 多平台匯出（issue #63）
+
+- `export --target windows|linux|macos|web`（`--web` 等於 `--target web`），預設是這台電腦的平台。要匯出其他平台，播放器旁邊要有 `players/<平台>/rpg-player`（Windows 是 `rpg-player.exe`），從該平台的 Release zip 拿。MCP `export_game` 同樣支援四個目標。
+- Release 多了 Linux（x64）與 macOS（Apple 晶片與 Intel 通用執行檔，沒有簽章，第一次要按右鍵「打開」）的 zip。CI 在 macOS 上編譯、驗證、試玩、匯出範例。
+- Android：評估見 docs/android.md，實作在 #83。

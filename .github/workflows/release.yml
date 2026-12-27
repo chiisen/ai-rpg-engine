@@ -1,7 +1,8 @@
 name: Release
 
 # 手動觸發：Actions → Release → Run workflow，填版本（例如 v0.8.3）。
-# 編譯 Windows 版與網頁版，打包成兩個 zip，建立 GitHub Release（標籤同版本）。
+# 編譯 Windows、Linux、macOS 與網頁版，打包成 zip，建立 GitHub Release（標籤同版本）。
+# macOS 版在 macOS 機器上編成通用執行檔（Apple 晶片與 Intel 都能跑，沒有簽章）。
 on:
   workflow_dispatch:
     inputs:
@@ -13,8 +14,33 @@ permissions:
   contents: write
 
 jobs:
+  macos:
+    name: 編譯 macOS 版
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: 編譯兩種晶片再合成通用執行檔
+        run: |
+          cargo build --release -p rpg-player -p rpg-mcp --target aarch64-apple-darwin
+          cargo build --release -p rpg-player -p rpg-mcp --target x86_64-apple-darwin
+          mkdir -p mac_bin
+          for b in rpg-player rpg-mcp; do
+            lipo -create -output "mac_bin/$b" \
+              "target/aarch64-apple-darwin/release/$b" "target/x86_64-apple-darwin/release/$b"
+          done
+          ./mac_bin/rpg-player verify crates/rpg-schema/template | tail -1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-bin
+          path: mac_bin/
+
   release:
     name: 編譯、打包、建立 Release
+    needs: macos
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ inputs.version }}
@@ -33,12 +59,16 @@ jobs:
         with:
           targets: x86_64-pc-windows-gnu, wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - name: 編譯（本機版用來產生範例專案、Windows 版、網頁版）
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-bin
+          path: mac_bin
+      - name: 編譯（Linux 版也用來產生範例專案、Windows 版、網頁版）
         run: |
-          cargo build --release -p rpg-player
+          cargo build --release -p rpg-player -p rpg-mcp
           cargo build --release -p rpg-player -p rpg-mcp --target x86_64-pc-windows-gnu
           tools/build_web.sh
-      - name: 打包兩個 zip
+      - name: 打包 zip
         run: tools/package_release.sh "$VERSION" release_out
       - name: 建立 Release
         env:

@@ -84,6 +84,24 @@ jobs:
         with:
           path: site
 
+  macos:
+    name: macOS 版編譯與試跑
+    needs: changes
+    if: needs.changes.outputs.engine == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: 編譯播放器與 MCP
+        run: cargo build --release -p rpg-player -p rpg-mcp
+      - name: 範例專案：驗證與自動試玩（確認執行檔能跑）
+        run: |
+          ./target/release/rpg-player new /tmp/mac_game
+          ./target/release/rpg-player verify /tmp/mac_game/game_data | tail -1
+          ./target/release/rpg-player simulate /tmp/mac_game/game_data | tail -3
+          ./target/release/rpg-player export /tmp/mac_game/game_data /tmp/mac_export | tail -1
+
   pages:
     name: 部署網頁版到 GitHub Pages
     needs: [changes, wasm]
@@ -192,7 +210,7 @@ jobs:
 
   report:
     name: 回報結果（失敗開 issue、恢復時關閉）
-    needs: [check, wasm, changes, perf, pages]
+    needs: [check, wasm, changes, perf, pages, macos]
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:

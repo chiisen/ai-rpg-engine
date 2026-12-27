@@ -21,6 +21,6 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std", "o
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 notify = "6"
 
-# 手把（issue #62）：Windows 用 XInput 等；網頁版用瀏覽器的 Gamepad API
-[target.'cfg(windows)'.dependencies]
+# 手把（issue #62）：Windows 與 macOS 用 gilrs；網頁版用瀏覽器的 Gamepad API
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 gilrs = "0.11"

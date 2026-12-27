@@ -62,7 +62,8 @@ struct SimArgs {
 #[serde(deny_unknown_fields)]
 struct ExportArgs {
     project_dir: String,
-    /// windows（預設，執行檔 + game.json）或 web（瀏覽器版，含 serve.bat）。
+    /// windows、linux、macos（預設是 rpg-mcp 所在的平台，執行檔 + game.json）或 web（瀏覽器版，含 serve.bat）。
+    /// 和 rpg-mcp 所在電腦不同的平台要有 players/<平台>/ 播放器。
     #[serde(default)]
     target: Option<String>,
     /// 輸出資料夾，預設是專案根目錄下的 export/windows 或 export/web。
@@ -326,7 +327,7 @@ pub fn list() -> Vec<Value> {
         }),
         json!({
             "name": "export_game",
-            "description": "一鍵匯出可以直接發給別人玩的資料夾：windows（rpg-player.exe + game.json）或 web（瀏覽器版）。只打包遊戲用到的圖片，專案自己的圖片會放進 game.json。回傳寫了哪些檔，以及 images_missing（找不到圖、會顯示成佔位方塊的名稱）。",
+            "description": "一鍵匯出可以直接發給別人玩的資料夾：windows（rpg-player.exe + game.json）、linux、macos 或 web（瀏覽器版）。只打包遊戲用到的圖片，專案自己的圖片會放進 game.json。回傳寫了哪些檔，以及 images_missing（找不到圖、會顯示成佔位方塊的名稱）。",
             "inputSchema": schema::<ExportArgs>(),
         }),
         json!({
@@ -1134,9 +1135,18 @@ fn player_path() -> PathBuf {
 
 fn export_game(a: &ExportArgs) -> Result<Value, Value> {
     let (dir, _) = load(&a.project_dir)?;
-    let target = a.target.as_deref().unwrap_or("windows");
-    if target != "windows" && target != "web" {
-        return Err(json!({"error": format!("target 只能是 windows 或 web，收到 {target}")}));
+    let host = if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    };
+    let target = a.target.as_deref().unwrap_or(host);
+    if !["windows", "linux", "macos", "web"].contains(&target) {
+        return Err(
+            json!({"error": format!("target 只能是 windows、linux、macos 或 web，收到 {target}")}),
+        );
     }
     let out = match &a.out_dir {
         Some(o) => PathBuf::from(o),
@@ -1149,9 +1159,7 @@ fn export_game(a: &ExportArgs) -> Result<Value, Value> {
     };
     let mut cmd = Command::new(player_path());
     cmd.arg("export").arg(&dir).arg(&out);
-    if target == "web" {
-        cmd.arg("--web");
-    }
+    cmd.arg("--target").arg(target);
     let output = cmd
         .stdin(Stdio::null())
         .output()

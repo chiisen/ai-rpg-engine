@@ -6,7 +6,7 @@
 //! rpg-player new <目錄>                    在 <目錄>/game_data 產生範例專案
 //! rpg-player pack <game_data> [-o game.json] 打包成單一檔（WASM 與發行版載入用）
 //! rpg-player simulate <game_data> [目標]     自動試玩（目標：all_quests、quest:ID、item:ID、map:ID）
-//! rpg-player export <game_data> <輸出資料夾> [--web]  匯出成可以直接發給別人玩的資料夾
+//! rpg-player export <game_data> <輸出資料夾> [--web | --target windows|linux|macos|web]  匯出成可以直接發給別人玩的資料夾
 //! rpg-player replay <debug_report.json> [步數]  載入 F12 除錯快照並重播
 //! rpg-player coverage <game_data>          主線試玩＋亂按的覆蓋率
 //! rpg-player stress <目錄>                   產生壓力測試專案（大地圖、很多 NPC）
@@ -71,7 +71,7 @@ fn main() {
                  rpg-player new <目錄>                     產生範例專案到 <目錄>/game_data\n  \
                  rpg-player pack <game_data> [-o game.json] 打包成單一檔\n  \
                  rpg-player simulate <game_data> [目標]    自動試玩，目標預設完成所有任務\n  \
-                 rpg-player export <game_data> <資料夾> [--web] 匯出成可發佈的遊戲資料夾\n  \
+                 rpg-player export <game_data> <資料夾> [--web | --target windows|linux|macos] 匯出成可發佈的遊戲資料夾\n  \
                  rpg-player replay <快照檔> [步數]         載入 F12 除錯快照並重播\n  \
                  rpg-player fuzz <game_data> [--seconds N] 亂按測試，抓當機與狀態錯誤\n\n\
                  遊戲中：方向鍵／WASD 移動，Space／Enter／Z 確認，Esc／X 取消與選單，F5 存檔，F9 讀檔，\
@@ -81,9 +81,24 @@ fn main() {
         Some("export") => {
             let dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("game_data"));
             let dir = find_game_data(&dir).unwrap_or(dir);
-            let web = args.iter().any(|a| a == "--web");
-            let Some(out) = args.iter().skip(2).find(|a| !a.starts_with("--")) else {
-                eprintln!("用法：rpg-player export <game_data> <輸出資料夾> [--web]");
+            let target = if args.iter().any(|a| a == "--web") {
+                "web".to_string()
+            } else {
+                args.iter()
+                    .position(|a| a == "--target")
+                    .and_then(|i| args.get(i + 1).cloned())
+                    .unwrap_or_else(|| export::host_target().to_string())
+            };
+            let target_value = args
+                .iter()
+                .position(|a| a == "--target")
+                .and_then(|i| args.get(i + 1));
+            let Some(out) = args
+                .iter()
+                .skip(2)
+                .find(|a| !a.starts_with("--") && Some(*a) != target_value)
+            else {
+                eprintln!("用法：rpg-player export <game_data> <輸出資料夾> [--web | --target windows|linux|macos|web]");
                 std::process::exit(2);
             };
             let p = match Project::load_dir(&dir) {
@@ -102,7 +117,7 @@ fn main() {
                 eprintln!("驗證失敗，不匯出。");
                 std::process::exit(1);
             }
-            match export::export(&dir, &p, Path::new(out), web) {
+            match export::export(&dir, &p, Path::new(out), &target) {
                 Ok(rep) => {
                     println!("{}", serde_json::to_string_pretty(&rep).unwrap_or_default());
                     eprintln!("已匯出到 {out}");
