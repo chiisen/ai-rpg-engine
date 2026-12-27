@@ -44,7 +44,7 @@ jobs:
     name: 編譯、打包、建立 Release
     needs: macos
     # macOS 失敗或被取消也照樣發 Windows、Linux、網頁版（package_release.sh 沒有 mac_bin 就不打 macOS 包）
-    if: ${{ !cancelled() }}
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ inputs.version }}
