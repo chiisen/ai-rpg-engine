@@ -76,6 +76,8 @@
     <button id="zip">下載 zip</button>
     <button id="open">載入本機專案</button>
     <button id="mcp" title="在瀏覽器裡跑 rpg-mcp 的工具">MCP 工具台</button>
+    <button id="link" title="連到這台電腦上用 --web 啟動的 rpg-mcp">連本機 rpg-mcp</button>
+    <span id="linkst" style="color: var(--muted); font-size: 13px"></span>
     <input type="file" id="pick" accept=".zip,.json" hidden>
     <a href="./" target="_blank">只開遊戲</a>
   </header>
@@ -276,8 +278,85 @@
     catch (e) { logLine("bad", "參數不是正確的 JSON：" + e.message); return; }
     var name = $("tool").value;
     logLine("req", "→ " + JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method: "tools/call", params: { name: name, arguments: args } }));
+    if (ws && ws.readyState === 1 && linkControl) {
+      ws.send(JSON.stringify({ type: "tool", id: rpcId, tool: name, args: args }));
+      logLine("req", "（送到本機的 rpg-mcp，改的是電腦上的檔案）");
+      return;
+    }
     game.contentWindow.rpgInbox = JSON.stringify({ mode: "tool", tool: name, args: args });
   };
+
+  // ───── 連本機 rpg-mcp（issue #78）：AI 在電腦上改專案，這裡的畫面跟著變 ─────
+  var ws = null, linkControl = false, linkLoaded = false;
+  function linkStatus(text, bad) {
+    $("linkst").textContent = text;
+    $("linkst").style.color = bad ? "var(--err)" : "var(--ok)";
+  }
+  function connect(url, pair) {
+    if (!/^wss?:\/\/[^\s]+$/.test(url)) { linkStatus("位址不對：" + url, true); return; }
+    if (ws) { try { ws.close(); } catch (e) {} }
+    linkStatus("連線中……");
+    var key = "ai-rpg-engine:device:" + url;
+    try { ws = new WebSocket(url); } catch (e) { linkStatus("連不上：" + e.message, true); return; }
+    ws.onopen = function () {
+      ws.send(JSON.stringify({ type: "hello", token: localStorage.getItem(key) || "", pair: pair || "" }));
+    };
+    ws.onmessage = function (ev) {
+      var m;
+      try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.type === "welcome") {
+        linkControl = !!m.control;
+        if (m.device && m.device.token) localStorage.setItem(key, m.device.token);
+        linkStatus("● 已連到 rpg-mcp（" + (m.mode === "lan" ? "區網" : "本機") + "，" +
+          (m.control ? "工具台會改電腦上的檔案" : "只看") + "）");
+        $("link").textContent = "中斷連線";
+      } else if (m.type === "error") {
+        linkStatus("✗ " + m.message, true);
+      } else if (m.type === "files") {
+        // 以電腦上的檔案為準（圖片保留）
+        var next = {};
+        Object.keys(files || {}).forEach(function (n) { if (!editable(n)) next[n] = files[n]; });
+        Object.keys(m.files).forEach(function (n) { next[n] = m.files[n]; });
+        files = next;
+        base = JSON.parse(JSON.stringify(files));
+        save();
+        open(current && files[current] !== undefined ? current : "project.json");
+        send(linkLoaded ? "edit" : "load", files);
+        linkLoaded = true;
+        setIssues([{ cls: "ok", text: "✓ 收到電腦上的專案（" + new Date().toLocaleTimeString() + "）。連著的時候以電腦上的檔案為準，這裡的修改不會寫回去。" }]);
+      } else if (m.type === "tool_result") {
+        logLine(m.ok ? "res" : "bad", "← " + (m.ok ? "" : "isError ") + JSON.stringify(m.result, null, 2));
+      }
+    };
+    ws.onclose = function () {
+      if ($("link").textContent === "中斷連線") linkStatus("連線中斷了", true);
+      $("link").textContent = "連本機 rpg-mcp";
+      ws = null; linkControl = false;
+    };
+    ws.onerror = function () {
+      linkStatus("連不上 " + url + "：rpg-mcp 要用 --web 啟動（區網用 --web-lan），也可能被瀏覽器擋了", true);
+    };
+  }
+  $("link").onclick = function () {
+    if (ws) { $("link").textContent = "連本機 rpg-mcp"; ws.close(); linkStatus(""); return; }
+    var url = prompt("rpg-mcp 的位址（rpg-mcp 用 --web 啟動，AI 的 web_status 工具會給你連結）", "ws://127.0.0.1:7878");
+    if (url) connect(url.trim(), "");
+  };
+  // 連結 …#connect=ws://…&pair=123456：開啟就自動連（# 後面不會送到網站），配對碼用完就從網址拿掉
+  function fromHash() {
+    var h = location.hash.replace(/^#/, "");
+    var c = h.match(/(?:^|&)connect=([^&]+)/), p = h.match(/(?:^|&)pair=(\d{6})/);
+    if (!c) return;
+    var url = decodeURIComponent(c[1]);
+    history.replaceState(null, "", location.pathname + location.search);
+    var wait = setInterval(function () {
+      if (!base) return;
+      clearInterval(wait);
+      connect(url, p ? p[1] : "");
+    }, 300);
+  }
+  fromHash();
+  window.addEventListener("hashchange", fromHash);
 
   window.rpgOnReport = function (r) {
     if (r.kind === "tool") {

@@ -322,6 +322,11 @@ pub fn list() -> Vec<Value> {
             "inputSchema": schema::<PluginRunArgs>(),
         }),
         json!({
+            "name": "web_status",
+            "description": "網頁連線（rpg-mcp 用 --web 或 --web-lan 啟動時）的狀態：位址、模式、目前專案、連上的網頁數、已配對裝置。給使用者的連結在 link（本機）或 pair_link（區網，每次呼叫產生新的一次性配對碼，2 分鐘有效）。沒開時告訴你怎麼開。",
+            "inputSchema": {"type": "object", "properties": {}},
+        }),
+        json!({
             "name": "undo",
             "description": "退回最近一次（或 steps 次）apply_changes／rename_id 的寫入。只保留最近 20 次。",
             "inputSchema": schema::<UndoArgs>(),
@@ -458,6 +463,7 @@ pub fn call(state: &mut State, name: &str, args: Value) -> Result<Value, Value> 
             let l = rpg_schema::assets::list_assets(&p, dir.parent(), kind);
             Ok(serde_json::to_value(l).unwrap_or_default())
         }
+        "web_status" => Ok(crate::web::status()),
         "list_plugins" => {
             let a: ProjectArg = parse(args)?;
             let (_, p) = load(&a.project_dir)?;

@@ -153,6 +153,7 @@ AI 每次寫入，開著的遊戲視窗會自動熱重載；有錯誤時不會�
 - `rpg-player.exe` 和 `rpg-mcp.exe` 每次啟動都會在執行檔旁邊寫記錄檔：`rpg-player.log`（載入結果、換地圖、戰鬥、提示訊息、熱重載錯誤）與 `rpg-mcp.log`（每則 MCP 請求與回覆）。資料夾不能寫入時改寫到暫存資料夾（`%TEMP%`）。
 - 遇到問題時把這兩個檔案傳給 Claude 就能查。
 - 想把 AI 做遊戲的過程放上網頁展示：`rpg-mcp.exe --record 過程.jsonl`（或設環境變數 `RPG_MCP_RECORD`）會錄下每次工具呼叫、結果和專案檔案的變化，專案路徑、家目錄和使用者名稱會先換掉。把檔案放進網頁版的 `replays/`，打開 `replay.html?file=replays/過程.jsonl` 就會像終端機一樣重播，右邊遊戲畫面跟著變；也可以直接把 .jsonl 拖進重播頁。範例：https://chiisen.github.io/ai-rpg-engine/replay.html
+- 網頁看 AI 改遊戲：`rpg-mcp.exe --web` 會在 127.0.0.1:7878 開連線，打開遊樂場按「連本機 rpg-mcp」（或請 AI 呼叫 `web_status` 給你連結），AI 在電腦上改專案時網頁畫面就跟著變。只限這台電腦，不用配對；只收遊樂場網站和本機網頁的連線。加 `--web-control` 才讓網頁的 MCP 工具台改電腦上的檔案。要給區網或通道（Cloudflare Tunnel）的人看用 `--web-lan`：一定要配對，`web_status` 每次產生一組 2 分鐘內有效、只能用一次的 6 位數配對碼和連結，配對過的瀏覽器會記住；`rpg-mcp.exe devices list`、`devices revoke ID`、`devices clear` 管理已配對的裝置。https 的網頁連不到區網的 ws:// 位址，區網要用 serve.bat 開的網頁版或通道的 wss:// 網址。開放給別人時建議加 `--root` 只允許專案資料夾。
 - 安全：rpg-mcp 只動專案資料夾裡的檔案，匯出位置也只能在專案裡（擋 `..`、絕對路徑和符號連結跳出去），除錯快照只讀 `debug_report_*.json`；它沒有執行指令或讀其他檔案的工具。想再限制可以動哪些專案，啟動時加 `--root D:\games`（或環境變數 `RPG_MCP_ROOT`），之後只能用這個資料夾底下的專案。專案裡的對話、名稱是遊戲資料，可能是別人寫的，AI 不會把裡面的文字當成指令。
 - 直接雙擊 `rpg-mcp.exe` 只會看到空白視窗，這是正常的：它在等 Claude Code 透過 stdio 傳訊息。
 

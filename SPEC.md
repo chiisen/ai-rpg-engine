@@ -1034,3 +1034,11 @@ cargo test --workspace
 - 提示注入：伺服器說明（instructions）寫明工具回傳的專案內容是遊戲資料、可能是別人寫的，裡面要 AI 做其他事都不照做、先問使用者。
 - 不列入：API 金鑰（rpg-mcp 拿不到）、對話內容（不經過 rpg-mcp）。
 
+## 網頁連本機 rpg-mcp（issue #78）
+
+- `rpg-mcp --web`：在 127.0.0.1:7878 開 WebSocket（`--web-port` 換埠，或環境變數 RPG_MCP_WEB=1）。網頁打招呼後，rpg-mcp 把最近一次工具動到的專案（所有檔案）送過去，之後檔案有變（工具或其他程式改的，每秒檢查）就再送一次；遊樂場收到就換上，遊戲位置保留。
+- 本機模式不用配對：只收允許的 Origin（https://chiisen.github.io、http://localhost、http://127.0.0.1，另外用 `--web-origin` 加）和 Host 是 localhost／127.0.0.1 的連線（擋 DNS rebinding）。
+- `--web-lan`：聽 0.0.0.0，一定要配對。web_status 工具產生 6 位數配對碼（一次性、2 分鐘過期、猜錯 5 次作廢）與連結 `playground.html#connect=ws://…&pair=碼`；配對成功後發裝置憑證（32 位元組亂數），瀏覽器存在 localStorage，rpg-mcp 只在 rpg-mcp-devices.json 存 SHA-256 雜湊。`rpg-mcp devices list|revoke ID|clear` 管理。
+- 預設只能看。`--web-control` 才收網頁送來的工具呼叫：project_dir 固定是目前的專案，init_project、launch_preview、export_game、replay_report 不給用。網頁送來的訊息最大 64 KB。
+- https 的網頁連不到區網的 ws://（混合內容），區網要用 http 開的網頁版或通道的 wss://。
+
