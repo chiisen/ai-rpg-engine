@@ -36,4 +36,4 @@ Tab 或右上角「設定」打開系統選單存檔、讀檔，存檔水晶也�
 到了就換上（之前顯示方塊）。上傳時 images 資料夾和 images.json 要一起放。
 
 【放上網路】
-整個資料夾上傳到任何靜態網站空間（GitHub Pages、Cloudflare Pages 等）就能用，手機會出現觸控按鍵。
+整個資料夾上傳到任何靜態網站空間（GitHub Pages、Cloudflare Pages 等）就能用，手機全部用點的操作（點地面走路、點人物對話、點選項）。

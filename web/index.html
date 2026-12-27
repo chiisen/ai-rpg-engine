@@ -20,6 +20,45 @@
   <canvas id="glcanvas" tabindex="1"></canvas>
   <div id="rpg-msg"></div>
   <div id="rpg-drop">放開就載入這個專案（只在這個瀏覽器裡讀，不會上傳）</div>
+  <script>
+    // 更新上限：預設每秒 30 張（回合制 RPG 不需要 60／144 張，省 CPU 與電池）。
+    // 網址加 ?fps=60 可以改（10～120）。window.rpgFrames 是畫了幾張，測試用它量實際更新率。
+    (function () {
+      var q = parseInt(new URLSearchParams(location.search).get("fps"), 10);
+      var fps = Math.max(10, Math.min(120, q || 30));
+      var gap = 1000 / fps;
+      var raf = window.requestAnimationFrame.bind(window);
+      var caf = window.cancelAnimationFrame.bind(window);
+      var live = new Map();
+      var nextId = 1;
+      var last = 0;
+      window.rpgFps = fps;
+      window.rpgFrames = 0;
+      window.requestAnimationFrame = function (cb) {
+        var id = nextId++;
+        var tick = function (t) {
+          if (!live.has(id)) return;
+          // 還沒到時間：這一拍不畫，等下一拍（畫面保持上一張）
+          if (t - last < gap - 2) {
+            live.set(id, raf(tick));
+            return;
+          }
+          live.delete(id);
+          last = t;
+          window.rpgFrames++;
+          cb(t);
+        };
+        live.set(id, raf(tick));
+        return id;
+      };
+      window.cancelAnimationFrame = function (id) {
+        if (live.has(id)) {
+          caf(live.get(id));
+          live.delete(id);
+        }
+      };
+    })();
+  </script>
   <!-- mq_js_bundle.js 來自 macroquad（MIT / Apache-2.0） -->
   <script src="mq_js_bundle.js"></script>
   <script src="rpg-files.js"></script>

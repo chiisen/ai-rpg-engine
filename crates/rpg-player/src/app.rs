@@ -162,17 +162,11 @@ impl Ui {
         let (sw, sh) = (screen_width(), screen_height());
         self.scale = (sw / VW).min(sh / VH);
         self.ox = (sw - VW * self.scale) / 2.0;
-        // 直式畫面：遊戲往上靠，下方留給觸控按鍵（不擋住遊戲）
+        // 畫面置中；直式時上下的黑邊各一半，下方那半用來寫提示
         let spare = (sh - VH * self.scale) / self.scale;
         self.portrait = spare > 160.0;
-        if self.portrait {
-            let top = (spare * 0.12).min(48.0);
-            self.oy = top * self.scale;
-            self.below = spare - top;
-        } else {
-            self.oy = (sh - VH * self.scale) / 2.0;
-            self.below = 0.0;
-        }
+        self.oy = (sh - VH * self.scale) / 2.0;
+        self.below = if self.portrait { spare / 2.0 } else { 0.0 };
         self.glyphs.begin_frame(self.px(16.0));
     }
     fn sx(&self, x: f32) -> f32 {
@@ -436,7 +430,7 @@ impl Ui {
             rx * self.scale,
             rx * 0.38 * self.scale,
             0.0,
-            Color::new(0.0, 0.0, 0.0, 0.28),
+            Color::new(0.0, 0.0, 0.0, 0.34),
         );
     }
     /// 可以左右鏡像、以腳底為基準上下伸縮的圖。
@@ -596,11 +590,11 @@ impl Ui {
 
 // ───────────────────────── 輸入 ─────────────────────────
 
+/// 有沒有用過觸控：畫面提示要寫「點」還是寫按鍵。
+/// 以前畫在畫面上的方向鍵和 A／B 按鈕拿掉了，手機全部用點的（點地面走路、點人物對話、點選項）。
 #[derive(Default)]
 struct Pad {
     seen_touch: bool,
-    held: [bool; 6],
-    prev: [bool; 6],
 }
 
 const PAD_INPUTS: [Input; 6] = [
@@ -613,83 +607,9 @@ const PAD_INPUTS: [Input; 6] = [
 ];
 
 impl Pad {
-    fn buttons(ui: &Ui) -> [(f32, f32, f32); 6] {
-        // (x, y, 半徑)
-        if ui.portrait {
-            // 直式：放在遊戲畫面下方的空白，按鍵放大
-            let cy = VH + ui.below * 0.45;
-            let r = (ui.below * 0.07).clamp(30.0, 46.0);
-            let d = r * 2.1;
-            let lx = 30.0 + r + d;
-            return [
-                (lx, cy - d, r),
-                (lx, cy + d, r),
-                (lx - d, cy, r),
-                (lx + d, cy, r),
-                (VW - 40.0 - r * 1.3, cy - r * 0.6, r * 1.3),
-                (VW - 40.0 - r * 3.6, cy + r * 0.9, r),
-            ];
-        }
-        [
-            (78.0, 262.0, 20.0),
-            (78.0, 322.0, 20.0),
-            (48.0, 292.0, 20.0),
-            (108.0, 292.0, 20.0),
-            (590.0, 292.0, 26.0),
-            (536.0, 318.0, 20.0),
-        ]
-    }
-
-    fn update(&mut self, ui: &Ui) {
-        self.prev = self.held;
-        self.held = [false; 6];
-        let ts = touches();
-        if !ts.is_empty() {
+    fn update(&mut self) {
+        if !touches().is_empty() {
             self.seen_touch = true;
-        }
-        for t in ts {
-            if matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-                continue;
-            }
-            let p = ui.to_logical(t.position);
-            for (i, (x, y, r)) in Self::buttons(ui).iter().enumerate() {
-                if (p.x - x).powi(2) + (p.y - y).powi(2) <= (r * 1.4).powi(2) {
-                    self.held[i] = true;
-                }
-            }
-        }
-    }
-
-    fn pressed(&self, i: usize) -> bool {
-        self.held[i] && !self.prev[i]
-    }
-
-    fn draw(&self, ui: &Ui) {
-        if !self.seen_touch && !ui.portrait {
-            return;
-        }
-        if ui.portrait {
-            ui.text_center(
-                "橫拿手機畫面會更大",
-                VW / 2.0,
-                VH + ui.below - 40.0,
-                14.0,
-                DIM,
-            );
-        }
-        let labels = ["▲", "▼", "◀", "▶", "A", "B"];
-        for (i, (x, y, r)) in Self::buttons(ui).iter().enumerate() {
-            let a = if self.held[i] { 0.55 } else { 0.28 };
-            ui.circle(*x, *y, *r, Color::new(1.0, 1.0, 1.0, a));
-            let fs = (r * 0.8).max(16.0);
-            let w = ui.measure(labels[i], fs);
-            ui.text(
-                labels[i],
-                x - w / 2.0,
-                y - fs * 0.56,
-                fs,
-                Color::new(0.1, 0.1, 0.2, 0.9),
-            );
         }
     }
 }
@@ -796,11 +716,27 @@ struct WalkTarget {
     map: String,
     dest: (i32, i32),
     face: Option<(i32, i32)>,
+    /// 走到 dest 後再往這個方向走一步，走出地圖邊緣到相鄰地圖。
+    exit: Option<Input>,
+}
+
+/// 從 (x, y) 往 dir 走一步的格子。
+fn step_toward(x: i32, y: i32, dir: Input) -> (i32, i32) {
+    match dir {
+        Input::Up => (x, y - 1),
+        Input::Down => (x, y + 1),
+        Input::Left => (x - 1, y),
+        _ => (x + 1, y),
+    }
 }
 
 impl WalkTarget {
     /// 點了地圖上的 (tx, ty)：能走就走過去；是 NPC、寶箱這類東西就走到最近的旁邊格子。
+    /// 點在地圖外或地圖邊上、那一邊接著別張地圖：走到邊上再走出去。
     fn plan(e: &Engine, tx: i32, ty: i32) -> Option<WalkTarget> {
+        if let Some(w) = Self::plan_exit(e, tx, ty) {
+            return Some(w);
+        }
         let m = e.map();
         if !m.in_bounds(tx, ty) {
             return None;
@@ -811,6 +747,7 @@ impl WalkTarget {
                 map: e.state.map.clone(),
                 dest: (tx, ty),
                 face: None,
+                exit: None,
             });
         }
         // 擋路的東西：只有實例（NPC、寶箱、告示牌、商店……）才走過去調查，牆和水不理
@@ -833,16 +770,62 @@ impl WalkTarget {
             map: e.state.map.clone(),
             dest,
             face: Some((tx, ty)),
+            exit: None,
         })
     }
 
-    /// 這一幀要送的輸入；回傳 None 表示走完或走不下去了。
-    fn step(&self, e: &Engine) -> Option<Vec<Input>> {
+    /// 點在地圖外，或點在地圖邊上而那一邊有相鄰地圖：找邊上最近、走得到、走出去有路的格子。
+    fn plan_exit(e: &Engine, tx: i32, ty: i32) -> Option<WalkTarget> {
+        let m = e.map();
+        let (w, h) = (m.width, m.height);
+        let dir = if tx < 0 || (tx == 0 && (0..h).contains(&ty)) {
+            Input::Left
+        } else if tx >= w || (tx == w - 1 && (0..h).contains(&ty)) {
+            Input::Right
+        } else if ty <= 0 {
+            Input::Up
+        } else if ty >= h - 1 {
+            Input::Down
+        } else {
+            return None;
+        };
+        let horizontal = matches!(dir, Input::Left | Input::Right);
+        let inside = !(tx < 0 || ty < 0 || tx >= w || ty >= h);
+        let (cx, cy) = (tx.clamp(0, w - 1), ty.clamp(0, h - 1));
+        let here = (e.state.x, e.state.y);
+        let usable = |x: i32, y: i32| {
+            let (ox, oy) = step_toward(x, y, dir);
+            e.neighbor_target(&e.state.map, ox, oy).is_some()
+                && ((x, y) == here || (e.passable(x, y) && e.path_to(x, y).is_some()))
+        };
+        // 點在地圖裡的邊上：只看那一格（不要點邊上一格就跑去別處）
+        let best = if inside {
+            usable(cx, cy).then_some((cx, cy))
+        } else {
+            let span = if horizontal { h } else { w };
+            (0..span)
+                .map(|k| if horizontal { (cx, k) } else { (k, cy) })
+                .filter(|&(x, y)| usable(x, y))
+                .min_by_key(|&(x, y)| (x - cx).abs() + (y - cy).abs())
+        }?;
+        Some(WalkTarget {
+            map: e.state.map.clone(),
+            dest: best,
+            face: None,
+            exit: Some(dir),
+        })
+    }
+
+    /// 這一幀要送的輸入與是不是最後一步；回傳 None 表示走完或走不下去了。
+    fn step(&self, e: &Engine) -> Option<(Vec<Input>, bool)> {
         if e.state.map != self.map {
             return None;
         }
         let here = (e.state.x, e.state.y);
         if here == self.dest {
+            if let Some(d) = self.exit {
+                return Some((vec![d], true));
+            }
             let (fx, fy) = self.face?;
             let dir = match (fx - here.0, fy - here.1) {
                 (0, -1) => Input::Up,
@@ -850,10 +833,10 @@ impl WalkTarget {
                 (-1, 0) => Input::Left,
                 _ => Input::Right,
             };
-            return Some(vec![dir, Input::Confirm]);
+            return Some((vec![dir, Input::Confirm], true));
         }
         let path = e.path_to(self.dest.0, self.dest.1)?;
-        path.first().map(|d| vec![*d])
+        path.first().map(|d| (vec![*d], false))
     }
 }
 
@@ -912,6 +895,127 @@ fn settings_button_hit(p: Vec2) -> bool {
     p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h
 }
 
+/// 右上角「選單」按鈕（在「設定」左邊）：滑鼠、手機打開 Esc 選單。
+const MENU_BUTTON: (f32, f32, f32, f32) = (VW - 104.0, 6.0, 46.0, 22.0);
+
+fn in_rect(p: Vec2, (x, y, w, h): (f32, f32, f32, f32)) -> bool {
+    p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h
+}
+
+/// 從 (x, y) 開始、每列 row 高的第幾列（文字畫在列的上緣往下 4 的地方）。
+fn row_at(p: Vec2, x: f32, w: f32, top: f32, row: f32, n: usize) -> Option<usize> {
+    if p.x < x || p.x > x + w {
+        return None;
+    }
+    let i = ((p.y - top + 4.0) / row).floor();
+    (i >= 0.0 && (i as usize) < n).then_some(i as usize)
+}
+
+/// 游標從 from 往下（或往右）繞圈走到 to 要按幾下。
+fn cycle_to(from: usize, to: usize, n: usize, key: Input) -> Vec<Input> {
+    let n = n.max(1);
+    vec![key; (to % n + n - from % n) % n]
+}
+
+/// 對話與訊息的選項框 (x, y, w, h)：第 i 個選項畫在 y + 8 + 26i。
+/// msg 是訊息框的 (y, h)，below 表示選項框放在訊息框下面。
+fn choice_box(u: &Ui, labels: &[&str], msg: (f32, f32), below: bool) -> (f32, f32, f32, f32) {
+    let cw = labels
+        .iter()
+        .map(|l| u.measure(l, 16.0))
+        .fold(0.0, f32::max)
+        + 48.0;
+    let ch = labels.len() as f32 * 26.0 + 14.0;
+    let cy = if below {
+        msg.0 + msg.1 + 8.0
+    } else {
+        msg.0 - ch - 8.0
+    };
+    (VW - cw - 20.0, cy, cw, ch)
+}
+
+/// 「是／否」確認框的位置與兩個按鈕的左上角。
+fn confirm_layout(
+    u: &Ui,
+    c: &rpg_core::ConfirmBox,
+) -> ((f32, f32, f32, f32), Vec<String>, [Vec2; 2]) {
+    let w = 380.0;
+    let text = u.tr.t(&c.text);
+    let lines = u.wrap(&text, 16.0, w - 32.0);
+    let h = 24.0 + lines.len() as f32 * 22.0 + 40.0;
+    let (x, y) = ((VW - w) / 2.0, (VH - h) / 2.0);
+    let cy = y + h - 34.0;
+    let b = |i: f32| vec2(x + w / 2.0 - 70.0 + i * 90.0, cy);
+    ((x, y, w, h), lines, [b(0.0), b(1.0)])
+}
+
+/// 點確認框：點「是」確定，點「否」取消；點框外不理。
+fn confirm_click(u: &Ui, c: &rpg_core::ConfirmBox, p: Vec2) -> Vec<Input> {
+    let (_, _, buttons) = confirm_layout(u, c);
+    for (i, b) in buttons.iter().enumerate() {
+        if in_rect(p, (b.x - 6.0, b.y - 8.0, 80.0, 30.0)) {
+            return if i == 1 {
+                vec![Input::Cancel]
+            } else if c.cursor == 0 {
+                vec![Input::Confirm]
+            } else {
+                vec![Input::Right, Input::Confirm]
+            };
+        }
+    }
+    Vec::new()
+}
+
+/// 數字輸入框 (x, y, w, h)。
+fn number_box(digits: usize) -> (f32, f32, f32, f32) {
+    let w = (60.0 + digits as f32 * 34.0).max(220.0);
+    ((VW - w) / 2.0, 110.0, w, 144.0)
+}
+
+/// 數字輸入框下方的「確定」「取消」按鈕。
+fn number_buttons(digits: usize) -> [(f32, f32, f32, f32); 2] {
+    let (_, y, _, h) = number_box(digits);
+    [
+        (VW / 2.0 - 70.0, y + h - 34.0, 64.0, 24.0),
+        (VW / 2.0 + 6.0, y + h - 34.0, 64.0, 24.0),
+    ]
+}
+
+/// 商店框與「離開」按鈕。
+const SHOP_PANEL: (f32, f32, f32, f32) = (60.0, 40.0, VW - 120.0, 270.0);
+const SHOP_CLOSE: (f32, f32, f32, f32) = (VW - 60.0 - 64.0, 40.0 + 270.0 + 6.0, 64.0, 24.0);
+/// 選單（狀態、道具、任務三個框）的「關閉」按鈕。
+const MENU_CLOSE: (f32, f32, f32, f32) = (VW - 20.0 - 64.0, 332.0, 64.0, 24.0);
+
+/// 實例頭上的記號：金色「!」有任務可接、綠色「?」可以回報、藍色「!」告示牌還沒看過。
+fn draw_head_mark(u: &Ui, cx: f32, top: f32, mark: rpg_core::HeadMark, t: f32) {
+    use rpg_core::HeadMark;
+    let (bg, label) = match mark {
+        HeadMark::QuestOffer => (GOLD, "!"),
+        HeadMark::QuestReady => (GREEN, "?"),
+        HeadMark::Unread => (Color::new(0.55, 0.8, 1.0, 1.0), "!"),
+    };
+    let y = top - 10.0 + (t * 3.0).sin() * 2.0;
+    u.circle(cx, y, 9.0, Color::new(0.08, 0.08, 0.14, 0.85));
+    u.circle(cx, y, 7.5, bg);
+    u.text_center(label, cx, y - 8.0, 14.0, Color::new(0.1, 0.08, 0.15, 1.0));
+}
+
+/// 存檔欄位視窗右上角的「取消」按鈕。
+fn slot_cancel_button(n: usize) -> (f32, f32, f32, f32) {
+    let (x, y0, w, _) = slot_layout(n);
+    (x + w - 60.0, y0 - 30.0, 60.0, 22.0)
+}
+
+/// 小按鈕：半透明底加置中的字。
+fn draw_button(u: &Ui, r: (f32, f32, f32, f32), label: &str) {
+    let (x, y, w, h) = r;
+    u.rect(x, y, w, h, Color::new(0.0, 0.0, 0.0, 0.55));
+    let label = u.tr.t(label);
+    let tw = u.measure_raw(&label, 12.0);
+    u.text(&label, x + (w - tw) / 2.0, y + (h - 14.0) / 2.0, 12.0, INK);
+}
+
 fn system_panel(n: usize) -> (f32, f32, f32, f32) {
     let (w, h) = (280.0, SYSTEM_TOP + n as f32 * SYSTEM_ROW + 36.0);
     ((VW - w) / 2.0, (VH - h) / 2.0, w, h)
@@ -933,9 +1037,9 @@ fn system_row_hit(p: Vec2, n: usize) -> Option<usize> {
 
 const HELP_LINES: [&str; 11] = [
     "方向鍵／WASD：移動（按住 Shift 衝刺）",
-    "滑鼠點擊：走過去、調查、對話下一句",
+    "滑鼠或手機點一下：走過去、調查、選選項；點地圖邊走到下一區",
     "Space／Enter／Z：調查、確定",
-    "Esc／X：選單、取消",
+    "Esc／X／右鍵或右上角「選單」：選單、取消",
     "Tab 或右上角「設定」：系統選單（存檔、音效）",
     "F5／F9：存檔、讀檔（Windows 版）",
     "M：靜音",
@@ -1558,6 +1662,12 @@ impl App {
         }
         if let Some(p) = click {
             let (x, y0, w, row) = slot_layout(n);
+            let panel = (x - 12.0, y0 - 34.0, w + 24.0, row * n as f32 + 46.0);
+            // 點「取消」或框外：關掉
+            if in_rect(p, slot_cancel_button(n)) || !in_rect(p, panel) {
+                self.slot_pick = None;
+                return true;
+            }
             if p.x >= x && p.x < x + w && p.y >= y0 {
                 let i = ((p.y - y0) / row) as usize;
                 if i < n {
@@ -1593,6 +1703,7 @@ impl App {
             "選擇要讀取的存檔"
         };
         u.text(title, x, y0 - 26.0, 14.0, GOLD);
+        draw_button(u, slot_cancel_button(entries.len()), "取消");
         let maps = self.project.as_ref().map(|p| &p.maps);
         for (i, &s) in entries.iter().enumerate() {
             let y = y0 + i as f32 * row;
@@ -1842,7 +1953,7 @@ impl App {
                 e.game.project.config.battle_view == Some(rpg_schema::model::BattleView::Side)
             }))
         });
-        self.pad.update(&self.ui);
+        self.pad.update();
         self.enemy_flash = (self.enemy_flash - dt).max(0.0);
         self.player_flash = (self.player_flash - dt).max(0.0);
         for p in &mut self.pops {
@@ -1910,7 +2021,7 @@ impl App {
         }
 
         let mut pressed: Vec<Input> = (0..6)
-            .filter(|i| key_pressed(KEYS[*i]) || self.pad.pressed(*i) || self.gp.pressed(*i))
+            .filter(|i| key_pressed(KEYS[*i]) || self.gp.pressed(*i))
             .map(|i| PAD_INPUTS[i])
             .collect();
         // 輸入名字（issue #59）：鍵盤直接打字，只留方向鍵、Enter、Esc 當指令
@@ -1930,11 +2041,6 @@ impl App {
                 .filter(|(k, _)| is_key_pressed(*k))
                 .map(|(_, i)| *i)
                 .collect();
-                for (i, held) in self.pad.held.iter().enumerate() {
-                    if *held && self.pad.pressed(i) && !pressed.contains(&PAD_INPUTS[i]) {
-                        pressed.push(PAD_INPUTS[i]);
-                    }
-                }
                 for c in typed {
                     if !c.is_control() {
                         e.name_input_type(c);
@@ -1956,12 +2062,8 @@ impl App {
         // 滑鼠或觸控點擊（避開觸控按鍵）：換成地圖座標
         let click = if is_mouse_button_pressed(MouseButton::Left) && self.autoplay.is_none() {
             let p = self.ui.to_logical(mouse_position().into());
-            let on_pad = (self.pad.seen_touch || self.ui.portrait)
-                && Pad::buttons(&self.ui)
-                    .iter()
-                    .any(|(x, y, r)| (p.x - x).powi(2) + (p.y - y).powi(2) <= (r * 1.4).powi(2));
             let inside = p.x >= 0.0 && p.y >= 0.0 && p.x < VW && p.y < VH;
-            (!on_pad && inside).then_some(p)
+            inside.then_some(p)
         } else {
             None
         };
@@ -1971,6 +2073,7 @@ impl App {
             if matches!(self.screen, Screen::Playing)
                 && self.pending.is_none()
                 && self.system.is_none()
+                && self.slot_pick.is_none()
                 && settings_button_hit(p)
             {
                 self.system = Some(0);
@@ -2060,9 +2163,13 @@ impl App {
             return;
         }
         // F5／F9 的確認框：吃掉這一幀的按鍵
+        let pending_clicks = match (&self.pending, click) {
+            (Some((c, _)), Some(p)) => confirm_click(&self.ui, c, p),
+            _ => Vec::new(),
+        };
         if let Some((c, act)) = &mut self.pending {
             let mut result = None;
-            for inp in &pressed {
+            for inp in pressed.iter().chain(&pending_clicks) {
                 match inp {
                     Input::Confirm => result = Some(c.cursor == 0),
                     Input::Cancel => result = Some(false),
@@ -2117,8 +2224,8 @@ impl App {
         }
         // 結局名單：播完或按取消回標題；按住確定加速
         if let Screen::Ending { lines, t } = &mut self.screen {
-            let fast =
-                key_down(&[KeyCode::Enter, KeyCode::Space]) || self.pad.held.iter().any(|h| *h);
+            let fast = key_down(&[KeyCode::Enter, KeyCode::Space])
+                || is_mouse_button_down(MouseButton::Left);
             *t += dt * if fast { 4.0 } else { 1.0 };
             let total = (VH + lines.len() as f32 * CREDIT_ROW + 40.0) / CREDIT_SPEED;
             if *t > total + 2.0 || pressed.contains(&Input::Cancel) {
@@ -2181,6 +2288,10 @@ impl App {
         }
 
         let cam = self.engine.as_ref().map(|e| self.camera(e));
+        let ui_clicks = match (click, &self.engine) {
+            (Some(p), Some(e)) => self.mode_click(e, p),
+            _ => Vec::new(),
+        };
 
         let Some(e) = &mut self.engine else {
             return;
@@ -2195,21 +2306,21 @@ impl App {
             .retain(|_, v| self.time - v.2 < MOVE_SECONDS * 2.0);
         let exploring = matches!(e.mode, Mode::Explore);
         let mut inputs = pressed.clone();
-        let any_dir_held = (0..4).any(|i| key_down(KEYS[i]) || self.pad.held[i] || self.gp.held(i));
+        let any_dir_held = (0..4).any(|i| key_down(KEYS[i]) || self.gp.held(i));
         // 按了任何鍵就取消點擊移動
         if !inputs.is_empty() || any_dir_held || !exploring {
             self.walk = None;
         }
         if let (Some(p), Some(cam)) = (click, cam) {
             match &e.mode {
+                // 右上角「選單」按鈕：打開 Esc 選單
+                Mode::Explore if in_rect(p, MENU_BUTTON) => inputs.push(Input::Cancel),
                 Mode::Explore => {
                     let tx = ((p.x + cam.x) / T).floor() as i32;
                     let ty = ((p.y + cam.y) / T).floor() as i32;
                     self.walk = WalkTarget::plan(e, tx, ty);
                 }
-                // 對話、訊息（沒有選項時）、戰鬥訊息：點一下換下一句
-                Mode::Dialogue(_) if !e.dialogue_showing_choices() => inputs.push(Input::Confirm),
-                Mode::Message(m) if m.choices.is_empty() => inputs.push(Input::Confirm),
+                // 戰鬥訊息：點一下換下一句
                 Mode::Battle(b) if b.phase == BattlePhase::Message => inputs.push(Input::Confirm),
                 // 戰鬥選單、目標與戰術戰場的格子：換成移動游標再確定的按鍵
                 Mode::Battle(b) => {
@@ -2217,14 +2328,12 @@ impl App {
                         inputs.extend(rpg_core::battle::click_inputs(e, c));
                     }
                 }
-                _ => {}
+                // 對話、訊息、商店、選單、輸入畫面
+                _ => inputs.extend(ui_clicks),
             }
         }
-        // 戰鬥中按右鍵：返回（等同 Esc）
-        if matches!(e.mode, Mode::Battle(_))
-            && is_mouse_button_pressed(MouseButton::Right)
-            && self.autoplay.is_none()
-        {
+        // 按右鍵：返回（等同 Esc；走路時打開選單）
+        if is_mouse_button_pressed(MouseButton::Right) && self.autoplay.is_none() {
             inputs.push(Input::Cancel);
         }
         if self.warp_hold && !any_dir_held {
@@ -2240,9 +2349,8 @@ impl App {
             }
             inputs.retain(|i| i.facing().is_none());
             if self.anim.is_none() {
-                let held = auto_held.or_else(|| {
-                    (0..4).find(|i| key_down(KEYS[*i]) || self.pad.held[*i] || self.gp.held(*i))
-                });
+                let held =
+                    auto_held.or_else(|| (0..4).find(|i| key_down(KEYS[*i]) || self.gp.held(*i)));
                 let dir = match (self.queued_dir.take(), held) {
                     (Some(d), _) => Some(d),
                     (None, Some(i)) if self.move_cooldown <= 0.0 => Some(PAD_INPUTS[i]),
@@ -2253,8 +2361,8 @@ impl App {
                 } else if let Some(w) = &self.walk {
                     // 點擊移動：每次走一格（每步重新找路，NPC 走動也不會卡住）
                     match w.step(e) {
-                        Some(steps) => {
-                            if steps.contains(&Input::Confirm) {
+                        Some((steps, last)) => {
+                            if last {
                                 self.walk = None;
                             }
                             inputs.extend(steps);
@@ -2615,9 +2723,6 @@ impl App {
                 Color::new(0.0, 0.0, 0.0, self.fade / 0.35),
             );
         }
-        if !self.ui.portrait {
-            self.pad.draw(&self.ui);
-        }
         self.draw_banner();
         #[cfg(target_arch = "wasm32")]
         if let Some((_, total)) = &self.image_inbox {
@@ -2627,8 +2732,18 @@ impl App {
         if matches!(self.screen, Screen::Playing)
             && self.system.is_none()
             && self.celebrate.is_none()
+            && self.slot_pick.is_none()
+            && self.pending.is_none()
+            && !self.help
         {
             self.draw_settings_button();
+            if self
+                .engine
+                .as_ref()
+                .is_some_and(|e| matches!(e.mode, Mode::Explore))
+            {
+                draw_button(&self.ui, MENU_BUTTON, "選單");
+            }
         }
         if let Some((c, t0)) = &self.celebrate {
             self.draw_celebration(c, self.time - t0);
@@ -2664,9 +2779,15 @@ impl App {
         draw_rectangle(0.0, 0.0, sw, u.oy, BLACK);
         let bottom = u.sy(VH);
         draw_rectangle(0.0, bottom, sw, sh - bottom + 1.0, BLACK);
-        // 直式時觸控按鍵畫在遊戲畫面下方的黑邊上
+        // 直式：下方黑邊提示橫拿畫面會更大
         if u.portrait {
-            self.pad.draw(u);
+            u.text_center(
+                "橫拿手機畫面會更大",
+                VW / 2.0,
+                VH + u.below * 0.5 - 8.0,
+                14.0,
+                DIM,
+            );
         }
     }
 
@@ -2891,7 +3012,7 @@ impl App {
             u.text_center(&label, VW / 2.0, y, 20.0, c);
         }
         let hint = if self.pad.seen_touch {
-            "點選項，或用方向鍵和 A 鍵確定"
+            "點一下選項"
         } else {
             "方向鍵選擇　Enter／Space 確定（也可以用滑鼠點）"
         };
@@ -3278,6 +3399,8 @@ impl App {
             });
         }
         let t = self.time;
+        // 頭上的記號（任務可接／可回報、告示牌沒看過）：(中心 x, 圖的上緣, 記號)
+        let mut marks: Vec<(f32, f32, rpg_core::HeadMark)> = Vec::new();
         // 實例
         for (i, inst) in m.instances.iter().enumerate() {
             let used = e.state.instances.get(&inst.id).is_some_and(|s| s.used);
@@ -3360,6 +3483,14 @@ impl App {
                 Sprite::Texture(_, size) => (*size / assets.tile_px(*size) * T).into(),
                 _ => (T, T),
             };
+            if let Some(mark) = e.head_mark(inst) {
+                let body = if matches!(sp, Sprite::Sheet(..)) {
+                    2.0 * T
+                } else {
+                    h
+                };
+                marks.push((px + T / 2.0, py + T - body, mark));
+            }
             tall.push(Drawable {
                 // 坐著的載具畫在主角前面，蓋住腳，看起來像坐在船裡
                 bottom: py + T + if riding { 0.5 } else { 0.0 },
@@ -3529,6 +3660,8 @@ impl App {
                         .sprite_ex(&d.sprite, d.x, y, d.w, d.h, WHITE, false, breath);
                 }
                 DrawKind::Walker { row, col, breath } => {
+                    // 腳下的影子：站在哪一格一眼就看得出來
+                    self.ui.shadow(d.x + T / 2.0, d.bottom - 4.0, T * 0.36);
                     if let Sprite::Sheet(tex, f) = &d.sprite {
                         // 16×32 的走路圖填滿一格寬；64×64 的照專案格子大小換算（32 格子是兩格見方）
                         let (w, h, bottom) = if f.x <= 16.0 {
@@ -3599,6 +3732,9 @@ impl App {
                         .sprite(&spr, px + (T - w) / 2.0, py + T - h, w, h, WHITE);
                 }
             }
+        }
+        for (cx, top, mark) in marks {
+            draw_head_mark(&self.ui, cx, top, mark, t);
         }
     }
 
@@ -3697,16 +3833,16 @@ impl App {
                 prog.clone()
             };
             let w = u.measure(name, 13.0).max(u.measure(&line2, 12.0)) + 20.0;
-            u.frame(VW - w - 6.0, 6.0, w, 44.0);
-            u.text(name, VW - w + 4.0, 10.0, 13.0, GOLD);
+            u.frame(VW - w - 6.0, 34.0, w, 44.0);
+            u.text(name, VW - w + 4.0, 38.0, 13.0, GOLD);
             let c = if *st == QuestState::Ready { GREEN } else { INK };
-            u.text(&line2, VW - w + 4.0, 28.0, 12.0, c);
+            u.text(&line2, VW - w + 4.0, 56.0, 12.0, c);
         }
         if matches!(e.mode, Mode::Explore) && u.theme.hints {
             let hint = if self.gp.connected() {
                 "十字鍵 移動　A 調查　B 選單　Start 設定　按住 X 衝刺"
             } else if self.pad.seen_touch {
-                "A 調查／對話　B 選單"
+                "點地面走路　點人物對話　右上角 選單／設定"
             } else {
                 "方向鍵／滑鼠 移動　Space 調查　Esc 選單　Tab 設定（存檔、音效）"
             };
@@ -3873,15 +4009,8 @@ impl App {
         if !typing_done {
             // 還在逐字顯示：不畫選項和「下一頁」記號
         } else if e.dialogue_showing_choices() {
-            let cw = v
-                .choices
-                .iter()
-                .map(|c| u.measure(&c.label, 16.0))
-                .fold(0.0, f32::max)
-                + 48.0;
-            let ch = v.choices.len() as f32 * 26.0 + 14.0;
-            let cy = if top { y + h + 8.0 } else { y - ch - 8.0 };
-            let cx = VW - cw - 20.0;
+            let labels: Vec<&str> = v.choices.iter().map(|c| c.label.as_str()).collect();
+            let (cx, cy, cw, ch) = choice_box(u, &labels, (y, h), top);
             u.frame(cx, cy, cw, ch);
             for (i, c) in v.choices.iter().enumerate() {
                 let col = if i == v.cursor { GOLD } else { INK };
@@ -3930,14 +4059,8 @@ impl App {
             }
             return;
         }
-        let cw = v
-            .choices
-            .iter()
-            .map(|c| u.measure(c, 16.0))
-            .fold(0.0, f32::max)
-            + 48.0;
-        let ch = v.choices.len() as f32 * 26.0 + 14.0;
-        let (cx, cy) = (VW - cw - 20.0, y - ch - 8.0);
+        let labels: Vec<&str> = v.choices.iter().map(|c| c.as_str()).collect();
+        let (cx, cy, cw, ch) = choice_box(u, &labels, (y, h), false);
         u.frame(cx, cy, cw, ch);
         for (i, c) in v.choices.iter().enumerate() {
             let col = if i == v.cursor { GOLD } else { INK };
@@ -4033,13 +4156,11 @@ impl App {
                 }
             }
             Mode::NumberInput(v) => {
-                let n = v.digits.len() as f32;
-                let w = 60.0 + n * 34.0;
-                let (x, y) = ((VW - w) / 2.0, 120.0);
-                u.frame(x, y, w, 110.0);
+                let (x, y, w, h) = number_box(v.digits.len());
+                u.frame(x, y, w, h);
                 u.text_center("請輸入數字", VW / 2.0, y + 10.0, 14.0, DIM);
                 for (i, d) in v.digits.iter().enumerate() {
-                    let dx = x + 30.0 + i as f32 * 34.0;
+                    let dx = x + (w - v.digits.len() as f32 * 34.0) / 2.0 + i as f32 * 34.0;
                     let sel = i == v.cursor;
                     if sel {
                         u.rect(
@@ -4061,18 +4182,22 @@ impl App {
                     );
                 }
                 u.text_center(
-                    "↑↓ 改數字　←→ 換位　Enter 確定　Esc 取消",
+                    "↑↓／點數字上下半 改數字　←→ 換位",
                     VW / 2.0,
                     y + 90.0,
                     11.0,
                     DIM,
                 );
+                let [ok, cancel] = number_buttons(v.digits.len());
+                draw_button(u, ok, "確定");
+                draw_button(u, cancel, "取消");
             }
             _ => {}
         }
     }
 
-    fn draw_shop(&self) {
+    fn draw_shop(&mut self) {
+        let icons = self.item_icons();
         let Some(e) = &self.engine else {
             return;
         };
@@ -4081,7 +4206,7 @@ impl App {
         };
         let u = &self.ui;
         u.rect(0.0, 0.0, VW, VH, Color::new(0.0, 0.0, 0.0, 0.45));
-        let (x, y, w, h) = (60.0, 40.0, VW - 120.0, 270.0);
+        let (x, y, w, h) = SHOP_PANEL;
         u.frame(x, y, w, h);
         u.text(&v.name, x + 16.0, y + 10.0, 16.0, GOLD);
         u.text(
@@ -4136,10 +4261,17 @@ impl App {
             if i == v.cursor {
                 u.cursor(x + 18.0, ry, 15.0);
             }
-            u.text(name, x + 40.0, ry, 15.0, c);
+            draw_item_icon(
+                u,
+                icons.get(id),
+                e.game.project.items.get(id),
+                x + 40.0,
+                ry,
+                17.0,
+            );
+            u.text(name, x + 64.0, ry, 15.0, c);
             u.text(&format!("{price} 金"), x + w - 200.0, ry, 15.0, c);
             u.text(&format!("持有 {owned}"), x + w - 100.0, ry, 13.0, DIM);
-            let _ = id;
         }
         if let Some((id, _, _, _)) = list.get(v.cursor) {
             if let Some(item) = e.game.project.items.get(id) {
@@ -4162,11 +4294,12 @@ impl App {
             }
         }
         let hint = if v.buys {
-            "↑↓ 選擇　←→ 切換買／賣　Enter 確定　Esc 離開"
+            "↑↓／點一下 選擇　Enter／再點一下 確定　←→ 買／賣"
         } else {
-            "↑↓ 選擇　Enter 購買　Esc 離開"
+            "↑↓／點一下 選擇　Enter／再點一下 購買"
         };
-        u.text(hint, x + 16.0, y + h + 8.0, 12.0, DIM);
+        u.text(hint, x + 16.0, y + h + 10.0, 12.0, DIM);
+        draw_button(u, SHOP_CLOSE, "離開");
         if let Some(c) = &v.confirm {
             self.draw_confirm(c);
         }
@@ -4321,12 +4454,7 @@ impl App {
 
     /// 右上角的「設定」按鈕（滑鼠、觸控都能按）。
     fn draw_settings_button(&self) {
-        let u = &self.ui;
-        let (x, y, w, h) = SETTINGS_BUTTON;
-        u.rect(x, y, w, h, Color::new(0.0, 0.0, 0.0, 0.45));
-        let label = u.tr.t("設定");
-        let tw = u.measure_raw(&label, 12.0);
-        u.text(&label, x + (w - tw) / 2.0, y + 4.0, 12.0, INK);
+        draw_button(&self.ui, SETTINGS_BUTTON, "設定");
     }
 
     fn system_label(&self, item: SystemItem) -> String {
@@ -4700,6 +4828,187 @@ impl App {
         }
     }
 
+    /// 對話這一句是不是已經逐字顯示完了。
+    fn dialogue_typed(&self, e: &Engine) -> bool {
+        let Mode::Dialogue(v) = &e.mode else {
+            return true;
+        };
+        if format!("{}#{}", v.dialogue, v.line) != self.typing.0 {
+            return false;
+        }
+        let text = e.dialogue_line().map(|(_, t)| t).unwrap_or_default();
+        let units = rich_units(&self.ui.tr.t(&text));
+        revealed(
+            &units,
+            self.time - self.typing.1,
+            self.typing.2,
+            self.ui.theme.text_cps,
+        ) >= units.len()
+    }
+
+    /// 滑鼠或手機點在對話選項、訊息、商店、選單、輸入畫面上：換成按鍵。
+    /// 列表類的第一下只移動游標（看得到說明），點已經選著的那項才確定。
+    fn mode_click(&self, e: &Engine, p: Vec2) -> Vec<Input> {
+        let u = &self.ui;
+        match &e.mode {
+            Mode::Dialogue(v) => {
+                if !self.dialogue_typed(e) || !e.dialogue_showing_choices() {
+                    return vec![Input::Confirm];
+                }
+                let top = u.theme.dialogue_top;
+                let y = if top { 34.0 } else { 254.0 };
+                let labels: Vec<&str> = v.choices.iter().map(|c| c.label.as_str()).collect();
+                let (cx, cy, cw, _) = choice_box(u, &labels, (y, 96.0), top);
+                match row_at(p, cx, cw, cy + 8.0 - 2.0, 26.0, labels.len()) {
+                    Some(i) => {
+                        let mut v2 = cycle_to(v.cursor, i, labels.len(), Input::Down);
+                        v2.push(Input::Confirm);
+                        v2
+                    }
+                    None => Vec::new(),
+                }
+            }
+            Mode::Message(m) => {
+                if let Some(c) = &m.confirm {
+                    return confirm_click(u, c, p);
+                }
+                if m.choices.is_empty() {
+                    return vec![Input::Confirm];
+                }
+                let labels: Vec<&str> = m.choices.iter().map(|c| c.as_str()).collect();
+                let (cx, cy, cw, _) = choice_box(u, &labels, (254.0, 96.0), false);
+                match row_at(p, cx, cw, cy + 8.0 - 2.0, 26.0, labels.len()) {
+                    Some(i) => {
+                        let mut v2 = cycle_to(m.cursor, i, labels.len(), Input::Down);
+                        v2.push(Input::Confirm);
+                        v2
+                    }
+                    None => Vec::new(),
+                }
+            }
+            Mode::Shop(v) => {
+                if let Some(c) = &v.confirm {
+                    return confirm_click(u, c, p);
+                }
+                let (x, y, w, _) = SHOP_PANEL;
+                if in_rect(p, SHOP_CLOSE) || !in_rect(p, SHOP_PANEL) {
+                    return vec![Input::Cancel];
+                }
+                // 買／賣分頁
+                if v.buys {
+                    for (i, tab) in [ShopTab::Buy, ShopTab::Sell].iter().enumerate() {
+                        let tx = x + 140.0 + i as f32 * 60.0;
+                        if in_rect(p, (tx - 8.0, y + 4.0, 48.0, 30.0)) {
+                            return if *tab == v.tab {
+                                Vec::new()
+                            } else {
+                                vec![Input::Right]
+                            };
+                        }
+                    }
+                }
+                let n = e.shop_list().len();
+                let start = v.cursor.saturating_sub(6);
+                let rows = n.saturating_sub(start).min(7);
+                match row_at(p, x, w, y + 48.0 - 2.0, 26.0, rows) {
+                    Some(r) if start + r == v.cursor => vec![Input::Confirm],
+                    Some(r) => cycle_to(v.cursor, start + r, n, Input::Down),
+                    None => Vec::new(),
+                }
+            }
+            Mode::Menu(m) => {
+                if let Some(c) = &m.confirm {
+                    return confirm_click(u, c, p);
+                }
+                if in_rect(p, MENU_CLOSE) {
+                    return vec![Input::Cancel];
+                }
+                let panels = [
+                    (20.0, 20.0, 200.0, 190.0),
+                    (232.0, 20.0, 388.0, 190.0),
+                    (20.0, 220.0, 600.0, 110.0),
+                ];
+                if !panels.iter().any(|r| in_rect(p, *r)) {
+                    return vec![Input::Cancel];
+                }
+                // 換隊員：點「◀ 1/2 ▶」的左半或右半
+                if e.member_count() > 1 && in_rect(p, (140.0, 22.0, 78.0, 28.0)) {
+                    return vec![if p.x < 179.0 {
+                        Input::Left
+                    } else {
+                        Input::Right
+                    }];
+                }
+                let n = e.inventory_list_of(m.member).len();
+                let start = m.cursor.saturating_sub(5);
+                let rows = n.saturating_sub(start).min(6);
+                match row_at(p, 232.0, 388.0, 52.0 - 2.0, 24.0, rows) {
+                    Some(r) if start + r == m.cursor => vec![Input::Confirm],
+                    Some(r) => cycle_to(m.cursor, start + r, n, Input::Down),
+                    None => Vec::new(),
+                }
+            }
+            Mode::NameInput(v) => {
+                let keys = v.keys();
+                let n = keys.len();
+                let ns = v.suggestions.len();
+                let (x, y, w, h) = (60.0, 40.0, VW - 120.0, 280.0);
+                let mut sx = x + 20.0;
+                let hit = keys.iter().enumerate().position(|(i, k)| match k {
+                    rpg_core::NameKey::Suggest(name) => {
+                        let tw = u.measure_raw(name, 14.0);
+                        let r = (sx - 4.0, y + 80.0, tw + 20.0, 24.0);
+                        sx += tw + 30.0;
+                        in_rect(p, r)
+                    }
+                    rpg_core::NameKey::Char(_) => {
+                        let j = i - ns;
+                        let gx = x + 24.0 + (j % rpg_core::NAME_COLS) as f32 * 30.0;
+                        let gy = y + 110.0 + (j / rpg_core::NAME_COLS) as f32 * 26.0;
+                        in_rect(p, (gx - 7.0, gy - 4.0, 30.0, 26.0))
+                    }
+                    rpg_core::NameKey::Delete => {
+                        in_rect(p, (x + w - 176.0, y + h - 42.0, 70.0, 32.0))
+                    }
+                    rpg_core::NameKey::Done => in_rect(p, (x + w - 96.0, y + h - 42.0, 70.0, 32.0)),
+                });
+                match hit {
+                    Some(i) => {
+                        let mut v2 = cycle_to(v.cursor, i, n, Input::Right);
+                        v2.push(Input::Confirm);
+                        v2
+                    }
+                    None => Vec::new(),
+                }
+            }
+            Mode::NumberInput(v) => {
+                let (bx, by, bw, bh) = number_box(v.digits.len());
+                let [ok, cancel] = number_buttons(v.digits.len());
+                if in_rect(p, ok) {
+                    return vec![Input::Confirm];
+                }
+                if in_rect(p, cancel) || !in_rect(p, (bx, by, bw, bh)) {
+                    return vec![Input::Cancel];
+                }
+                for i in 0..v.digits.len() {
+                    let dx = bx + (bw - v.digits.len() as f32 * 34.0) / 2.0 + i as f32 * 34.0;
+                    if p.x >= dx - 5.0 && p.x < dx + 29.0 && p.y >= by + 18.0 && p.y < by + 88.0 {
+                        let mut v2 = cycle_to(v.cursor, i, v.digits.len(), Input::Right);
+                        // 點數字上半加一、下半減一
+                        v2.push(if p.y < by + 55.0 {
+                            Input::Up
+                        } else {
+                            Input::Down
+                        });
+                        return v2;
+                    }
+                }
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     fn draw_help(&self) {
         let u = &self.ui;
         u.rect(0.0, 0.0, VW, VH, Color::new(0.0, 0.0, 0.0, 0.55));
@@ -4716,18 +5025,13 @@ impl App {
     fn draw_confirm(&self, c: &rpg_core::ConfirmBox) {
         let u = &self.ui;
         u.rect(0.0, 0.0, VW, VH, Color::new(0.0, 0.0, 0.0, 0.35));
-        let w = 380.0;
-        let text = u.tr.t(&c.text);
-        let lines = u.wrap(&text, 16.0, w - 32.0);
-        let h = 24.0 + lines.len() as f32 * 22.0 + 40.0;
-        let (x, y) = ((VW - w) / 2.0, (VH - h) / 2.0);
+        let ((x, y, w, h), lines, buttons) = confirm_layout(u, c);
         u.frame(x, y, w, h);
         for (i, l) in lines.iter().enumerate() {
             u.text(l, x + 16.0, y + 14.0 + i as f32 * 22.0, 16.0, INK);
         }
-        let cy = y + h - 34.0;
         for (i, label) in rpg_core::CONFIRM_CHOICES.iter().enumerate() {
-            let cx = x + w / 2.0 - 70.0 + i as f32 * 90.0;
+            let (cx, cy) = (buttons[i].x, buttons[i].y);
             let col = if i == c.cursor { GOLD } else { INK };
             if i == c.cursor {
                 u.cursor(cx, cy, 16.0);
@@ -4736,7 +5040,36 @@ impl App {
         }
     }
 
-    fn draw_menu(&self) {
+    /// 選單、商店列表裡道具的小圖示（道具有寫 sprite 就用它，沒有就依種類挑內建圖示）。
+    fn item_icons(&mut self) -> HashMap<String, Sprite> {
+        let Some(e) = &self.engine else {
+            return HashMap::new();
+        };
+        let ids: Vec<String> = match &e.mode {
+            Mode::Menu(m) => e
+                .inventory_list_of(m.member)
+                .into_iter()
+                .map(|x| x.0)
+                .collect(),
+            Mode::Shop(_) => e.shop_list().into_iter().map(|x| x.0).collect(),
+            _ => Vec::new(),
+        };
+        let names: Vec<(String, String)> = ids
+            .into_iter()
+            .filter_map(|id| {
+                let n = item_icon_name(e.game.project.items.get(&id)?)?;
+                Some((id, n))
+            })
+            .collect();
+        names
+            .into_iter()
+            .map(|(id, n)| (id, self.assets.get(&n)))
+            .filter(|(_, sp)| !matches!(sp, Sprite::Placeholder(..)))
+            .collect()
+    }
+
+    fn draw_menu(&mut self) {
+        let icons = self.item_icons();
         let Some(e) = &self.engine else {
             return;
         };
@@ -4807,9 +5140,11 @@ impl App {
         }
         rows.extend(gear_rows);
         rows.extend([]);
-        let gap = if rows.len() > 8 { 17.0 } else { 19.0 };
+        // 列數多（職業、MP、很多裝備欄位）就縮小行距與字級，不要超出框
+        let gap = (152.0 / rows.len().max(1) as f32).min(19.0);
+        let size = (gap - 2.0).min(14.0);
         for (i, r) in rows.iter().enumerate() {
-            u.text(r, 34.0, 54.0 + i as f32 * gap, 14.0, INK);
+            u.text(r, 34.0, 54.0 + i as f32 * gap, size, INK);
         }
         // 道具
         u.frame(232.0, 20.0, 388.0, 190.0);
@@ -4828,15 +5163,22 @@ impl App {
                 u.cursor(244.0, y, 14.0);
             }
             let tag = if *equipped { "【裝備中】" } else { "" };
+            draw_item_icon(
+                u,
+                icons.get(id),
+                e.game.project.items.get(id),
+                262.0,
+                y,
+                16.0,
+            );
             u.text(
                 &format!("{}{}", u.tr.t(name), u.tr.t(tag)),
-                262.0,
+                284.0,
                 y,
                 14.0,
                 c,
             );
             u.text(&format!("×{n}"), 560.0, y, 14.0, c);
-            let _ = id;
         }
         if let Some((id, _, _, _)) = list.get(m.cursor) {
             if let Some(item) = e.game.project.items.get(id) {
@@ -4879,11 +5221,12 @@ impl App {
             );
         }
         let hint = if count > 1 {
-            "↑↓ 選擇　←→ 切換隊員　Enter 使用／裝備　Esc 關閉"
+            "↑↓ 選擇　Enter 使用／裝備　←→ 換隊員（也可以用點的）"
         } else {
-            "↑↓ 選擇　Enter 使用／裝備　Esc 關閉"
+            "↑↓ 選擇　Enter 使用／裝備（也可以用點的）"
         };
         u.text(hint, 24.0, 338.0, 12.0, DIM);
+        draw_button(u, MENU_CLOSE, "關閉");
         if let Some(c) = &m.confirm {
             self.draw_confirm(c);
         }
@@ -6087,6 +6430,42 @@ fn rich_layout(u: &Ui, units: &[RichUnit], size: f32, max_w: f32) -> Vec<Vec<(us
 }
 
 /// 沒有圖的道具：依種類畫一個小圖示（藥水、劍、盾、鑰匙、寶石）。
+/// 道具沒寫 sprite 時依種類用的內建小圖示（Kenney Tiny Dungeon，CC0）。
+fn item_icon_name(item: &rpg_schema::model::Item) -> Option<String> {
+    use rpg_schema::model::ItemKind;
+    if let Some(s) = &item.sprite {
+        return Some(s.clone());
+    }
+    let ty = item.equip_type.as_deref().unwrap_or("").to_lowercase();
+    let name = match item.kind {
+        ItemKind::Consumable if item.heal > 0 => "icon_potion_red",
+        ItemKind::Consumable if item.mp > 0 => "icon_potion_blue",
+        ItemKind::Consumable => "icon_potion_green",
+        ItemKind::Weapon if ty.contains("axe") => "icon_axe",
+        ItemKind::Weapon if ["staff", "rod", "wand"].iter().any(|k| ty.contains(k)) => "icon_staff",
+        ItemKind::Weapon if ["dagger", "knife"].iter().any(|k| ty.contains(k)) => "icon_dagger",
+        ItemKind::Weapon => "icon_sword",
+        ItemKind::Armor => "icon_shield",
+        _ => return None,
+    };
+    Some(name.to_string())
+}
+
+/// 列表裡的道具小圖示：有圖就畫圖，沒有就畫內建的簡單圖形。
+fn draw_item_icon(
+    u: &Ui,
+    sprite: Option<&Sprite>,
+    item: Option<&rpg_schema::model::Item>,
+    x: f32,
+    y: f32,
+    s: f32,
+) {
+    match sprite {
+        Some(sp) => u.sprite(sp, x, y, s, s, WHITE),
+        None => draw_item_glyph(u, item, x, y, s),
+    }
+}
+
 fn draw_item_glyph(u: &Ui, item: Option<&rpg_schema::model::Item>, x: f32, y: f32, s: f32) {
     use rpg_schema::model::ItemKind;
     let (kind, mp) = item.map_or((ItemKind::Material, false), |i| (i.kind, i.mp > 0));
@@ -6808,6 +7187,8 @@ pub async fn run(source: Source) {
         crate::perf::heap_mb()
     ));
 
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut frame_clock = std::time::Instant::now();
     loop {
         if app.project.is_none() && app.engine.is_none() {
             // 一開始就有錯：等檔案修好
@@ -6868,6 +7249,19 @@ pub async fn run(source: Source) {
             }
             std::process::exit(0);
         }
+        // 桌面版更新上限每秒 60 張（高更新率螢幕不用跟著跑 144 張；自動遊玩測試不限）
+        #[cfg(not(target_arch = "wasm32"))]
+        if app.autoplay.is_none() {
+            let min = std::time::Duration::from_micros(16_400);
+            let spent = frame_clock.elapsed();
+            if spent < min {
+                std::thread::sleep(min - spent);
+            }
+        }
         next_frame().await;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            frame_clock = std::time::Instant::now();
+        }
     }
 }

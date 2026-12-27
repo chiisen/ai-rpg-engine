@@ -147,6 +147,17 @@ pub struct ShopView {
     pub confirm: Option<ConfirmBox>,
 }
 
+/// 地圖上實例頭上的記號。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeadMark {
+    /// 有任務可以接（!）。
+    QuestOffer,
+    /// 任務目標完成、可以回報（?）。
+    QuestReady,
+    /// 告示牌還沒看過（!）。
+    Unread,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mode {
     Explore,
@@ -876,6 +887,30 @@ impl Engine {
 
     pub fn item_count(&self, id: &str) -> u32 {
         self.state.inventory.get(id).copied().unwrap_or(0)
+    }
+
+    /// 地圖上這個實例頭上要畫的記號：NPC 有任務可接、可回報；告示牌還沒看過。
+    pub fn head_mark(&self, inst: &rpg_schema::Instance) -> Option<HeadMark> {
+        match &inst.kind {
+            InstanceKind::Npc(n) if !self.npc_hidden(n) => {
+                let mut mark = None;
+                for (qid, q) in &self.game.project.quests {
+                    if q.giver != n.npc {
+                        continue;
+                    }
+                    match self.quest_state(qid) {
+                        QuestState::Ready => return Some(HeadMark::QuestReady),
+                        QuestState::NotStarted if self.check(&q.requires) => {
+                            mark = Some(HeadMark::QuestOffer)
+                        }
+                        _ => {}
+                    }
+                }
+                mark
+            }
+            InstanceKind::Sign(_) if !self.used(&inst.id) => Some(HeadMark::Unread),
+            _ => None,
+        }
     }
 
     pub fn quest_state(&self, id: &str) -> QuestState {
@@ -1938,6 +1973,8 @@ impl Engine {
                     return;
                 }
                 InstanceKind::Sign(b) => {
+                    // 看過了：頭上的提示記號拿掉
+                    self.mark_used(&inst.id);
                     self.mode = Mode::Message(MessageView {
                         speaker: None,
                         text: self.format(&b.sign),

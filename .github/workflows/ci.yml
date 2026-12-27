@@ -79,6 +79,11 @@ jobs:
           # 找不到 game.json 時回 404，播放器就改玩內建範例
           printf '<!DOCTYPE html><meta charset="utf-8"><title>404</title><p>找不到這個頁面。<a href="./">回到遊戲</a></p>\n' > site/404.html
           ls -la site
+      - name: 網頁版瀏覽器檢查（每秒畫幾張不超過上限、沒有網頁錯誤）
+        run: |
+          pip install playwright
+          python3 -m playwright install --with-deps chromium
+          python3 tools/web_check.py site
       - name: 打包成 GitHub Pages 檔案
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.changes.outputs.web == 'true'
         uses: actions/upload-pages-artifact@v3
