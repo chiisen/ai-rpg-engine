@@ -137,6 +137,24 @@ pub struct SaveState {
     /// weather 指令設的天氣與當時的地圖；換地圖就失效。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weather: Option<(String, rpg_schema::model::WeatherKind)>,
+    /// 畫面上的圖片與標題卡（issue #49），鍵是圖片欄位 id。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pictures: BTreeMap<String, Picture>,
+}
+
+/// 一張顯示中的圖片（或標題卡）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Picture {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    pub x: f32,
+    pub y: f32,
+    pub scale: f32,
+    pub opacity: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit: Option<rpg_schema::model::PictureFit>,
 }
 
 /// 計時器：剩下幾秒、時間到要執行的指令。

@@ -2046,6 +2046,8 @@ impl App {
                                 Color::new(0.0, 0.0, 0.0, self.cut.dark.min(1.0)),
                             );
                         }
+                        // 圖片畫在淡出的黑幕上面：標題卡就是黑底大字
+                        self.draw_pictures();
                         let cut = self.cut.playing()
                             || self
                                 .engine
@@ -2236,6 +2238,49 @@ impl App {
         match &self.anim {
             Some(a) => a.from.lerp(a.to, a.t.clamp(0.0, 1.0)),
             None => vec2(e.state.x as f32, e.state.y as f32),
+        }
+    }
+
+    /// 圖片、CG 與標題卡（issue #49），畫在地圖與色調上面、對話框下面。
+    fn draw_pictures(&mut self) {
+        use rpg_schema::model::PictureFit;
+        let pics: Vec<rpg_core::Picture> = self
+            .cut
+            .fx
+            .pictures
+            .values()
+            .filter_map(|a| a.now())
+            .collect();
+        for p in pics {
+            if p.opacity <= 0.0 {
+                continue;
+            }
+            let white = Color::new(1.0, 1.0, 1.0, p.opacity);
+            if let Some(text) = &p.text {
+                let size = 30.0 * p.scale;
+                self.ui.text_center(
+                    text,
+                    p.x,
+                    p.y - size * 0.6,
+                    size,
+                    Color::new(1.0, 0.95, 0.8, p.opacity),
+                );
+                continue;
+            }
+            let Some(name) = &p.image else { continue };
+            let spr = self.assets.get(name);
+            let (iw, ih) = match &spr {
+                Sprite::Texture(_, size) => (size.x, size.y),
+                _ => (64.0, 64.0),
+            };
+            let s = match p.fit {
+                Some(PictureFit::Cover) => (VW / iw).max(VH / ih),
+                Some(PictureFit::Contain) => (VW / iw).min(VH / ih),
+                _ => p.scale,
+            };
+            let (w, h) = (iw * s, ih * s);
+            self.ui
+                .sprite(&spr, p.x - w / 2.0, p.y - h / 2.0, w, h, white);
         }
     }
 
@@ -4397,6 +4442,51 @@ struct ScreenFx {
     /// 色調漸變或天氣剛被指令改過：等引擎那邊確定後才自動對齊。
     synced: bool,
     weather: Option<rpg_schema::model::WeatherKind>,
+    /// 顯示中的圖片（issue #49）：從 from 漸變到 to，t／dur。
+    pictures: std::collections::BTreeMap<String, PicAnim>,
+}
+
+struct PicAnim {
+    from: Option<rpg_core::Picture>,
+    to: Option<rpg_core::Picture>,
+    t: f32,
+    dur: f32,
+}
+
+impl PicAnim {
+    fn done(&self) -> bool {
+        self.t >= self.dur
+    }
+    /// 目前畫面上的樣子（漸變中就內插）。
+    fn now(&self) -> Option<rpg_core::Picture> {
+        let k = if self.dur <= 0.0 {
+            1.0
+        } else {
+            (self.t / self.dur).min(1.0)
+        };
+        let hidden = |p: &rpg_core::Picture| rpg_core::Picture {
+            opacity: 0.0,
+            ..p.clone()
+        };
+        let (a, b) = match (&self.from, &self.to) {
+            (None, None) => return None,
+            (Some(a), None) => (a.clone(), hidden(a)),
+            (None, Some(b)) => (hidden(b), b.clone()),
+            (Some(a), Some(b)) if a.image != b.image || a.text != b.text => {
+                // 換了圖：直接換成新圖淡入
+                (hidden(b), b.clone())
+            }
+            (Some(a), Some(b)) => (a.clone(), b.clone()),
+        };
+        let l = |x: f32, y: f32| x + (y - x) * k;
+        Some(rpg_core::Picture {
+            x: l(a.x, b.x),
+            y: l(a.y, b.y),
+            scale: l(a.scale, b.scale),
+            opacity: l(a.opacity, b.opacity),
+            ..b
+        })
+    }
 }
 
 impl ScreenFx {
@@ -4411,6 +4501,10 @@ impl ScreenFx {
         if self.tint_t < self.tint_dur {
             self.tint_t = (self.tint_t + dt).min(self.tint_dur);
         }
+        for a in self.pictures.values_mut() {
+            a.t = (a.t + dt).min(a.dur);
+        }
+        self.pictures.retain(|_, a| !(a.done() && a.to.is_none()));
     }
 
     /// 沒有過場在播時，跟引擎目前的色調與天氣對齊（換地圖、讀檔時直接換上）。
@@ -4421,6 +4515,27 @@ impl ScreenFx {
             self.tint_to = tint;
         }
         self.weather = e.current_weather();
+        // 圖片：讀檔、換專案時直接對齊引擎（漸變中的不動）
+        let pics = &e.state.pictures;
+        self.pictures
+            .retain(|id, a| !a.done() || pics.contains_key(id));
+        for (id, p) in pics {
+            let same = self
+                .pictures
+                .get(id)
+                .is_some_and(|a| !a.done() || a.to.as_ref() == Some(p));
+            if !same {
+                self.pictures.insert(
+                    id.clone(),
+                    PicAnim {
+                        from: Some(p.clone()),
+                        to: Some(p.clone()),
+                        t: 0.0,
+                        dur: 0.0,
+                    },
+                );
+            }
+        }
         self.synced = true;
     }
 
@@ -4441,6 +4556,18 @@ impl ScreenFx {
                 self.tint_dur = *seconds;
             }
             CutEvent::Weather { weather } => self.weather = *weather,
+            CutEvent::Picture { id, to, seconds } => {
+                let from = self.pictures.get(id).and_then(|a| a.now());
+                self.pictures.insert(
+                    id.clone(),
+                    PicAnim {
+                        from,
+                        to: to.clone(),
+                        t: 0.0,
+                        dur: *seconds,
+                    },
+                );
+            }
             _ => {}
         }
     }
@@ -4556,7 +4683,8 @@ impl CutPlay {
                 CutEvent::Shake { .. }
                 | CutEvent::Flash { .. }
                 | CutEvent::Tint { .. }
-                | CutEvent::Weather { .. } => 0.0,
+                | CutEvent::Weather { .. }
+                | CutEvent::Picture { .. } => 0.0,
             };
             let step = budget.min(dur - *t).max(0.0);
             *t += step;
@@ -4609,7 +4737,8 @@ impl CutPlay {
                 CutEvent::Shake { .. }
                 | CutEvent::Flash { .. }
                 | CutEvent::Tint { .. }
-                | CutEvent::Weather { .. } => {
+                | CutEvent::Weather { .. }
+                | CutEvent::Picture { .. } => {
                     if *t == 0.0 || dur <= 0.0 {
                         self.fx.apply(ev);
                     }

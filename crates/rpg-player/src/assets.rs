@@ -391,7 +391,7 @@ impl Assets {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(root) = &self.root {
-            for dir in ["sprites", "tiles"] {
+            for dir in ["sprites", "tiles", "pictures"] {
                 let p = root.join("assets").join(dir).join(format!("{name}.png"));
                 if let Ok(bytes) = std::fs::read(&p) {
                     if let Some(s) = texture(&bytes, self.smooth) {

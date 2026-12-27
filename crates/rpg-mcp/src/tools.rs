@@ -913,7 +913,7 @@ fn rename(a: &RenameArgs) -> Result<Value, Value> {
     // 專案 assets 裡的同名圖片（含四方向）
     let mut moves: Vec<(String, String)> = Vec::new();
     if let Some(root) = dir.parent() {
-        for sub in ["sprites", "tiles"] {
+        for sub in ["sprites", "tiles", "pictures"] {
             for suffix in ["", "_up", "_down", "_left", "_right"] {
                 let old = format!("assets/{sub}/{}{suffix}.png", a.old_id);
                 let new = format!("assets/{sub}/{}{suffix}.png", a.new_id);

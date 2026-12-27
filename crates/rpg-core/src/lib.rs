@@ -340,6 +340,12 @@ pub enum CutEvent {
     Weather {
         weather: Option<rpg_schema::model::WeatherKind>,
     },
+    /// 圖片變成 to（None 是收掉），花 seconds 秒漸變（issue #49）。
+    Picture {
+        id: String,
+        to: Option<Picture>,
+        seconds: f32,
+    },
 }
 
 impl Engine {
@@ -389,6 +395,7 @@ impl Engine {
             timer: None,
             tint: None,
             weather: None,
+            pictures: BTreeMap::new(),
         };
         let mut e = Engine {
             game,
@@ -1967,6 +1974,70 @@ impl Engine {
                     color: self.current_tint(),
                     seconds: seconds.unwrap_or(1.0).clamp(0.0, 10.0),
                 });
+            }
+            Step::ShowPicture {
+                id,
+                image,
+                text,
+                x,
+                y,
+                scale,
+                opacity,
+                fit,
+                seconds,
+            } => {
+                let pic = Picture {
+                    image,
+                    text,
+                    x: x.unwrap_or(320.0),
+                    y: y.unwrap_or(180.0),
+                    scale: scale.unwrap_or(1.0).clamp(0.01, 16.0),
+                    opacity: opacity.unwrap_or(1.0).clamp(0.0, 1.0),
+                    fit,
+                };
+                self.state.pictures.insert(id.clone(), pic.clone());
+                self.cut_events.push(CutEvent::Picture {
+                    id,
+                    to: Some(pic),
+                    seconds: seconds.unwrap_or(0.4).clamp(0.0, 10.0),
+                });
+            }
+            Step::MovePicture {
+                id,
+                x,
+                y,
+                scale,
+                opacity,
+                seconds,
+            } => {
+                if let Some(p) = self.state.pictures.get_mut(&id) {
+                    p.x = x.unwrap_or(p.x);
+                    p.y = y.unwrap_or(p.y);
+                    p.scale = scale.map(|s| s.clamp(0.01, 16.0)).unwrap_or(p.scale);
+                    p.opacity = opacity.map(|o| o.clamp(0.0, 1.0)).unwrap_or(p.opacity);
+                    let to = Some(p.clone());
+                    self.cut_events.push(CutEvent::Picture {
+                        id,
+                        to,
+                        seconds: seconds.unwrap_or(0.6).clamp(0.0, 10.0),
+                    });
+                }
+            }
+            Step::HidePicture { id, seconds } => {
+                let ids: Vec<String> = if id == "all" {
+                    self.state.pictures.keys().cloned().collect()
+                } else {
+                    vec![id]
+                };
+                for id in ids {
+                    if self.state.pictures.remove(&id).is_some() {
+                        self.cut_events.push(CutEvent::Picture {
+                            id,
+                            to: None,
+                            seconds: seconds.unwrap_or(0.4).clamp(0.0, 10.0),
+                        });
+                    }
+                }
             }
             Step::Weather { weather } => {
                 self.state.weather = Some((self.state.map.clone(), weather));

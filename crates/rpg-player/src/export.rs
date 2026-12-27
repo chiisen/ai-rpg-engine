@@ -34,7 +34,7 @@ pub fn project_images(game_data: &Path, p: &Project) -> BTreeMap<String, Vec<u8>
     };
     let mut out = BTreeMap::new();
     for name in used_images(p) {
-        for dir in ["sprites", "tiles"] {
+        for dir in ["sprites", "tiles", "pictures"] {
             let path = root.join("assets").join(dir).join(format!("{name}.png"));
             if let Ok(bytes) = std::fs::read(&path) {
                 out.insert(name.clone(), bytes);

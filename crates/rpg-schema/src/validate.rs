@@ -303,6 +303,23 @@ impl<'a> Validator<'a> {
         self.tiles.get(tile).copied().unwrap_or(false)
     }
 
+    fn check_picture_nums(&mut self, scale: Option<f32>, opacity: Option<f32>, sp: &str) {
+        if scale.is_some_and(|s| !(s > 0.0 && s <= 16.0)) {
+            self.err(
+                "invalid_value",
+                format!("{sp}.scale"),
+                "scale 要大於 0、最多 16",
+            );
+        }
+        if opacity.is_some_and(|o| !(0.0..=1.0).contains(&o)) {
+            self.err(
+                "invalid_value",
+                format!("{sp}.opacity"),
+                "opacity 要在 0 到 1 之間",
+            );
+        }
+    }
+
     fn check_secs(&mut self, seconds: Option<f32>, sp: &str) {
         if seconds.is_some_and(|s| !(0.0..=10.0).contains(&s)) {
             self.err(
@@ -1050,6 +1067,42 @@ impl<'a> Validator<'a> {
                     self.check_secs(*seconds, &sp);
                 }
                 Step::Weather { .. } => {}
+                Step::ShowPicture {
+                    id,
+                    image,
+                    text,
+                    scale,
+                    opacity,
+                    seconds,
+                    ..
+                } => {
+                    if id.is_empty() || id == "all" {
+                        self.err("invalid_value", format!("{sp}.id"), "id 不能是空字串或 all");
+                    }
+                    if image.is_some() == text.is_some() {
+                        self.err(
+                            "invalid_value",
+                            sp.clone(),
+                            "show_picture 要給 image（圖片）或 text（標題卡）其中一個",
+                        );
+                    }
+                    self.check_picture_nums(*scale, *opacity, &sp);
+                    self.check_secs(*seconds, &sp);
+                }
+                Step::MovePicture {
+                    id,
+                    scale,
+                    opacity,
+                    seconds,
+                    ..
+                } => {
+                    if id.is_empty() {
+                        self.err("invalid_value", format!("{sp}.id"), "id 不能是空字串");
+                    }
+                    self.check_picture_nums(*scale, *opacity, &sp);
+                    self.check_secs(*seconds, &sp);
+                }
+                Step::HidePicture { seconds, .. } => self.check_secs(*seconds, &sp),
                 Step::Wait { seconds } => {
                     if !(0.0..=10.0).contains(seconds) {
                         self.err(

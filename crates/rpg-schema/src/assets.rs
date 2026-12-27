@@ -123,7 +123,7 @@ pub struct AssetList {
 /// 讀取專案 assets/{sprites,tiles}/ 底下的 PNG 名稱。
 pub fn project_images(root: &Path) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
-    for dir in ["sprites", "tiles"] {
+    for dir in ["sprites", "tiles", "pictures"] {
         let Ok(rd) = std::fs::read_dir(root.join("assets").join(dir)) else {
             continue;
         };

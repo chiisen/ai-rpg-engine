@@ -26,7 +26,7 @@ rpg MCP 連上時會給一份使用指引（工具說明與 instructions），�
 7. **過場劇情**：地圖檔的 `cutscenes` 在進入地圖時自動播放（預設只播一次），用 `move`（path 寫 U、D、L、R）、`face`、`camera`、`fade`、`wait` 加上 `say` 演出。NPC 走完會留在新位置，要回原位就再走回去。
 8. **載具**：legend 寫 `vehicle` 積木（預設是小船，`on` 列出能走的圖塊，預設 water），玩家面向它按確認坐上去，往陸地走就下船。要做只有坐船到得了的地方，就把寶箱或出口放在水中央的小島上；`simulate` 會自己坐船去拿。
 9. **介面外觀**：使用者想改顏色、字大小、對話框位置時，用 `apply_changes` 的 `kind=ui`，不用改程式。
-10. **開關與條件**：`gate` 的 `open_when`、NPC 的 `hidden_when`、對話與指令的條件（flag、has_item、quest、in_party、var 搭配 at_least／below／equals、gold、level）。要計數就用 `set_var`（add／sub），對話用 `{var:名稱}` 顯示；機率事件用 `random` 指令。好幾個地方要做同一串事（發獎勵、播同一段劇情），寫成共用事件（`kind=common_event`）再用 `call` 呼叫。讓玩家取名用 `input_name`（中文名字放 `suggestions`），輸入密碼或數量用 `input_number` 存進變數；限時事件用 `timer`（`seconds` 加 `on_end`，`action: stop` 停掉）。演出可以加 `shake`、`flash`、`tint`（傍晚、夜晚）、`weather`（雨、雪、霧），地圖檔也能直接寫 `weather` 和 `tint`。對話文字可以用 `{color:red}…{/color}`、`{icon:道具ID}`、`{wait:0.5}`、`{speed:fast}`。
+10. **開關與條件**：`gate` 的 `open_when`、NPC 的 `hidden_when`、對話與指令的條件（flag、has_item、quest、in_party、var 搭配 at_least／below／equals、gold、level）。要計數就用 `set_var`（add／sub），對話用 `{var:名稱}` 顯示；機率事件用 `random` 指令。好幾個地方要做同一串事（發獎勵、播同一段劇情），寫成共用事件（`kind=common_event`）再用 `call` 呼叫。讓玩家取名用 `input_name`（中文名字放 `suggestions`），輸入密碼或數量用 `input_number` 存進變數；限時事件用 `timer`（`seconds` 加 `on_end`，`action: stop` 停掉）。演出可以加 `shake`、`flash`、`tint`（傍晚、夜晚）、`weather`（雨、雪、霧），地圖檔也能直接寫 `weather` 和 `tint`。CG 與標題卡用 `show_picture`／`move_picture`／`hide_picture`（圖片放 assets/pictures，演出結束記得 hide）。對話文字可以用 `{color:red}…{/color}`、`{icon:道具ID}`、`{wait:0.5}`、`{speed:fast}`。
 11. 一次把相關的改動放進同一個 `apply_changes`；同一批裡的順序不重要，驗證看的是合併後的結果。
 
 ## 做完一定要跑的檢查

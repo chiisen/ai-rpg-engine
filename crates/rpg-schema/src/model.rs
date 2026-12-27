@@ -701,6 +701,50 @@ pub enum Step {
     Weather {
         weather: WeatherKind,
     },
+    /// 顯示圖片或標題卡（v0.10.0，issue #49）：id 是圖片欄位名稱（同 id 再顯示會換掉）；
+    /// image 是圖片 ID（專案 assets/pictures、sprites 底下的 PNG），或用 text 顯示一行大字（標題卡）。
+    /// x、y 是中心點（畫面 640×360，預設正中央）；fit: cover 鋪滿全螢幕（CG）、contain 完整放進畫面。
+    /// 圖片會一直留在畫面上（存檔也記住），用 hide_picture 收掉。
+    ShowPicture {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        image: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        y: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scale: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opacity: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fit: Option<PictureFit>,
+        /// 淡入秒數，預設 0.4。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seconds: Option<f32>,
+    },
+    /// 移動、縮放或改透明度（沒寫的欄位不變）；seconds 預設 0.6。
+    MovePicture {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        y: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scale: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opacity: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seconds: Option<f32>,
+    },
+    /// 收掉圖片（淡出，seconds 預設 0.4）；id 寫 all 收掉全部。
+    HidePicture {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seconds: Option<f32>,
+    },
     /// 數值變數（v0.10.0，issue #45）：op 是 set（預設）、add、sub。變數存在存檔裡，對話可用 {var:名稱} 顯示。
     SetVar {
         var: String,
@@ -819,6 +863,18 @@ impl Dir {
             Dir::Right => (1, 0),
         }
     }
+}
+
+/// 圖片怎麼放進畫面。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PictureFit {
+    /// 原尺寸乘上 scale（預設）。
+    None,
+    /// 等比例鋪滿整個畫面（多的裁掉），適合 CG。
+    Cover,
+    /// 等比例完整放進畫面。
+    Contain,
 }
 
 /// 天氣種類。

@@ -183,6 +183,33 @@ pub fn used_images(p: &Project) -> std::collections::BTreeSet<String> {
             }
         }
     }
+    // show_picture 用到的圖（指令散在對話、地圖、共用事件、遇敵、任務裡，用 JSON 找）
+    fn pictures(v: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
+        match v {
+            serde_json::Value::Object(o) => {
+                if o.get("cmd").and_then(|c| c.as_str()) == Some("show_picture") {
+                    if let Some(img) = o.get("image").and_then(|i| i.as_str()) {
+                        out.insert(img.to_string());
+                    }
+                }
+                o.values().for_each(|x| pictures(x, out));
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|x| pictures(x, out)),
+            _ => {}
+        }
+    }
+    for v in [
+        serde_json::to_value(&p.dialogues),
+        serde_json::to_value(&p.maps),
+        serde_json::to_value(&p.config),
+        serde_json::to_value(&p.encounters),
+        serde_json::to_value(&p.quests),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        pictures(&v, &mut out);
+    }
     out
 }
 

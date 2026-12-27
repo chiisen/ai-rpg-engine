@@ -44,6 +44,7 @@ pub const INSTRUCTIONS: &str = "\
 - 輸入名字與數字：{\"cmd\": \"input_name\", \"who\": \"player\"（或夥伴 ID）, \"max\": 8, \"suggestions\": [\"亞倫\", ...]}（中文名字放 suggestions，玩家也能用鍵盤打字）；{\"cmd\": \"input_number\", \"var\": 名稱, \"digits\": 4} 存進變數。
 - 計時器：{\"cmd\": \"timer\", \"seconds\": 30, \"on_end\": [指令...]} 開始倒數（畫面上方顯示，戰鬥和選單時暫停，存檔會記住）；{\"cmd\": \"timer\", \"action\": \"stop\"} 停掉，不執行 on_end。同時只有一個計時器。
 - 畫面效果：{\"cmd\": \"shake\", \"power\": 4, \"seconds\": 0.5}、{\"cmd\": \"flash\", \"color\": \"white\"（red、yellow、blue、black 或 #RRGGBB）}、{\"cmd\": \"tint\", \"tint\": \"night\"（dusk、sepia、dark、none、map 或 #RRGGBBAA）, \"seconds\": 1}（會一直保持，map 回到地圖自己的色調）、{\"cmd\": \"weather\", \"weather\": \"rain\"（snow、fog、none，只影響目前地圖）}。效果不佔過場時間，要等就接 wait。地圖檔也可以寫 \"weather\" 和 \"tint\"（例如洞窟 dark、森林 fog）。
+- 圖片與標題卡：{\"cmd\": \"show_picture\", \"id\": 欄位名稱, \"image\": 圖片ID（PNG 放 assets/pictures）或 \"text\": 標題卡文字, \"x\", \"y\"（中心，畫面 640×360）, \"scale\", \"opacity\", \"fit\": \"cover\"（CG 鋪滿）或 \"contain\", \"seconds\": 淡入秒數}；move_picture（id 加要改的 x、y、scale、opacity、seconds）；hide_picture（id，all 收全部）。圖片畫在淡出黑幕上面，fade out 後 show_picture text 就是黑底標題卡；圖片會留著直到 hide_picture。
 - 隊伍：project.json 的 companions 定義夥伴，指令 join_party／leave_party 加入或離開（最多 4 人）。
 - 同一批 changes 裡的順序不重要，引擎驗證的是合併後的結果。
 - 不確定欄位時用 get_schema 取得該種類的 JSON Schema。";

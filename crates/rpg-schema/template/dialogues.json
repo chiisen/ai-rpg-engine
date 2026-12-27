@@ -82,6 +82,58 @@
         ]
       },
       {
+        "label": "看看圖片與標題卡",
+        "do": [
+          {
+            "cmd": "fade",
+            "to": "out",
+            "seconds": 0.4
+          },
+          {
+            "cmd": "show_picture",
+            "id": "card",
+            "text": "第二章　新的旅程",
+            "seconds": 0.6
+          },
+          {
+            "cmd": "wait",
+            "seconds": 1.5
+          },
+          {
+            "cmd": "hide_picture",
+            "id": "card",
+            "seconds": 0.5
+          },
+          {
+            "cmd": "fade",
+            "to": "in",
+            "seconds": 0.4
+          },
+          {
+            "cmd": "show_picture",
+            "id": "slime",
+            "image": "enemy_slime",
+            "x": 560,
+            "y": 150,
+            "scale": 3
+          },
+          {
+            "cmd": "move_picture",
+            "id": "slime",
+            "x": 320,
+            "seconds": 1
+          },
+          {
+            "cmd": "say",
+            "dialogue": "dlg_elder_pic"
+          },
+          {
+            "cmd": "hide_picture",
+            "id": "all"
+          }
+        ]
+      },
+      {
         "label": "沒事"
       }
     ]
@@ -251,6 +303,13 @@
     "lines": [
       "天黑了還下起雪……開玩笑的，這是畫面效果。",
       "【引擎導覽】shake 震動、flash 閃光、tint 色調（dusk 傍晚、night 夜晚、sepia 懷舊）、weather 天氣（rain、snow、fog）。地圖檔也能寫 weather 和 tint，例如森林深處有霧。"
+    ]
+  },
+  "dlg_elder_pic": {
+    "speaker": "村長",
+    "lines": [
+      "這隻史萊姆是一張圖片，不是真的怪物。",
+      "【引擎導覽】show_picture 顯示圖片或標題卡（text），move_picture 移動、縮放、淡入淡出，hide_picture 收掉。fit: cover 可以把 CG 鋪滿全螢幕；圖片放在專案的 assets/pictures。"
     ]
   }
 }
