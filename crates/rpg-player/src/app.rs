@@ -22,6 +22,15 @@ const WEB_SETTINGS_KEY: &str = "ai-rpg-engine:settings";
 const T: f32 = 32.0;
 const MOVE_SECONDS: f32 = 0.13;
 
+/// 走一格的時間：衝刺時快將近一倍（issue #62）。
+fn step_seconds(dashing: bool) -> f32 {
+    if dashing {
+        MOVE_SECONDS * 0.55
+    } else {
+        MOVE_SECONDS
+    }
+}
+
 pub enum Source {
     #[cfg(not(target_arch = "wasm32"))]
     Dir(PathBuf),
@@ -921,8 +930,8 @@ fn system_row_hit(p: Vec2, n: usize) -> Option<usize> {
     (i >= 0.0 && (i as usize) < n).then_some(i as usize)
 }
 
-const HELP_LINES: [&str; 9] = [
-    "方向鍵／WASD：移動",
+const HELP_LINES: [&str; 11] = [
+    "方向鍵／WASD：移動（按住 Shift 衝刺）",
     "滑鼠點擊：走過去、調查、對話下一句",
     "Space／Enter／Z：調查、確定",
     "Esc／X：選單、取消",
@@ -931,6 +940,8 @@ const HELP_LINES: [&str; 9] = [
     "M：靜音",
     "Shift+F2：平滑畫面　Shift+F3：效能面板",
     "Shift+F12：存除錯快照",
+    "手把：十字鍵／左類比移動，A／✕ 確定，B／○ 取消",
+    "手把：Start／Options 系統選單，按住 X／□ 或 RT／R2 衝刺",
 ];
 
 /// F5 存檔、F9 讀檔前的確認。
@@ -983,6 +994,10 @@ struct App {
     trail: Vec<(i32, i32)>,
     trail_prev: Vec<(i32, i32)>,
     move_cooldown: f32,
+    /// 手把（issue #62）。
+    gp: crate::gamepad::Gamepad,
+    /// 這一幀在衝刺（按住 Shift 或手把衝刺鍵，地圖沒有禁止）。
+    dashing: bool,
     /// 補間中按下的方向，補間結束後執行（避免快速點按被吃掉）。
     queued_dir: Option<Input>,
     /// 滑鼠點擊移動的目標。
@@ -1757,7 +1772,17 @@ impl App {
         if shift_down() && is_key_pressed(KeyCode::F2) {
             self.toggle_smooth();
         }
-        if is_key_pressed(KeyCode::Tab)
+        self.gp.poll();
+        self.dashing = (key_down(&[KeyCode::LeftShift, KeyCode::RightShift]) || self.gp.dash())
+            && self.engine.as_ref().is_some_and(|e| {
+                matches!(e.mode, Mode::Explore)
+                    && !self
+                        .project
+                        .as_ref()
+                        .and_then(|p| p.maps.get(&e.state.map))
+                        .is_some_and(|m| m.no_dash)
+            });
+        if (is_key_pressed(KeyCode::Tab) || self.gp.menu_pressed())
             && matches!(self.screen, Screen::Playing)
             && self.pending.is_none()
         {
@@ -1766,7 +1791,7 @@ impl App {
         }
 
         let mut pressed: Vec<Input> = (0..6)
-            .filter(|i| key_pressed(KEYS[*i]) || self.pad.pressed(*i))
+            .filter(|i| key_pressed(KEYS[*i]) || self.pad.pressed(*i) || self.gp.pressed(*i))
             .map(|i| PAD_INPUTS[i])
             .collect();
         // 輸入名字（issue #59）：鍵盤直接打字，只留方向鍵、Enter、Esc 當指令
@@ -2030,7 +2055,7 @@ impl App {
 
         // 移動補間
         if let Some(a) = &mut self.anim {
-            a.t += dt / MOVE_SECONDS;
+            a.t += dt / step_seconds(self.dashing);
             if a.t >= 1.0 {
                 self.anim = None;
             }
@@ -2051,7 +2076,7 @@ impl App {
             .retain(|_, v| self.time - v.2 < MOVE_SECONDS * 2.0);
         let exploring = matches!(e.mode, Mode::Explore);
         let mut inputs = pressed.clone();
-        let any_dir_held = (0..4).any(|i| key_down(KEYS[i]) || self.pad.held[i]);
+        let any_dir_held = (0..4).any(|i| key_down(KEYS[i]) || self.pad.held[i] || self.gp.held(i));
         // 按了任何鍵就取消點擊移動
         if !inputs.is_empty() || any_dir_held || !exploring {
             self.walk = None;
@@ -2096,8 +2121,9 @@ impl App {
             }
             inputs.retain(|i| i.facing().is_none());
             if self.anim.is_none() {
-                let held =
-                    auto_held.or_else(|| (0..4).find(|i| key_down(KEYS[*i]) || self.pad.held[*i]));
+                let held = auto_held.or_else(|| {
+                    (0..4).find(|i| key_down(KEYS[*i]) || self.pad.held[*i] || self.gp.held(*i))
+                });
                 let dir = match (self.queued_dir.take(), held) {
                     (Some(d), _) => Some(d),
                     (None, Some(i)) if self.move_cooldown <= 0.0 => Some(PAD_INPUTS[i]),
@@ -2258,7 +2284,7 @@ impl App {
                     self.trail_prev.clear();
                     self.fade = 0.2;
                     // 沒有補間動畫，用冷卻維持一步的節奏，免得按住方向鍵一落地就多走一格
-                    self.move_cooldown = MOVE_SECONDS;
+                    self.move_cooldown = step_seconds(self.dashing);
                     crate::log::line(&format!(
                         "走到相鄰地圖：{} ({}, {})",
                         e.state.map, e.state.x, e.state.y
@@ -3422,7 +3448,9 @@ impl App {
             u.text(&line2, VW - w + 4.0, 28.0, 12.0, c);
         }
         if matches!(e.mode, Mode::Explore) && u.theme.hints {
-            let hint = if self.pad.seen_touch {
+            let hint = if self.gp.connected() {
+                "十字鍵 移動　A 調查　B 選單　Start 設定　按住 X 衝刺"
+            } else if self.pad.seen_touch {
                 "A 調查／對話　B 選單"
             } else {
                 "方向鍵／滑鼠 移動　Space 調查　Esc 選單　Tab 設定（存檔、音效）"
@@ -4350,7 +4378,7 @@ impl App {
         u.frame(x, y, w, h);
         u.text("按鍵說明", x + 16.0, y + 10.0, 16.0, GOLD);
         for (i, line) in HELP_LINES.iter().enumerate() {
-            u.text(line, x + 20.0, y + 40.0 + i as f32 * 22.0, 13.0, INK);
+            u.text(line, x + 20.0, y + 38.0 + i as f32 * 20.0, 13.0, INK);
         }
         u.text("按任意鍵關閉", x + 16.0, y + h - 22.0, 11.0, DIM);
     }
@@ -6269,6 +6297,8 @@ pub async fn run(source: Source) {
         trail: Vec::new(),
         trail_prev: Vec::new(),
         move_cooldown: 0.0,
+        gp: crate::gamepad::Gamepad::new(),
+        dashing: false,
         queued_dir: None,
         warp_hold: false,
         pending: None,

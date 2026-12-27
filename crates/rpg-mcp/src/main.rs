@@ -54,6 +54,7 @@ pub const INSTRUCTIONS: &str = "\
 - 頭目戰：怪物寫 \"actions\": [{\"skill\": 技能ID（不寫是普通攻擊）, \"weight\": 權重, \"when\": 條件}]，條件 {\"turn\": 第幾回合起, \"every\": 每幾回合, \"hp_below\": 0.5（自己的 HP 比例）, \"party_at_least\": 隊員人數}；遇敵組合寫 \"events\": [{\"when\": 條件（hp_below 看 \"enemy\": 第幾隻，從 0 開始）, \"say\": [台詞], \"summon\": [援軍怪物ID], \"transform\": 換成的怪物ID（換階段）, \"once\": true}]。出招預告會照行動模式顯示。
 - 標題與結局：project.json 的 \"title_screen\": {\"background\": 圖片ID, \"subtitle\": 副標題, \"color\": \"#RRGGBB\", \"hide_characters\": true}、\"credits\": [製作人員名單]、\"on_defeat\": \"rescue\"（預設，救回起點）或 \"game_over\"（遊戲結束畫面）；標題音樂寫 music 的 title。指令 {\"cmd\": \"ending\", \"lines\": [結語]} 播製作人員名單後回標題（匯出時附素材作者檔）。
 - 音檔：ogg 或 wav 放專案 assets/audio，地圖 music、sound 指令直接寫檔名（不含副檔名）就播音檔，沒有音檔才用參數產生；地圖 \"ambient\": 檔名 是環境音（風聲、雨聲），和背景音樂分開循環。匯出只帶用到的音檔。
+- 衝刺：玩家按住 Shift 或手把衝刺鍵會走快一點；室內或劇情場景不想讓人衝刺就在地圖寫 \"no_dash\": true。
 - 隊伍：project.json 的 companions 定義夥伴，指令 join_party／leave_party 加入或離開（最多 4 人）。
 - 同一批 changes 裡的順序不重要，引擎驗證的是合併後的結果。
 - 不確定欄位時用 get_schema 取得該種類的 JSON Schema。";

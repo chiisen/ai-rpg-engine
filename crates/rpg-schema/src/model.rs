@@ -1050,6 +1050,9 @@ pub struct MapDef {
     /// 環境音（issue #61）：assets/audio 裡的音檔名稱（風聲、雨聲），和背景音樂分開循環播放。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ambient: Option<String>,
+    /// 這張地圖不能衝刺（issue #62），例如室內或劇情場景。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub no_dash: bool,
     /// 積木格子底下的預設地面，預設 grass。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub floor: Option<String>,

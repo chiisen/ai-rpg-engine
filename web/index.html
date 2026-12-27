@@ -36,6 +36,33 @@
         };
       },
     });
+    // 手把（issue #62）：第一個接上的手把，標準按鍵配置；位元：上下左右、確認、取消、選單、衝刺
+    miniquad_add_plugin({
+      name: "rpg_gamepad",
+      version: 1,
+      register_plugin: function (importObject) {
+        importObject.env.rpg_gamepad_state = function () {
+          var pads = navigator.getGamepads ? navigator.getGamepads() : [];
+          for (var i = 0; i < pads.length; i++) {
+            var p = pads[i];
+            if (!p || !p.connected) continue;
+            var b = function (n) { return p.buttons[n] && p.buttons[n].pressed; };
+            var ax = p.axes[0] || 0, ay = p.axes[1] || 0;
+            var bits = 0x80000000;
+            if (b(12) || ay < -0.5) bits |= 1;
+            if (b(13) || ay > 0.5) bits |= 2;
+            if (b(14) || ax < -0.5) bits |= 4;
+            if (b(15) || ax > 0.5) bits |= 8;
+            if (b(0)) bits |= 16;
+            if (b(1)) bits |= 32;
+            if (b(9)) bits |= 64;
+            if (b(2) || b(5) || b(7)) bits |= 128;
+            return bits >>> 0;
+          }
+          return 0;
+        };
+      },
+    });
     // 手機直拿時把遊戲轉 90 度鋪滿整個螢幕（橫著看），觸控座標跟著轉回來
     var rotated = false;
     function layout() {

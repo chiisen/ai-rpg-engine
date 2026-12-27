@@ -964,3 +964,9 @@ cargo test --workspace
 - 匯出只帶專案資料裡有寫到的音檔，放 `audio/`，`audio.json` 列出檔名；網頁版在背景下載，到了才播。
 - MCP `list_assets` 列出音檔（source `project_file`，類別 music／ambient／audio）。
 
+## 手把與衝刺（issue #62）
+
+- 手把：十字鍵或左類比移動，A／✕ 確定，B／○ 取消，Start／Options 系統選單，按住 X／□ 或 RT／R2 衝刺。Windows 版用 gilrs（`cfg(windows)` 才編進去），網頁版用瀏覽器 Gamepad API（`web/index.html` 的 `rpg_gamepad` 外掛）；Linux、macOS 目前沒有手把。
+- 衝刺：按住 Shift 或手把衝刺鍵，走一格的時間從 0.13 秒變 0.07 秒。地圖 `no_dash: true` 禁止衝刺。
+- 接上手把時畫面下方提示改成手把按鍵；按鍵說明列出手把按鍵。
+

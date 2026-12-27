@@ -44,3 +44,13 @@ fn audio_files_are_listed_and_used_ones_found() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+#[test]
+fn no_dash_map_field_round_trips() {
+    let mut p = template_project(None);
+    let map = p.config.start.map.clone();
+    p.maps.get_mut(&map).unwrap().no_dash = true;
+    let text = rpg_schema::bundle(&p);
+    let back = rpg_schema::unbundle(&text).unwrap();
+    assert!(back.maps[&map].no_dash);
+    assert!(rpg_schema::validate(&back).ok());
+}
