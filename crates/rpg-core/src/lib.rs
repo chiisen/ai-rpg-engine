@@ -908,6 +908,12 @@ impl Engine {
         self.member(i).attack + self.equip_bonus(i, |it| it.attack)
     }
 
+    /// 武器的屬性（issue #54）。
+    pub fn weapon_element(&self, i: usize) -> Option<String> {
+        let w = self.member(i).weapon.as_ref()?;
+        self.game.project.items.get(w)?.element.clone()
+    }
+
     pub fn defense_of(&self, i: usize) -> i64 {
         self.member(i).defense + self.equip_bonus(i, |it| it.defense)
     }

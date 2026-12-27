@@ -1492,7 +1492,24 @@ impl<'a> Validator<'a> {
                     )
                     .hint("poison（中毒）、paralysis（麻痺）、sleep（睡眠）"),
                 ),
+                SkillKind::Buff if sk.buff.is_none() => self.report.error(
+                    Issue::new(
+                        "invalid_value",
+                        format!("{base}.buff"),
+                        "能力增減技能要寫 buff",
+                    )
+                    .hint("例如 \"buff\": {\"stat\": \"attack\", \"rate\": 1.3, \"turns\": 3}"),
+                ),
                 _ => {}
+            }
+            if let Some(bf) = &sk.buff {
+                if !(bf.rate > 0.0 && bf.rate <= 4.0) || bf.rate == 1.0 {
+                    self.err(
+                        "invalid_value",
+                        format!("{base}.buff.rate"),
+                        "buff.rate 要在 0 到 4 之間、不能是 1（大於 1 加、小於 1 減）",
+                    );
+                }
             }
             if let Some(r) = sk.inflict_rate {
                 if !(r > 0.0 && r <= 1.0) {
@@ -1500,6 +1517,27 @@ impl<'a> Validator<'a> {
                         "invalid_value",
                         format!("{base}.inflict_rate"),
                         "inflict_rate 要在 0 到 1 之間（不含 0）",
+                    );
+                }
+            }
+        }
+        for e in self.p.enemies.values().cloned().collect::<Vec<Enemy>>() {
+            let base = format!("data/enemies.{}", e.id);
+            for (el, m) in &e.elements {
+                if !(0.0..=10.0).contains(m) {
+                    self.err(
+                        "invalid_value",
+                        format!("{base}.elements.{el}"),
+                        "屬性倍率要在 0 到 10 之間（2 是弱點、0.5 是抗性、0 是無效）",
+                    );
+                }
+            }
+            for (k, v) in [("evade", e.evade), ("crit", e.crit)] {
+                if v.is_some_and(|x| !(0.0..=1.0).contains(&x)) {
+                    self.err(
+                        "invalid_value",
+                        format!("{base}.{k}"),
+                        format!("{k} 要在 0 到 1 之間"),
                     );
                 }
             }

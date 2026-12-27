@@ -107,6 +107,8 @@ struct FoeStats {
     skills: Vec<(f64, bool)>,
     /// 時間制戰鬥：隊伍每行動一輪，這隻怪平均行動幾次（速度比；回合制是 1）。
     acts: f64,
+    /// 閃避機率（issue #54）。
+    evade: f64,
 }
 
 fn attack_skills(p: &Project, learn: &[SkillLearn], level: u32) -> Vec<(i64, f64)> {
@@ -198,7 +200,15 @@ fn simulate(team: &[Stats], foes: &[FoeStats], seed: u64) -> (f64, f64, f64) {
                     }
                     _ => 1.0,
                 };
-                ehp[t] -= damage(&mut rng, m.atk, power, foes[t].def);
+                // 閃避與會心一擊（issue #54）
+                if foes[t].evade > 0.0 && rng.chance(foes[t].evade) {
+                    continue;
+                }
+                let mut d = damage(&mut rng, m.atk, power, foes[t].def);
+                if rng.chance(crate::battle::MEMBER_CRIT) {
+                    d = (d as f64 * crate::battle::CRIT_FACTOR).round() as i64;
+                }
+                ehp[t] -= d;
                 if ehp.iter().all(|h| *h <= 0) {
                     break 'fight;
                 }
@@ -322,6 +332,7 @@ pub fn report(game: &CompiledGame, levels: &[u32]) -> BalanceReport {
         } else {
             1.0
         },
+        evade: e.evade.unwrap_or(0.0),
         hp: e.hp,
         atk: e.attack,
         def: e.defense,

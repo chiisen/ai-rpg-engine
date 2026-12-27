@@ -103,6 +103,7 @@ fn autoplay_uses_the_boat() {
             sprite: None,
             description: String::new(),
             cures: Vec::new(),
+            element: None,
         },
     );
     if let Some(LegendEntry::Block(Block::Chest(c))) =

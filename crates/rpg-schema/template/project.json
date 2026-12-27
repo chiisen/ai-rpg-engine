@@ -11,7 +11,7 @@
     "gold": 20,
     "items": [{ "item": "potion_hp" }],
     "mp": 12,
-    "skills": [{ "skill": "power_strike" }]
+    "skills": [{ "skill": "power_strike" }, { "skill": "war_cry", "level": 3 }]
   },
   "companions": {
     "lina": {

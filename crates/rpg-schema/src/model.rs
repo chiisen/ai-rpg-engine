@@ -1738,6 +1738,9 @@ pub struct Item {
     /// 消耗品可以解除的狀態異常（例如解毒草寫 ["poison"]）；狀態只在戰鬥中有，所以要在戰鬥中用。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cures: Vec<StatusKind>,
+    /// 武器的屬性（普通攻擊帶這個屬性）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub element: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -1772,6 +1775,15 @@ pub struct Enemy {
     /// 速度（時間制戰鬥用），預設 10。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agility: Option<i64>,
+    /// 屬性倍率（issue #54）：{"fire": 2.0, "ice": 0.5}；大於 1 是弱點、小於 1 是抗性、0 是無效。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub elements: BTreeMap<String, f64>,
+    /// 閃避機率（0～1），預設 0。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evade: Option<f64>,
+    /// 會心一擊機率（0～1），預設 0。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crit: Option<f64>,
 }
 
 impl Enemy {
@@ -1794,6 +1806,41 @@ pub enum SkillKind {
     Heal,
     /// 狀態：不造成傷害，只附加 inflict 的狀態異常（例如催眠術）。
     Status,
+    /// 能力增減（v0.10.0，issue #54）：照 buff 調整能力幾回合。倍率大於 1 加在自己隊伍（all 全隊，不然自己），
+    /// 小於 1 減在敵人身上（all 全部，不然選一隻）。
+    Buff,
+}
+
+/// 能力增減：stat 是 attack 或 defense，rate 是倍率（1.3 是加三成、0.7 是減三成），turns 是回合數（預設 3）。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BuffDef {
+    pub stat: BuffStat,
+    pub rate: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turns: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BuffStat {
+    Attack,
+    Defense,
+}
+
+/// 屬性的中文名稱（內建 fire、ice、thunder、wind、earth、water、light、dark；其他照原文）。
+pub fn element_name(id: &str) -> &str {
+    match id {
+        "fire" => "火",
+        "ice" => "冰",
+        "thunder" => "雷",
+        "wind" => "風",
+        "earth" => "土",
+        "water" => "水",
+        "light" => "光",
+        "dark" => "暗",
+        other => other,
+    }
 }
 
 /// 狀態異常（v0.8.8，issue #37）。只在戰鬥中有效，戰鬥結束就解除。
@@ -1866,6 +1913,12 @@ pub struct Skill {
     /// 戰術戰鬥：技能的距離，預設 2；all 的技能打距離內所有敵人。回復技能不看距離。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<u32>,
+    /// 屬性（v0.10.0，issue #54）：fire、ice、thunder……，配合怪物的 elements 倍率。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub element: Option<String>,
+    /// kind=buff 的能力增減。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buff: Option<BuffDef>,
 }
 
 impl Skill {

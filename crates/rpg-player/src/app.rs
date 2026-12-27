@@ -4272,6 +4272,26 @@ impl App {
                     if let Some(s) = it.inflict {
                         notes.push(s.name());
                     }
+                    // 弱點與能力增減（issue #54）
+                    let weak: Vec<&str> = f
+                        .elements
+                        .iter()
+                        .filter(|(_, m)| **m > 1.0)
+                        .map(|(el, _)| rpg_schema::model::element_name(el))
+                        .collect();
+                    let weak_note =
+                        (!weak.is_empty()).then(|| format!("弱點：{}", weak.join("、")));
+                    if let Some(w) = &weak_note {
+                        notes.push(w.as_str());
+                    }
+                    for bf in &f.buffs {
+                        notes.push(match (bf.stat, bf.rate >= 1.0) {
+                            (rpg_schema::model::BuffStat::Attack, true) => "攻↑",
+                            (rpg_schema::model::BuffStat::Attack, false) => "攻↓",
+                            (rpg_schema::model::BuffStat::Defense, true) => "防↑",
+                            (rpg_schema::model::BuffStat::Defense, false) => "防↓",
+                        });
+                    }
                     let (ts, ns) = if nf > 2 { (11.0, 10.0) } else { (12.0, 11.0) };
                     let main = if nf > 2 {
                         it.label.clone()

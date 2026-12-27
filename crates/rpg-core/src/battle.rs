@@ -8,7 +8,9 @@ use std::collections::{BTreeSet, VecDeque};
 
 use rpg_schema::tactics::{dist, Grid, MEMBER_MOVE};
 
-use rpg_schema::model::{Encounter, Enemy, ItemKind, Skill, SkillKind, StatusKind, Step};
+use rpg_schema::model::{
+    BuffDef, BuffStat, Encounter, Enemy, ItemKind, Skill, SkillKind, StatusKind, Step,
+};
 
 use crate::{Engine, Input};
 
@@ -29,6 +31,12 @@ pub struct Foe {
     pub skills: Vec<String>,
     /// 速度（時間制戰鬥，issue #53）。
     pub agility: i64,
+    /// 屬性倍率、閃避、會心（issue #54）。
+    pub elements: std::collections::BTreeMap<String, f64>,
+    pub evade: f64,
+    pub crit: f64,
+    /// 身上的能力增減。
+    pub buffs: Vec<ActiveBuff>,
     /// 身上的狀態異常。
     pub status: Vec<Affliction>,
     /// 預告的下一招。
@@ -43,6 +51,28 @@ pub const MAX_FOES: usize = 4;
 enum Pending {
     Attack,
     Skill(String),
+}
+
+/// 隊員的會心一擊機率。
+pub const MEMBER_CRIT: f64 = 0.04;
+/// 會心一擊的傷害倍率。
+pub const CRIT_FACTOR: f64 = 1.5;
+
+/// 生效中的能力增減。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ActiveBuff {
+    pub stat: BuffStat,
+    pub rate: f64,
+    pub turns: u32,
+}
+
+/// 能力增減合起來的倍率。
+pub fn buff_mult(list: &[ActiveBuff], stat: BuffStat) -> f64 {
+    list.iter()
+        .filter(|b| b.stat == stat)
+        .map(|b| b.rate)
+        .product::<f64>()
+        .clamp(0.25, 4.0)
 }
 
 /// 一個狀態異常與剩下的回合數。
@@ -136,6 +166,8 @@ pub struct Battle {
     pub foe_ct: Vec<f64>,
     /// 時間制：距離上次「回合結束」（中毒、狀態倒數）行動了幾次。
     acts: u32,
+    /// 隊員身上的能力增減（issue #54）。
+    pub member_buffs: Vec<Vec<ActiveBuff>>,
     rewarded: bool,
     /// 戰術格子戰鬥的戰場；None 是一般回合制。
     pub grid: Option<Grid>,
@@ -208,6 +240,10 @@ impl Battle {
                 drop_rate: e.drop_rate.unwrap_or(0.0),
                 skills: e.skills.clone(),
                 agility: e.agility.unwrap_or(10).max(1),
+                elements: e.elements.clone(),
+                evade: e.evade.unwrap_or(0.0).clamp(0.0, 1.0),
+                crit: e.crit.unwrap_or(0.0).clamp(0.0, 1.0),
+                buffs: Vec::new(),
                 status: Vec::new(),
                 intent: None,
             })
@@ -246,6 +282,7 @@ impl Battle {
             member_ct: vec![0.0; rpg_schema::model::MAX_PARTY],
             foe_ct: vec![0.0; enemies_len],
             acts: 0,
+            member_buffs: vec![Vec::new(); rpg_schema::model::MAX_PARTY],
             rewarded: false,
             grid: None,
             cands: Vec::new(),
@@ -507,7 +544,13 @@ pub(crate) fn handle_input(e: &mut Engine, b: &mut Battle, input: Input) -> Outc
                 Input::Down if !skills.is_empty() => b.cursor = (b.cursor + 1) % skills.len(),
                 Input::Confirm => {
                     if let Some((id, sk)) = skills.get(b.cursor).cloned() {
-                        let targeted = sk.kind != SkillKind::Heal && !sk.all;
+                        let targeted = match sk.kind {
+                            SkillKind::Heal => false,
+                            SkillKind::Buff => {
+                                !sk.all && sk.buff.as_ref().is_some_and(|d| d.rate < 1.0)
+                            }
+                            _ => !sk.all,
+                        };
                         if e.member(b.actor).mp < sk.mp {
                             use_skill(e, b, &sk, None);
                         } else if targeted {
@@ -637,11 +680,91 @@ fn run_pending(e: &mut Engine, b: &mut Battle, what: Option<Pending>, t: usize) 
 }
 
 fn attack(e: &mut Engine, b: &mut Battle, t: usize) {
-    let atk = e.attack_of(b.actor);
-    let dmg = damage(e.rng(), atk, 1.0, b.enemies[t].defense);
     let lead = format!("{}攻擊！", e.member(b.actor).name);
-    hit_enemy(b, t, dmg, Some(lead));
+    let element = e.weapon_element(b.actor);
+    strike_foe(e, b, t, 1.0, element.as_deref(), Some(lead));
     b.then(after_hit(b));
+}
+
+/// 隊員打第 t 隻怪（issue #54）：閃避、屬性倍率、會心一擊、能力增減都算進去。
+fn strike_foe(
+    e: &mut Engine,
+    b: &mut Battle,
+    t: usize,
+    power: f64,
+    element: Option<&str>,
+    lead: Option<String>,
+) {
+    let who = b.actor;
+    let foe = b.enemies[t].name.clone();
+    if b.enemies[t].evade > 0.0 && e.rng().chance(b.enemies[t].evade) {
+        match lead {
+            Some(l) => b.say(format!("{l}{foe}閃開了！")),
+            None => b.say(format!("{foe}閃開了！")),
+        }
+        return;
+    }
+    let atk = (e.attack_of(who) as f64 * buff_mult(&b.member_buffs[who], BuffStat::Attack)).round()
+        as i64;
+    let def = (b.enemies[t].defense as f64 * buff_mult(&b.enemies[t].buffs, BuffStat::Defense))
+        .round() as i64;
+    let mut dmg = damage(e.rng(), atk, power, def) as f64;
+    let mult = element
+        .and_then(|el| b.enemies[t].elements.get(el).copied())
+        .unwrap_or(1.0);
+    let crit = e.rng().chance(MEMBER_CRIT);
+    if crit {
+        b.say("會心一擊！");
+        dmg *= CRIT_FACTOR;
+    }
+    if mult == 0.0 {
+        b.say(format!("對{foe}沒有效果。"));
+        return;
+    }
+    dmg *= mult;
+    let dmg = (dmg.round() as i64).max(1);
+    hit_enemy(b, t, dmg, lead);
+    if mult > 1.0 {
+        b.say("打中弱點，效果拔群！");
+    } else if mult < 1.0 {
+        b.say("效果不太好……");
+    }
+}
+
+/// 第 k 隻怪打隊員 t：會心一擊、能力增減。
+fn strike_member(e: &mut Engine, b: &mut Battle, k: usize, t: usize, power: f64) {
+    let atk = (b.enemies[k].attack as f64 * buff_mult(&b.enemies[k].buffs, BuffStat::Attack))
+        .round() as i64;
+    let def =
+        (e.defense_of(t) as f64 * buff_mult(&b.member_buffs[t], BuffStat::Defense)).round() as i64;
+    let mut dmg = damage(e.rng(), atk, power, def);
+    if b.enemies[k].crit > 0.0 && e.rng().chance(b.enemies[k].crit) {
+        b.say("痛恨一擊！");
+        dmg = ((dmg as f64 * CRIT_FACTOR).round() as i64).max(1);
+    }
+    hurt_member(e, b, t, dmg);
+}
+
+/// 加上能力增減（同一種能力重疊時換成新的）。
+fn add_buff(list: &mut Vec<ActiveBuff>, def: &BuffDef) {
+    list.retain(|x| x.stat != def.stat || (x.rate >= 1.0) != (def.rate >= 1.0));
+    list.push(ActiveBuff {
+        stat: def.stat,
+        rate: def.rate,
+        turns: def.turns.unwrap_or(3).max(1),
+    });
+}
+
+fn buff_msg(name: &str, def: &BuffDef) -> String {
+    let stat = match def.stat {
+        BuffStat::Attack => "攻擊力",
+        BuffStat::Defense => "防禦力",
+    };
+    if def.rate >= 1.0 {
+        format!("{name}的{stat}提升了！")
+    } else {
+        format!("{name}的{stat}下降了！")
+    }
 }
 
 /// 打完之後：怪全倒就贏，不然換下一位。
@@ -710,14 +833,37 @@ fn use_skill(e: &mut Engine, b: &mut Battle, sk: &Skill, target: Option<usize>) 
             b.effect(sk, true, targets.clone());
             b.say(format!("{name}使出了{}！", sk.name));
             for t in targets {
-                let atk = e.attack_of(who);
-                let dmg = damage(e.rng(), atk, sk.power(), b.enemies[t].defense);
-                hit_enemy(b, t, dmg, None);
+                strike_foe(e, b, t, sk.power(), sk.element.as_deref(), None);
                 if b.enemies[t].hp > 0 {
                     inflict_foe(e, b, t, sk);
                 }
             }
             b.then(after_hit(b));
+        }
+        SkillKind::Buff => {
+            let Some(def) = sk.buff.clone() else {
+                b.then(After::Command);
+                return;
+            };
+            e.member_mut(who).mp -= sk.mp;
+            b.say(format!("{name}使出了{}！", sk.name));
+            if def.rate >= 1.0 {
+                let mates = if sk.all { e.alive_members() } else { vec![who] };
+                b.effect(sk, false, mates.clone());
+                for m in mates {
+                    add_buff(&mut b.member_buffs[m], &def);
+                    let n = e.member(m).name.clone();
+                    b.say(buff_msg(&n, &def));
+                }
+            } else {
+                b.effect(sk, true, targets.clone());
+                for t in targets {
+                    add_buff(&mut b.enemies[t].buffs, &def);
+                    let n = b.enemies[t].name.clone();
+                    b.say(buff_msg(&n, &def));
+                }
+            }
+            b.then(After::NextActor);
         }
         SkillKind::Status => {
             e.member_mut(who).mp -= sk.mp;
@@ -1133,7 +1279,7 @@ fn enemy_act(e: &mut Engine, b: &mut Battle, k: usize, alive: Vec<usize>) {
         .as_ref()
         .and_then(|i| i.skill.clone())
         .and_then(|id| e.game.project.skills.get(&id).cloned());
-    let (foe, atk) = (b.enemies[k].name.clone(), b.enemies[k].attack);
+    let foe = b.enemies[k].name.clone();
     match skill {
         Some(sk) if sk.kind == SkillKind::Heal => {
             b.effect(&sk, true, vec![k]);
@@ -1143,7 +1289,39 @@ fn enemy_act(e: &mut Engine, b: &mut Battle, k: usize, alive: Vec<usize>) {
             let healed = f.hp - before;
             b.say(format!("{foe}使出了{}！回復了 {healed} HP。", sk.name));
         }
+        Some(sk)
+            if sk.kind == SkillKind::Buff && sk.buff.as_ref().is_some_and(|d| d.rate >= 1.0) =>
+        {
+            let def = sk.buff.clone().unwrap_or(BuffDef {
+                stat: BuffStat::Attack,
+                rate: 1.0,
+                turns: None,
+            });
+            b.say(format!("{foe}使出了{}！", sk.name));
+            let mates = if sk.all { b.alive_foes() } else { vec![k] };
+            b.effect(&sk, true, mates.clone());
+            for m in mates {
+                add_buff(&mut b.enemies[m].buffs, &def);
+                let n = b.enemies[m].name.clone();
+                b.say(buff_msg(&n, &def));
+            }
+        }
         Some(_) | None if alive.is_empty() => {}
+        Some(sk) if sk.kind == SkillKind::Buff => {
+            let Some(def) = sk.buff.clone() else { return };
+            b.say(format!("{foe}使出了{}！", sk.name));
+            let targets = if sk.all {
+                alive
+            } else {
+                vec![alive[pick(e, alive.len())]]
+            };
+            b.effect(&sk, false, targets.clone());
+            for t in targets {
+                add_buff(&mut b.member_buffs[t], &def);
+                let n = e.member(t).name.clone();
+                b.say(buff_msg(&n, &def));
+            }
+        }
         Some(sk) => {
             b.say(format!("{foe}使出了{}！", sk.name));
             let targets = if sk.all {
@@ -1155,9 +1333,7 @@ fn enemy_act(e: &mut Engine, b: &mut Battle, k: usize, alive: Vec<usize>) {
             let mut any = false;
             for t in targets {
                 if sk.kind != SkillKind::Status {
-                    let def = e.defense_of(t);
-                    let dmg = damage(e.rng(), atk, sk.power(), def);
-                    hurt_member(e, b, t, dmg);
+                    strike_member(e, b, k, t, sk.power());
                 }
                 any |= inflict_member(e, b, t, &sk);
             }
@@ -1167,10 +1343,8 @@ fn enemy_act(e: &mut Engine, b: &mut Battle, k: usize, alive: Vec<usize>) {
         }
         None => {
             let t = alive[pick(e, alive.len())];
-            let def = e.defense_of(t);
-            let dmg = damage(e.rng(), atk, 1.0, def);
             b.say(format!("{foe}的攻擊！"));
-            hurt_member(e, b, t, dmg);
+            strike_member(e, b, k, t, 1.0);
         }
     }
 }
@@ -1221,7 +1395,31 @@ fn end_round(e: &mut Engine, b: &mut Battle) {
             b.say(recover_msg(&name, s));
         }
     }
+    // 能力增減倒數
+    for i in 0..e.member_count().min(b.member_buffs.len()) {
+        let before = b.member_buffs[i].len();
+        tick_buffs(&mut b.member_buffs[i]);
+        if b.member_buffs[i].len() < before {
+            let n = e.member(i).name.clone();
+            b.say(format!("{n}的能力變回原樣了。"));
+        }
+    }
+    for k in b.alive_foes() {
+        let before = b.enemies[k].buffs.len();
+        tick_buffs(&mut b.enemies[k].buffs);
+        if b.enemies[k].buffs.len() < before {
+            let n = b.enemies[k].name.clone();
+            b.say(format!("{n}的能力變回原樣了。"));
+        }
+    }
     b.guard = 0;
+}
+
+fn tick_buffs(list: &mut Vec<ActiveBuff>) {
+    for x in list.iter_mut() {
+        x.turns = x.turns.saturating_sub(1);
+    }
+    list.retain(|x| x.turns > 0);
 }
 
 /// 回合數減一，回傳到期的狀態。
