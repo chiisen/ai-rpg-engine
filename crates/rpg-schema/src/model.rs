@@ -501,6 +501,56 @@ pub struct TileDef {
     /// 傷害地板：每走一步全隊扣這麼多 HP（最低剩 1，不會因此倒下）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub damage: Option<u32>,
+    /// 發光（issue #70）：火把、窗戶、熔岩這類圖塊，天色暗的時候周圍會亮。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light: Option<LightSpec>,
+}
+
+/// 光源的顏色與半徑。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LightSpec {
+    /// 顏色 #RRGGBB，預設暖黃色 #ffcc77。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// 半徑幾格，0.5～12，預設 3。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f32>,
+}
+
+impl LightSpec {
+    pub fn rgb(&self) -> [f32; 3] {
+        self.color
+            .as_deref()
+            .and_then(crate::effects::parse_color)
+            .unwrap_or([1.0, 0.8, 0.47])
+    }
+    pub fn radius(&self) -> f32 {
+        self.radius.unwrap_or(3.0).clamp(0.5, 12.0)
+    }
+}
+
+/// 地圖上的一個光源（issue #70）。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapLight {
+    pub x: i32,
+    pub y: i32,
+    /// 顏色 #RRGGBB，預設暖黃色。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// 半徑幾格，預設 3。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f32>,
+}
+
+impl MapLight {
+    pub fn spec(&self) -> LightSpec {
+        LightSpec {
+            color: self.color.clone(),
+            radius: self.radius,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -1064,6 +1114,10 @@ pub struct MapDef {
     /// 這張地圖不能衝刺（issue #62），例如室內或劇情場景。
     #[serde(default, skip_serializing_if = "is_false")]
     pub no_dash: bool,
+    /// 光源（issue #70）：[{"x", "y", "color", "radius"}]。天色暗（tint 是 night、dark 這類）時，
+    /// 只有光源周圍是亮的。存檔水晶與房子的門口會自己發光。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lights: Vec<MapLight>,
     /// 積木格子底下的預設地面，預設 grass。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub floor: Option<String>,

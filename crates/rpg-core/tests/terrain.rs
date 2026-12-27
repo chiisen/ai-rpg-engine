@@ -29,6 +29,7 @@ fn tile(ladder: bool, bush: bool, damage: Option<u32>) -> TileDef {
         ladder,
         bush,
         damage,
+        light: None,
     }
 }
 

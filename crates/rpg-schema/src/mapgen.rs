@@ -411,6 +411,7 @@ fn try_generate(o: &GenOptions, exits: &[Side], seed: u64) -> Option<Generated> 
             music: Some(music.to_string()),
             ambient: None,
             no_dash: false,
+            lights: Vec::new(),
             floor: Some(floor.to_string()),
             grid: rows,
             legend,

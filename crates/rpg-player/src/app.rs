@@ -885,6 +885,7 @@ enum SystemItem {
     Sfx,
     Music,
     Smooth,
+    Lighting,
     Perf,
     Snapshot,
     Help,
@@ -893,7 +894,7 @@ enum SystemItem {
 
 fn system_items() -> Vec<SystemItem> {
     use SystemItem::*;
-    let mut v = vec![Save, Load, Sfx, Music, Smooth, Perf];
+    let mut v = vec![Save, Load, Sfx, Music, Smooth, Lighting, Perf];
     if cfg!(not(target_arch = "wasm32")) {
         v.push(Snapshot);
     }
@@ -998,6 +999,10 @@ struct App {
     gp: crate::gamepad::Gamepad,
     /// 這一幀在衝刺（按住 Shift 或手把衝刺鍵，地圖沒有禁止）。
     dashing: bool,
+    /// 光影效果（issue #70，系統選單可以關）。
+    lighting: bool,
+    /// 目前地圖的光源（地圖 ID, 光源），換地圖或重新載入時重算。
+    light_cache: std::cell::RefCell<Option<(String, Vec<Light>)>>,
     /// 補間中按下的方向，補間結束後執行（避免快速點按被吃掉）。
     queued_dir: Option<Input>,
     /// 滑鼠點擊移動的目標。
@@ -1126,6 +1131,7 @@ impl App {
             "sfx": self.audio.sfx_on,
             "music": self.audio.music_on,
             "smooth": self.assets.smooth,
+            "lighting": self.lighting,
         })
         .to_string();
         #[cfg(not(target_arch = "wasm32"))]
@@ -1156,6 +1162,9 @@ impl App {
         if let Some(b) = v.get("smooth").and_then(|b| b.as_bool()) {
             self.assets.smooth = b;
         }
+        if let Some(b) = v.get("lighting").and_then(|b| b.as_bool()) {
+            self.lighting = b;
+        }
     }
 
     /// 玩家上次選的語言。
@@ -1170,6 +1179,7 @@ impl App {
 
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     fn set_project(&mut self, p: Project) {
+        *self.light_cache.borrow_mut() = None;
         let report = validate(&p);
         crate::log::line(&format!(
             "重新載入：{} 個錯誤、{} 個警告",
@@ -2912,12 +2922,99 @@ impl App {
             _ => {}
         }
         if let Some(c) = self.cut.fx.tint() {
-            u.rect(0.0, 0.0, VW, VH, Color::new(c[0], c[1], c[2], c[3]));
+            let lights = if self.lighting {
+                self.visible_lights()
+            } else {
+                Vec::new()
+            };
+            if lights.is_empty() {
+                u.rect(0.0, 0.0, VW, VH, Color::new(c[0], c[1], c[2], c[3]));
+            } else {
+                draw_lit_tint(u, c, &lights);
+            }
         }
         if let Some((c, tt, d)) = self.cut.fx.flash {
             let a = (1.0 - tt / d).clamp(0.0, 1.0) * 0.85 * c[3];
             u.rect(0.0, 0.0, VW, VH, Color::new(c[0], c[1], c[2], a));
         }
+    }
+
+    /// 畫面上看得到的光源（issue #70）：(螢幕 x, y, 半徑像素, 顏色)。
+    fn visible_lights(&self) -> Vec<(f32, f32, f32, [f32; 3])> {
+        let Some(e) = &self.engine else {
+            return Vec::new();
+        };
+        if !matches!(e.mode, Mode::Explore | Mode::Dialogue(_) | Mode::Menu(_)) {
+            return Vec::new();
+        }
+        let cam = self.camera(e);
+        let mut cache = self.light_cache.borrow_mut();
+        if cache.as_ref().is_none_or(|(id, _)| *id != e.state.map) {
+            *cache = Some((e.state.map.clone(), self.world_lights()));
+        }
+        let Some((_, list)) = cache.as_ref() else {
+            return Vec::new();
+        };
+        list.iter()
+            .map(|&(x, y, r, c)| (x * T - cam.x, y * T - cam.y, r * T, c))
+            .filter(|&(x, y, r, _)| x > -r && y > -r && x < VW + r && y < VH + r)
+            .take(256)
+            .collect()
+    }
+
+    /// 這張地圖的所有光源（格子座標的中心、半徑幾格、顏色）。換地圖或重新載入時才算。
+    /// 來源：地圖的 lights、會發光的圖塊、存檔水晶、建築的門口。
+    fn world_lights(&self) -> Vec<(f32, f32, f32, [f32; 3])> {
+        let (Some(e), Some(p)) = (&self.engine, &self.project) else {
+            return Vec::new();
+        };
+        let m = e.map();
+        let mut out = Vec::new();
+        let mut push = |x: f32, y: f32, spec: &rpg_schema::model::LightSpec| {
+            out.push((x + 0.5, y + 0.5, spec.radius(), spec.rgb()));
+        };
+        if let Some(def) = p.maps.get(&m.id) {
+            for l in &def.lights {
+                push(l.x as f32, l.y as f32, &l.spec());
+            }
+        }
+        // 會發光的圖塊：只看畫面附近的格子
+        let lit: Vec<(&String, &rpg_schema::model::LightSpec)> = p
+            .config
+            .tiles
+            .iter()
+            .filter_map(|(n, t)| t.light.as_ref().map(|l| (n, l)))
+            .collect();
+        if !lit.is_empty() {
+            for y in 0..m.height {
+                for x in 0..m.width {
+                    let name = &m.cells[m.index(x, y)];
+                    if let Some((_, l)) = lit.iter().find(|(n, _)| *n == name) {
+                        push(x as f32, y as f32, l);
+                    }
+                }
+            }
+        }
+        let crystal = rpg_schema::model::LightSpec {
+            color: Some("#66ccff".into()),
+            radius: Some(2.5),
+        };
+        for inst in &m.instances {
+            if matches!(inst.kind, rpg_schema::InstanceKind::SavePoint(_)) {
+                let (x, y) = e.inst_pos(inst);
+                push(x as f32, y as f32, &crystal);
+            }
+        }
+        let doorway = rpg_schema::model::LightSpec {
+            color: Some("#ffbb66".into()),
+            radius: Some(2.8),
+        };
+        for b in &m.buildings {
+            if let Some(d) = b.block.door_x() {
+                push((b.x + d) as f32, b.y as f32 - 0.3, &doorway);
+            }
+        }
+        out
     }
 
     fn draw_world(&mut self) {
@@ -4099,6 +4196,10 @@ impl App {
                 self.save_settings();
             }
             SystemItem::Smooth => self.toggle_smooth(),
+            SystemItem::Lighting => {
+                self.lighting = !self.lighting;
+                self.save_settings();
+            }
             SystemItem::Perf => self.perf.show = !self.perf.show,
             SystemItem::Snapshot => {
                 self.system = None;
@@ -4137,6 +4238,7 @@ impl App {
                     "像素"
                 })
             ),
+            SystemItem::Lighting => format!("{}　{}", t("光影效果"), t(onoff(self.lighting))),
             SystemItem::Perf => format!("{}　{}", t("效能面板"), t(onoff(self.perf.show))),
             SystemItem::Snapshot => t("存除錯快照"),
             SystemItem::Help => t("按鍵說明"),
@@ -6198,6 +6300,109 @@ fn foe_slot(n: usize, k: usize) -> (f32, f32) {
 }
 
 /// 每隻怪佔的寬度。
+/// 一個光源：(x, y, 半徑, 顏色)，座標可以是格子或螢幕像素。
+type Light = (f32, f32, f32, [f32; 3]);
+
+/// 有光源的色調（issue #70）：畫面切成 8 像素的小格，每格的暗度依離光源的距離減少，
+/// 再在光源上疊一層柔光（泛光）。不用著色器，網頁版也能跑。
+fn draw_lit_tint(u: &Ui, c: [f32; 4], lights: &[(f32, f32, f32, [f32; 3])]) {
+    use macroquad::models::{draw_mesh, Mesh, Vertex};
+    const CELL: f32 = 16.0;
+    // 暗一點的色調（夜晚、黑暗）光源才看得出來：亮度低的色調加深一些
+    let lum = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
+    let alpha = if lum < 0.3 {
+        (c[3] * 1.45).min(0.85)
+    } else {
+        c[3]
+    };
+    let (cols, rows) = ((VW / CELL) as usize + 1, (VH / CELL) as usize + 1);
+    // 每個格點的暗度；頂點顏色在三角形裡內插，看起來是平滑的漸層
+    // 回傳這個格點的顏色：暗處是色調，光源附近變透明並帶一點光的顏色（泛光）
+    let dark = |x: f32, y: f32| -> [f32; 4] {
+        let mut lit = 0.0f32;
+        let mut col = [c[0], c[1], c[2]];
+        for &(lx, ly, r, lc) in lights {
+            let (dx, dy) = (x - lx, y - ly);
+            if dx.abs() > r || dy.abs() > r {
+                continue;
+            }
+            let d2 = dx * dx + dy * dy;
+            if d2 < r * r {
+                let k = 1.0 - d2.sqrt() / r;
+                let v = k * k * (3.0 - 2.0 * k);
+                if v > lit {
+                    lit = v;
+                    col = lc;
+                }
+            }
+        }
+        let a = alpha * (1.0 - lit * 0.95);
+        let glow = lit * 0.32 * alpha;
+        let total = (a + glow).max(1e-4);
+        [
+            (c[0] * a + col[0] * glow) / total,
+            (c[1] * a + col[1] * glow) / total,
+            (c[2] * a + col[2] * glow) / total,
+            (a + glow).min(1.0),
+        ]
+    };
+    // 每個格點的暗度先算好（重用同一塊記憶體，不每幀配置）
+    thread_local! {
+        static SCRATCH: std::cell::RefCell<(Vec<[f32; 4]>, Mesh)> = const {
+            std::cell::RefCell::new((
+                Vec::new(),
+                Mesh {
+                    vertices: Vec::new(),
+                    indices: Vec::new(),
+                    texture: None,
+                },
+            ))
+        };
+    }
+    SCRATCH.with(|cell| {
+        let (grid, mesh) = &mut *cell.borrow_mut();
+        let grid: &mut Vec<[f32; 4]> = grid;
+        grid.clear();
+        for gy in 0..=rows {
+            for gx in 0..=cols {
+                grid.push(dark(gx as f32 * CELL, gy as f32 * CELL));
+            }
+        }
+        // 每 10 列一個網格（頂點、索引數在 macroquad 單次繪圖的上限以內）
+        let stride = cols + 1;
+        let mut gy = 0;
+        while gy < rows {
+            let band = (rows - gy).min(10);
+            mesh.vertices.clear();
+            mesh.indices.clear();
+            for r in 0..=band {
+                let y = (gy + r) as f32 * CELL;
+                for gx in 0..=cols {
+                    let v = grid[(gy + r) * stride + gx];
+                    mesh.vertices.push(Vertex::new(
+                        u.sx(gx as f32 * CELL),
+                        u.sy(y),
+                        0.0,
+                        0.0,
+                        0.0,
+                        Color::new(v[0], v[1], v[2], v[3]),
+                    ));
+                }
+            }
+            for r in 0..band {
+                for gx in 0..cols {
+                    let i = (r * stride + gx) as u16;
+                    let j = i + stride as u16;
+                    mesh.indices
+                        .extend_from_slice(&[i, j, i + 1, j, j + 1, i + 1]);
+                }
+            }
+            draw_mesh(mesh);
+            gy += band;
+        }
+    });
+}
+
 /// 選存檔欄位畫面的位置：(x, 第一列 y, 寬, 列高)。
 fn slot_layout(n: usize) -> (f32, f32, f32, f32) {
     let row = 22.0;
@@ -6419,6 +6624,8 @@ pub async fn run(source: Source) {
         move_cooldown: 0.0,
         gp: crate::gamepad::Gamepad::new(),
         dashing: false,
+        lighting: true,
+        light_cache: std::cell::RefCell::new(None),
         queued_dir: None,
         warp_hold: false,
         pending: None,

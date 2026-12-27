@@ -13,6 +13,7 @@
     "#T.....G....T#",
     "#######D######"
   ],
+  "lights": [{ "x": 7, "y": 6, "color": "#ff9944", "radius": 2.5 }],
   "legend": {
     "H": { "building": "house", "width": 3, "height": 2 },
     "#": "wall",

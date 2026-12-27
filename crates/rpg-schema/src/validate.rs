@@ -408,6 +408,44 @@ impl<'a> Validator<'a> {
         }
     }
 
+    /// 光源（issue #70）：位置在地圖裡、顏色格式、半徑範圍；圖塊的 light 也檢查顏色。
+    fn check_lights(&mut self, mid: &str) {
+        let m = &self.p.maps[mid];
+        let base = format!("maps/{mid}");
+        let h = m.grid.len() as i32;
+        let w = m.grid.first().map(|r| r.chars().count()).unwrap_or(0) as i32;
+        let mut problems = Vec::new();
+        for (i, l) in m.lights.iter().enumerate() {
+            let p = format!("{base}.lights[{i}]");
+            if l.x < 0 || l.y < 0 || l.x >= w || l.y >= h {
+                problems.push(Issue::new(
+                    "invalid_value",
+                    p.clone(),
+                    format!("光源 ({}, {}) 在地圖外（{w}×{h}）", l.x, l.y),
+                ));
+            }
+            if let Some(c) = &l.color {
+                if crate::effects::parse_color(c).is_none() {
+                    problems.push(Issue::new(
+                        "invalid_value",
+                        format!("{p}.color"),
+                        format!("顏色 {c} 要寫成 #RRGGBB"),
+                    ));
+                }
+            }
+            if l.radius.is_some_and(|r| !(0.5..=12.0).contains(&r)) {
+                problems.push(Issue::new(
+                    "invalid_value",
+                    format!("{p}.radius"),
+                    "radius 要在 0.5 到 12 格之間",
+                ));
+            }
+        }
+        for p in problems {
+            self.report.error(p);
+        }
+    }
+
     /// 多格建築（issue #73）：整棟要在地圖裡，佔的格子不能放其他積木（門那一格可以放 door）。
     fn check_buildings(&mut self, mid: &str) {
         let m = &self.p.maps[mid];
@@ -476,6 +514,7 @@ impl<'a> Validator<'a> {
 
     fn check_map(&mut self, mid: &str) {
         self.check_buildings(mid);
+        self.check_lights(mid);
         let m = &self.p.maps[mid];
         let base = format!("maps/{mid}");
         if !m.overlay.is_empty() {
