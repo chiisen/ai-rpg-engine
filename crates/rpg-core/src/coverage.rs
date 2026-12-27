@@ -230,6 +230,7 @@ mod tests {
             "dlg_elder_timeup",
             "dlg_elder_fx",
             "dlg_elder_pic",
+            "dlg_elder_plugin",
             "dlg_villager_thanks",
         ];
         let unexpected: Vec<_> = r

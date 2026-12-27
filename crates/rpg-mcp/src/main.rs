@@ -59,6 +59,7 @@ pub const INSTRUCTIONS: &str = "\
 - 參數產生的圖：project.json 的 \"monsters\": {圖片名稱: {\"shape\": slime|bat|skeleton|ghost|plant|eye, \"color\": \"#RRGGBB\", \"color2\"}}（怪物 sprite 寫圖片名稱）、\"tile_gen\": {名稱: {\"pattern\": floor|wall|roof|grass|water|wood|sand, \"color\", \"color2\"}}（再到 tiles 宣告同名圖塊）。想手改就用 bake_image 存成 PNG。
 - 建築：legend 寫 {\"building\": house|shop|inn|tower|wall, \"width\": 3, \"height\": 3, \"door\": 門在最下面一列第幾格（預設中間，-1 沒有門）, \"wall\": \"#RRGGBB\", \"roof\": \"#RRGGBB\"}，字母放在建築左下角，往上、往右佔格子；門那一格另外放 door 積木就能進室內地圖。
 - 光影：地圖 \"lights\": [{\"x\", \"y\", \"color\": \"#RRGGBB\", \"radius\": 格數}]、圖塊 tiles 的 \"light\": {\"color\", \"radius\"}（火把、窗戶）；存檔水晶和房子門口自己會亮。地圖 tint 設成 night 或 dark 時只有光源周圍是亮的（玩家可在系統選單關掉光影）。
+- 擴充腳本：現成指令做不到的規則（依狀態算獎勵、特殊條件）寫成外掛 plugins/<名稱>.rhai（Rhai 語言，apply_changes 的 kind plugin，data 是原始碼字串）。指令 fn 名稱(game, args) 回傳指令陣列，事件寫 {\"cmd\": \"plugin\", \"run\": \"外掛.名稱\", \"args\": {...}}；條件 fn 名稱(game, args) 回傳 true/false，寫 {\"plugin\": {\"run\": ...}}。game 是唯讀狀態（level、gold、flags、items、quests…），要改狀態就回傳指令。寫完用 run_plugin 試跑、list_plugins 查外掛提供的指令。Rhai 裡 call 是保留字，map 的鍵別用 call。
 - 隊伍：project.json 的 companions 定義夥伴，指令 join_party／leave_party 加入或離開（最多 4 人）。
 - 同一批 changes 裡的順序不重要，引擎驗證的是合併後的結果。
 - 不確定欄位時用 get_schema 取得該種類的 JSON Schema。";
@@ -200,7 +201,7 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         )
         .unwrap();
-        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 22);
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 24);
         let r = handle(&mut s, json!({"jsonrpc": "2.0", "id": 3, "method": "nope"})).unwrap();
         assert_eq!(r["error"]["code"], -32601);
     }

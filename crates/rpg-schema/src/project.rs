@@ -35,6 +35,8 @@ pub struct Project {
     pub skills: BTreeMap<String, Skill>,
     /// 翻譯：語言代碼（例如 en）→ 原文 → 譯文。檔案是 locales/{語言}.json。
     pub locales: BTreeMap<String, BTreeMap<String, String>>,
+    /// 擴充腳本（issue #64）：外掛名稱 → Rhai 原始碼。檔案是 plugins/{名稱}.rhai。
+    pub plugins: BTreeMap<String, String>,
 }
 
 fn parse_json<T: DeserializeOwned>(path: &str, text: &str) -> Result<T, Issue> {
@@ -142,6 +144,12 @@ impl Project {
                 Err(e) => issues.push(e),
             }
         }
+        let plugins: BTreeMap<String, String> = files
+            .iter()
+            .filter_map(|(path, text)| {
+                crate::plugins::plugin_name(path).map(|n| (n.to_string(), text.clone()))
+            })
+            .collect();
         let dialogues = match files.get(DIALOGUES_FILE) {
             None => BTreeMap::new(),
             Some(t) => parse_json(DIALOGUES_FILE, t)
@@ -193,6 +201,7 @@ impl Project {
                 encounters,
                 skills,
                 locales,
+                plugins,
             }),
             _ => Err(issues),
         }
@@ -219,6 +228,9 @@ impl Project {
         }
         for (lang, m) in &self.locales {
             f.insert(format!("locales/{lang}.json"), pretty(m));
+        }
+        for (name, src) in &self.plugins {
+            f.insert(crate::plugins::plugin_path(name), src.clone());
         }
         f
     }
@@ -254,7 +266,9 @@ impl Project {
             written.push(rel.clone());
         }
         for rel in old_files.keys() {
-            if (rel.starts_with("maps/") || rel.starts_with("locales/"))
+            if (rel.starts_with("maps/")
+                || rel.starts_with("locales/")
+                || rel.starts_with(crate::plugins::PLUGIN_DIR))
                 && !new_files.contains_key(rel)
             {
                 std::fs::remove_file(dir.join(rel))?;
@@ -314,6 +328,7 @@ impl Project {
                     Kind::Encounter => self.encounters.remove(&id).is_some(),
                     Kind::Skill => self.skills.remove(&id).is_some(),
                     Kind::Locale => self.locales.remove(&id).is_some(),
+                    Kind::Plugin => self.plugins.remove(&id).is_some(),
                 };
                 if !removed {
                     return Err(Issue::new(
@@ -346,6 +361,35 @@ impl Project {
                     Kind::Ui => {
                         self.config.ui = serde_json::from_value(data).map_err(parse_err)?;
                         Ok(vec!["ui".into()])
+                    }
+                    Kind::Plugin => {
+                        let Some(id) = c.id.clone() else {
+                            return Err(Issue::new(
+                                "change_shape",
+                                at,
+                                "plugin 的 upsert 要寫 id（外掛名稱）",
+                            ));
+                        };
+                        let src = match &data {
+                            Value::String(s) => s.clone(),
+                            Value::Object(o) => match o.get("source") {
+                                Some(Value::String(s)) => s.clone(),
+                                _ => return Err(Issue::new(
+                                    "change_shape",
+                                    dpath,
+                                    "plugin 的 data 是 Rhai 原始碼字串，或 {\"source\": \"...\"}",
+                                )),
+                            },
+                            _ => {
+                                return Err(Issue::new(
+                                    "change_shape",
+                                    dpath,
+                                    "plugin 的 data 是 Rhai 原始碼字串，或 {\"source\": \"...\"}",
+                                ))
+                            }
+                        };
+                        self.plugins.insert(id.clone(), src);
+                        Ok(vec![format!("plugin:{id}")])
                     }
                     Kind::CommonEvent => {
                         let Some(id) = c.id.clone() else {
@@ -563,12 +607,18 @@ pub fn read_dir_files(dir: &Path) -> std::io::Result<Files> {
                     continue;
                 }
                 walk(base, &p, files)?;
-            } else if p.extension().is_some_and(|e| e == "json") {
+            } else if p.extension().is_some_and(|e| e == "json" || e == "rhai") {
                 let rel = p
                     .strip_prefix(base)
                     .unwrap_or(&p)
                     .to_string_lossy()
                     .replace('\\', "/");
+                // .rhai 只認 plugins/ 底下的外掛（issue #64）
+                if p.extension().is_some_and(|e| e == "rhai")
+                    && crate::plugins::plugin_name(&rel).is_none()
+                {
+                    continue;
+                }
                 files.insert(rel, std::fs::read_to_string(&p)?);
             }
         }
@@ -609,6 +659,9 @@ pub enum Kind {
     CommonEvent,
     /// 職業（project.json 的 classes）：id 是職業 ID，data 是 {name, growth, skills, equip}（v0.10.0）。
     Class,
+    /// 擴充腳本（issue #64）：id 是外掛名稱，data 是 Rhai 原始碼字串（或 {"source": "..."}），
+    /// 存成 plugins/{id}.rhai。
+    Plugin,
 }
 
 impl Kind {
@@ -626,6 +679,7 @@ impl Kind {
             Kind::Ui => "ui",
             Kind::CommonEvent => "common_event",
             Kind::Class => "class",
+            Kind::Plugin => "plugin",
         }
     }
 }
@@ -659,6 +713,12 @@ pub fn schema_for_kind(kind: Kind) -> Value {
         Kind::Ui => schemars::schema_for!(crate::model::UiConfig),
         Kind::CommonEvent => schemars::schema_for!(crate::model::CommonEvent),
         Kind::Class => schemars::schema_for!(crate::model::ClassDef),
+        Kind::Plugin => {
+            return serde_json::json!({
+                "type": "string",
+                "description": "Rhai 原始碼。指令 fn 名稱(game, args) 回傳指令陣列；條件 fn 名稱(game, args) 回傳 true/false；可選 fn info() 回傳說明。"
+            })
+        }
     };
     serde_json::to_value(s).unwrap_or(Value::Null)
 }

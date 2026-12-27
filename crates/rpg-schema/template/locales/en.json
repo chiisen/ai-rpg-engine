@@ -119,5 +119,8 @@
   "看看結局（播完回到標題畫面）": "See the ending (returns to the title screen)",
   "於是，村子恢復了平靜。": "And so, peace returned to the village.",
   "勇者的冒險還會繼續……": "The hero's adventure goes on...",
-  "企劃、地圖與劇本：AI RPG Engine 範例專案": "Design, maps and story: AI RPG Engine sample project"
+  "企劃、地圖與劇本：AI RPG Engine 範例專案": "Design, maps and story: AI RPG Engine sample project",
+  "看看擴充腳本": "Show me a plugin script",
+  "剛剛的冒險紀錄和賞金，是專案 plugins/guide.rhai 這個外掛算出來的。": "The adventure log and the reward just now came from the plugin plugins/guide.rhai in this project.",
+  "【引擎導覽】擴充腳本用 Rhai 寫：事件寫 plugin 指令呼叫外掛函式，條件也能問外掛。腳本在沙盒裡跑，不能讀寫檔案，MCP 的 list_plugins 會列出外掛提供的指令。": "[Engine tour] Plugins are written in Rhai: events call a plugin function with the plugin command, and conditions can ask a plugin too. Scripts run in a sandbox with no file access, and the MCP tool list_plugins lists the commands a plugin offers."
 }

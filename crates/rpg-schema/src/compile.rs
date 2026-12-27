@@ -126,6 +126,8 @@ pub struct CompiledGame {
     pub project: Project,
     pub maps: BTreeMap<String, CompiledMap>,
     pub tiles: BTreeMap<String, TileInfo>,
+    /// 編譯好的擴充腳本（issue #64）。
+    pub plugins: crate::plugins::Plugins,
 }
 
 impl CompiledGame {
@@ -194,6 +196,7 @@ pub fn compile(p: &Project) -> CompiledGame {
         project: p.clone(),
         maps,
         tiles,
+        plugins: crate::plugins::Plugins::build(&p.plugins),
     }
 }
 

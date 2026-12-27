@@ -30,6 +30,8 @@ struct Validator<'a> {
     encounter_refs: BTreeSet<String>,
     map_targets: BTreeSet<String>,
     raw_scripts: usize,
+    /// 編譯好的擴充腳本（issue #64），檢查 plugin 指令與條件呼叫的函式在不在。
+    plugins: crate::plugins::Plugins,
 }
 
 impl<'a> Validator<'a> {
@@ -52,6 +54,7 @@ impl<'a> Validator<'a> {
             encounter_refs: BTreeSet::new(),
             map_targets: BTreeSet::new(),
             raw_scripts: 0,
+            plugins: crate::plugins::Plugins::build(&p.plugins),
         }
     }
 
@@ -84,6 +87,7 @@ impl<'a> Validator<'a> {
         // 先收集各地圖的出生點與 NPC，供跨檔案引用檢查。
         self.collect_globals();
         self.check_config();
+        self.check_plugins();
         let names: Vec<String> = self.p.config.characters.keys().cloned().collect();
         for n in names {
             self.check_id(&n, &format!("project.json.characters.{n}"));
@@ -1039,7 +1043,48 @@ impl<'a> Validator<'a> {
         }
     }
 
+    /// 外掛檔（issue #64）：名稱格式、腳本能不能編譯。
+    fn check_plugins(&mut self) {
+        let names: Vec<String> = self.p.plugins.keys().cloned().collect();
+        for n in names {
+            let path = crate::plugins::plugin_path(&n);
+            self.check_id(&n, &path);
+            if let Some(e) = self.plugins.errors.get(&n).cloned() {
+                self.report.error(
+                    Issue::new("plugin_error", path, format!("外掛腳本有錯：{e}"))
+                        .hint("外掛用 Rhai 寫：https://rhai.rs/book/"),
+                );
+            }
+        }
+    }
+
+    /// plugin 指令或條件呼叫的「外掛.函式」要存在，而且是兩個參數（game, args）的公開函式。
+    fn check_plugin_call(&mut self, call: &str, path: &str) {
+        let Some((p, f)) = crate::plugins::split_call(call) else {
+            self.report.error(
+                Issue::new("invalid_value", path, format!("run「{call}」格式不對"))
+                    .hint("寫成「外掛.函式」，例如 guide.reward"),
+            );
+            return;
+        };
+        if !self.plugins.has_plugin(p) {
+            self.missing("外掛", p, path, self.p.plugins.keys().map(String::as_str));
+        } else if !self.plugins.errors.contains_key(p) && !self.plugins.has_fn(call) {
+            self.report.error(
+                Issue::new(
+                    "unknown_reference",
+                    path,
+                    format!("外掛 {p} 沒有函式 {f}(game, args)"),
+                )
+                .hint("函式要有兩個參數 game、args，而且不能是 private"),
+            );
+        }
+    }
+
     fn check_condition(&mut self, c: &Condition, path: &str) {
+        if let Some(pc) = &c.plugin {
+            self.check_plugin_call(&pc.run, &format!("{path}.plugin.run"));
+        }
         let compares = c.at_least.is_some() || c.below.is_some() || c.equals.is_some();
         match (&c.var, compares) {
             (Some(v), _) if v.is_empty() => self.err("invalid_value", path, "var 不能是空字串"),
@@ -1217,6 +1262,7 @@ impl<'a> Validator<'a> {
                         );
                     }
                 }
+                Step::Plugin { run, .. } => self.check_plugin_call(run, &format!("{sp}.run")),
                 Step::Call { event } => {
                     if !self.p.config.common_events.contains_key(event) {
                         self.missing(

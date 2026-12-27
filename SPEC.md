@@ -1012,3 +1012,16 @@ cargo test --workspace
 - 沒做景深模糊：俯視角沒有遠近，模糊只會讓地圖看不清楚；要做 HD-2D 那種斜角景深要等 #68、#69 的高度層與 2.5D 畫面。
 - 效能：CI 壓力地圖改成夜晚加 120 個光源；光源依地圖快取，每幀不配置記憶體。
 
+## 擴充腳本（issue #64）
+
+- 語言：[Rhai](https://rhai.rs)（純 Rust，桌面版與網頁版都能跑）。外掛放在專案 `plugins/<名稱>.rhai`，打包進 game.json；MCP 用 `apply_changes` 的 `kind: plugin`（data 是原始碼字串）新增或修改。
+- 自訂指令：`fn 名稱(game, args)` 回傳指令陣列（和事件的指令同一種 JSON，例如 `[#{cmd: "give_gold", amount: 10}]`），引擎接著執行；回傳 `()` 就不做事。事件寫 `{"cmd": "plugin", "run": "外掛.名稱", "args": {...}}`。
+- 自訂條件：`fn 名稱(game, args)` 回傳 true／false，條件寫 `{"plugin": {"run": "外掛.名稱", "args": {...}}}`；腳本出錯當作不成立。
+- `game` 是唯讀的狀態：map、x、y、name、level、exp、gold、hp、max_hp、mp、max_mp、steps、play_seconds、battles_won、flags、items、party、quests。腳本不能直接改狀態，要改就回傳指令，這樣存檔、驗證、重播都照舊。
+- 說明：可選的 `fn info()` 回傳 `#{description, commands, conditions}`，MCP `list_plugins` 列出；`run_plugin` 用新遊戲狀態（可覆寫部分欄位）試跑一個函式。
+- 沙盒：不能讀寫檔案、沒有 import、停用 eval、沒有時間函式；每次呼叫最多 20 萬次運算、32 層呼叫，字串、陣列、物件有大小上限；一次最多回傳 200 個指令；兩次按鍵之間最多跑 256 次外掛指令（防止外掛互相呼叫停不下來）。腳本出錯時畫面顯示「外掛錯誤」提示，遊戲照常進行。
+- 驗證：外掛能不能編譯（`plugin_error`）、`run` 指到的外掛與兩參數函式在不在。
+- 欄位叫 `run` 不叫 `call`：`call` 是 Rhai 的保留字，腳本裡寫 `#{call: ...}` 會編譯失敗。
+- 原本 issue 提到「把 script 萬用積木常用的寫法升級成正式積木」：目前範例與文件裡的 script 用法都已經有正式積木或指令（共用事件、計時器、變數、過場……），之後看到常見寫法再加。
+- 範例：`plugins/guide.rhai`，村長選「看看擴充腳本」會顯示冒險紀錄、第一次發等級賞金。
+

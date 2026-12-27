@@ -155,6 +155,36 @@
         ]
       },
       {
+        "label": "看看擴充腳本",
+        "do": [
+          {
+            "cmd": "plugin",
+            "run": "guide.tip"
+          },
+          {
+            "cmd": "if",
+            "when": {
+              "plugin": {
+                "run": "guide.can_bonus"
+              }
+            },
+            "then": [
+              {
+                "cmd": "plugin",
+                "run": "guide.bonus",
+                "args": {
+                  "per_level": 10
+                }
+              }
+            ]
+          },
+          {
+            "cmd": "say",
+            "dialogue": "dlg_elder_plugin"
+          }
+        ]
+      },
+      {
         "label": "沒事"
       }
     ]
@@ -324,6 +354,13 @@
     "lines": [
       "天黑了還下起雪……開玩笑的，這是畫面效果。",
       "【引擎導覽】shake 震動、flash 閃光、tint 色調（dusk 傍晚、night 夜晚、sepia 懷舊）、weather 天氣（rain、snow、fog）。地圖檔也能寫 weather 和 tint，例如森林深處有霧。"
+    ]
+  },
+  "dlg_elder_plugin": {
+    "speaker": "村長",
+    "lines": [
+      "剛剛的冒險紀錄和賞金，是專案 plugins/guide.rhai 這個外掛算出來的。",
+      "【引擎導覽】擴充腳本用 Rhai 寫：事件寫 plugin 指令呼叫外掛函式，條件也能問外掛。腳本在沙盒裡跑，不能讀寫檔案，MCP 的 list_plugins 會列出外掛提供的指令。"
     ]
   },
   "dlg_elder_pic": {

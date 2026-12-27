@@ -284,7 +284,12 @@ pub struct Engine {
     npc_rng: Rng,
     queue: VecDeque<Action>,
     rng: Rng,
+    /// 上次按鍵後跑了幾次外掛指令（issue #64）：防止外掛互相呼叫停不下來。
+    plugin_calls: u32,
 }
+
+/// 一次按鍵之間最多跑幾次外掛指令。
+const MAX_PLUGIN_CALLS: u32 = 256;
 
 const TOAST_SECONDS: f32 = 2.6;
 
@@ -420,6 +425,7 @@ impl Engine {
             npc_timers: HashMap::new(),
             npc_rng: Rng::new(seed ^ 0x9e37_79b9),
             queue: VecDeque::new(),
+            plugin_calls: 0,
             rng: Rng::new(seed),
         };
         // 起始地圖的過場
@@ -931,7 +937,66 @@ impl Engine {
         if c.level.is_some_and(|l| self.state.player.level < l) {
             return false;
         }
+        if let Some(pc) = &c.plugin {
+            // 腳本出錯當作不成立（驗證時已經檢查過函式在不在）
+            let game = self.script_state();
+            if !self
+                .game
+                .plugins
+                .run_condition(&pc.run, &game, &pc.args)
+                .unwrap_or(false)
+            {
+                return false;
+            }
+        }
         true
+    }
+
+    /// 給擴充腳本看的遊戲狀態（issue #64，唯讀）。
+    pub fn script_state(&self) -> serde_json::Value {
+        let p = &self.state.player;
+        let flags: serde_json::Map<String, serde_json::Value> = self
+            .state
+            .flags
+            .iter()
+            .map(|(k, v)| {
+                let v = match v {
+                    FlagValue::Bool(b) => serde_json::json!(b),
+                    FlagValue::Int(i) => serde_json::json!(i),
+                };
+                (k.clone(), v)
+            })
+            .collect();
+        let quests: serde_json::Map<String, serde_json::Value> = self
+            .game
+            .project
+            .quests
+            .keys()
+            .map(|q| {
+                let s = serde_json::to_value(self.quest_state(q)).unwrap_or_default();
+                (q.clone(), s)
+            })
+            .collect();
+        serde_json::json!({
+            "map": self.state.map,
+            "x": self.state.x,
+            "y": self.state.y,
+            "name": p.name,
+            "level": p.level,
+            "exp": p.exp,
+            "gold": p.gold,
+            "hp": p.hp,
+            "max_hp": p.max_hp,
+            "mp": p.mp,
+            "max_mp": p.max_mp,
+            "steps": self.state.steps,
+            "play_seconds": self.state.play_seconds as i64,
+            "battles_won": self.state.battles_won,
+            "flags": flags,
+            "items": self.state.inventory,
+            "party": self.state.party.iter().map(|m| m.id.clone()).collect::<Vec<_>>(),
+            "quests": quests,
+        })
     }
 
     /// 這個 NPC 現在是不是從地圖上消失了（hidden_when 成立）。
@@ -1240,6 +1305,7 @@ impl Engine {
             t.push(debug::input_name(input).to_string());
         }
         self.recorder.push(input);
+        self.plugin_calls = 0;
         self.press_inner(input);
         if self.is_idle() && self.recorder.inputs.len() >= debug::KEEP_INPUTS {
             self.recorder.reset(&self.state, self.rng.state());
@@ -2376,6 +2442,24 @@ impl Engine {
                     });
                 }
             },
+            Step::Plugin { run: call, args } => {
+                self.plugin_calls += 1;
+                if self.plugin_calls > MAX_PLUGIN_CALLS {
+                    if self.plugin_calls == MAX_PLUGIN_CALLS + 1 {
+                        self.toast(format!("外掛 {call} 被呼叫太多次，先停下來"));
+                    }
+                    return;
+                }
+                let game = self.script_state();
+                match self.game.plugins.run_command(&call, &game, &args) {
+                    Ok(steps) => {
+                        for st in steps.into_iter().rev() {
+                            self.queue.push_front(Action::Step(st));
+                        }
+                    }
+                    Err(e) => self.toast(format!("外掛錯誤：{e}")),
+                }
+            }
             Step::Call { event } => {
                 if let Some(c) = self.game.project.config.common_events.get(&event) {
                     for st in c.steps.clone().into_iter().rev() {
@@ -2959,9 +3043,15 @@ impl Engine {
                         if !wearing && !self.can_equip(who, item) {
                             None
                         } else if wearing {
-                            Some(self.t2("要讓{}卸下【{}】嗎？", &member, &item.name) + &diff)
+                            Some(
+                                self.t2("要讓{}卸下【{}】嗎？", &member, &item.name)
+                                    + diff.as_str(),
+                            )
                         } else {
-                            Some(self.t2("要讓{}裝備【{}】嗎？", &member, &item.name) + &diff)
+                            Some(
+                                self.t2("要讓{}裝備【{}】嗎？", &member, &item.name)
+                                    + diff.as_str(),
+                            )
                         }
                     }
                     ItemKind::Consumable => {

@@ -27,6 +27,21 @@ struct ProjectArg {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct PluginRunArgs {
+    /// 專案根目錄（底下有 game_data/）。也可以直接給 game_data 目錄。
+    project_dir: String,
+    /// 「外掛.函式」，例如 guide.reward。
+    call: String,
+    /// 傳給腳本的 args。
+    #[serde(default)]
+    args: serde_json::Map<String, Value>,
+    /// 改掉 game 狀態的部分欄位（例如 {"gold": 500, "level": 5}）；沒寫的用新遊戲開始時的狀態。
+    #[serde(default)]
+    game: serde_json::Map<String, Value>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct InitArgs {
     /// 專案根目錄；會在底下建立 game_data/。
     project_dir: String,
@@ -294,6 +309,16 @@ pub fn list() -> Vec<Value> {
             "inputSchema": schema::<BakeArgs>(),
         }),
         json!({
+            "name": "list_plugins",
+            "description": "列出專案的擴充腳本（plugins/*.rhai，Rhai 語言）：每個外掛提供的自訂指令與條件（info() 寫的說明與參數），以及腳本錯誤。事件用 {\"cmd\": \"plugin\", \"run\": \"外掛.函式\", \"args\": {...}}，條件用 {\"plugin\": {\"run\": ..., \"args\": ...}}（Rhai 裡 call 是保留字，所以欄位叫 run）。新增或修改外掛用 apply_changes 的 kind plugin（data 是原始碼字串）。",
+            "inputSchema": schema::<ProjectArg>(),
+        }),
+        json!({
+            "name": "run_plugin",
+            "description": "試跑一個外掛函式（不改存檔、不寫檔）：用新遊戲開始時的狀態（可用 game 改部分欄位）呼叫 call，回傳腳本的結果（指令陣列或 true／false）與它看到的 game。寫完外掛先用這個確認。",
+            "inputSchema": schema::<PluginRunArgs>(),
+        }),
+        json!({
             "name": "undo",
             "description": "退回最近一次（或 steps 次）apply_changes／rename_id 的寫入。只保留最近 20 次。",
             "inputSchema": schema::<UndoArgs>(),
@@ -429,6 +454,27 @@ pub fn call(state: &mut State, name: &str, args: Value) -> Result<Value, Value> 
             }
             let l = rpg_schema::assets::list_assets(&p, dir.parent(), kind);
             Ok(serde_json::to_value(l).unwrap_or_default())
+        }
+        "list_plugins" => {
+            let a: ProjectArg = parse(args)?;
+            let (_, p) = load(&a.project_dir)?;
+            let pl = rpg_schema::plugins::Plugins::build(&p.plugins);
+            Ok(json!({"plugins": pl.catalog()}))
+        }
+        "run_plugin" => {
+            let a: PluginRunArgs = parse(args)?;
+            let (_, p) = load(&a.project_dir)?;
+            let e = rpg_core::Engine::new(rpg_schema::compile(&p), 1);
+            let mut game = e.script_state();
+            if let Some(g) = game.as_object_mut() {
+                for (k, v) in a.game {
+                    g.insert(k, v);
+                }
+            }
+            match e.game.plugins.try_call(&a.call, &game, &a.args) {
+                Ok(result) => Ok(json!({"result": result, "game": game})),
+                Err(err) => Err(json!({"error": err})),
+            }
         }
         "bake_image" => {
             let a: BakeArgs = parse(args)?;
@@ -1092,6 +1138,10 @@ fn read_entry(p: &Project, kind: Kind, id: Option<&str>) -> Result<Value, Value>
                 serde_json::to_value(p.config.classes.get(id).ok_or_else(|| not_found(id))?)
             }
             None => serde_json::to_value(&p.config.classes),
+        },
+        Kind::Plugin => match id {
+            Some(id) => serde_json::to_value(p.plugins.get(id).ok_or_else(|| not_found(id))?),
+            None => serde_json::to_value(p.plugins.keys().collect::<Vec<_>>()),
         },
     };
     v.map_err(|e| json!({"error": e.to_string()}))

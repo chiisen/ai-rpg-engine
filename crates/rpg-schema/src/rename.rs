@@ -180,6 +180,7 @@ fn to_tree(p: &Project) -> Value {
     m.insert("encounters".into(), to_value(&p.encounters));
     m.insert("skills".into(), to_value(&p.skills));
     m.insert("locales".into(), to_value(&p.locales));
+    m.insert("plugins".into(), to_value(&p.plugins));
     Value::Object(m)
 }
 
@@ -198,6 +199,7 @@ fn from_tree(mut tree: Value) -> Result<Project, String> {
         encounters: take(&mut tree, "encounters")?,
         skills: take(&mut tree, "skills")?,
         locales: take(&mut tree, "locales")?,
+        plugins: take(&mut tree, "plugins")?,
     })
 }
 

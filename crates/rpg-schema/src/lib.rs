@@ -19,6 +19,7 @@ pub mod issue;
 pub mod lint;
 pub mod mapgen;
 pub mod model;
+pub mod plugins;
 pub mod project;
 pub mod refs;
 pub mod rename;

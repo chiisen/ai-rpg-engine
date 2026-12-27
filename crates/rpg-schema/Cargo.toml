@@ -12,3 +12,5 @@ serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true
 serde_path_to_error.workspace = true
+# 擴充腳本（issue #64）：純 Rust、網頁版能跑、預設沙盒（不能讀寫檔案）
+rhai = { version = "1.27", default-features = false, features = ["std", "serde", "sync", "no_time", "no_module", "no_custom_syntax", "no_optimize", "no_closure"] }

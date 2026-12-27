@@ -631,6 +631,19 @@ pub struct Condition {
     /// 主角等級 ≥ 這個數。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<u32>,
+    /// 擴充腳本的條件（issue #64）：外掛函式回傳 true 才成立。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<PluginCall>,
+}
+
+/// 呼叫擴充腳本（issue #64）：run 是「外掛.函式」（plugins/外掛.rhai 裡的函式），args 是傳給腳本的參數。
+/// （欄位叫 run 不叫 call：call 是 Rhai 的保留字，腳本裡寫 `#{run: ...}` 才不會出錯。）
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PluginCall {
+    pub run: String,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub args: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Condition {
@@ -894,6 +907,12 @@ pub enum Step {
     /// 執行共用事件（project.json 的 common_events）。
     Call {
         event: String,
+    },
+    /// 擴充腳本的自訂指令（issue #64）：run 是「外掛.函式」，腳本回傳的指令接著執行。
+    Plugin {
+        run: String,
+        #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+        args: serde_json::Map<String, serde_json::Value>,
     },
     /// 隨機分支：chance（0～1）的機率執行 then，否則執行 else。
     Random {
