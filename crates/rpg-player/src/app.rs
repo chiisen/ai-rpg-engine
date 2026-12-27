@@ -3853,16 +3853,34 @@ impl App {
                 DIM,
             );
         }
-        let weapon = p
-            .weapon
-            .as_deref()
-            .map(|w| e.game.item_name(w).to_string())
-            .unwrap_or_else(|| "（無）".into());
-        let armor = p
-            .armor
-            .as_deref()
-            .map(|w| e.game.item_name(w).to_string())
-            .unwrap_or_else(|| "（無）".into());
+        // 裝備欄位（issue #55）：武器、身體一定顯示，其他欄位專案有用到才顯示
+        use rpg_schema::model::EquipSlot;
+        let used: std::collections::BTreeSet<EquipSlot> = e
+            .game
+            .project
+            .items
+            .values()
+            .filter_map(|it| it.equip_slot())
+            .collect();
+        let gear_rows: Vec<String> = EquipSlot::ALL
+            .iter()
+            .filter(|s| {
+                matches!(s, EquipSlot::Weapon | EquipSlot::Body)
+                    || used.contains(s)
+                    || e.equipped(who, **s).is_some()
+            })
+            .map(|&s| {
+                let name = e
+                    .equipped(who, s)
+                    .map(|w| e.game.item_name(w).to_string())
+                    .unwrap_or_else(|| "（無）".into());
+                let label = match s {
+                    EquipSlot::Body => "防具",
+                    other => other.label(),
+                };
+                format!("{label}　{name}")
+            })
+            .collect();
         let exp_next = e.game.project.config.growth.exp_per_level.max(1) * p.level as i64;
         let mut rows = vec![
             format!("等級　{}", p.level),
@@ -3876,9 +3894,12 @@ impl App {
             format!("防禦　{}", e.defense_of(who)),
             format!("經驗　{}/{}", p.exp, exp_next),
             format!("金錢　{}", e.state.player.gold),
-            format!("武器　{weapon}"),
-            format!("防具　{armor}"),
         ]);
+        if let Some(c) = e.class_of(who) {
+            rows.insert(1, format!("職業　{}", c.name));
+        }
+        rows.extend(gear_rows);
+        rows.extend([]);
         let gap = if rows.len() > 8 { 17.0 } else { 19.0 };
         for (i, r) in rows.iter().enumerate() {
             u.text(r, 34.0, 54.0 + i as f32 * gap, 14.0, INK);

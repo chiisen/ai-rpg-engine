@@ -63,6 +63,9 @@ pub struct PlayerState {
     pub weapon: Option<String>,
     #[serde(default)]
     pub armor: Option<String>,
+    /// 其他裝備欄位（issue #55）：shield、head、accessory → 道具 ID。武器與身體仍用 weapon、armor。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub gear: BTreeMap<String, String>,
     /// v2 起才有；舊存檔讀進來是 0，載入時會依專案設定補上。
     #[serde(default)]
     pub mp: i64,

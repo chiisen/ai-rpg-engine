@@ -5,6 +5,7 @@
   "player": {
     "name": "勇者",
     "sprite": "hero",
+    "class": "swordsman",
     "hp": 100,
     "attack": 12,
     "defense": 4,
@@ -16,6 +17,7 @@
   "companions": {
     "lina": {
       "name": "莉娜",
+      "class": "mage",
       "sprite": "npc_lina",
       "hp": 70,
       "mp": 20,
@@ -37,5 +39,9 @@
   "characters": {
     "npc_captain": { "skin": "tan", "hair": "helmet", "hair_color": "black", "outfit": "armor", "outfit_color": "red", "accessory": "cape" }
   },
-  "tiles": { "thorns": { "sprite": "grass_tall", "bush": true, "damage": 2 } }
+  "tiles": { "thorns": { "sprite": "grass_tall", "bush": true, "damage": 2 } },
+  "classes": {
+    "swordsman": { "name": "劍士", "equip": ["sword", "shield", "armor"] },
+    "mage": { "name": "魔法師", "equip": ["staff", "robe", "armor"], "growth": { "mp": 5 } }
+  }
 }

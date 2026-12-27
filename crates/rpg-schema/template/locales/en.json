@@ -104,5 +104,11 @@
   "湖面吹來一陣涼風。（【引擎導覽】這裡是區域 S：走進來時執行指令，也能指定專屬的遇敵組合）": "A cool breeze blows off the lake. ([Engine Tour] This is region S: it runs commands when you walk in and can have its own encounters.)",
   "戰吼": "War Cry",
   "全隊攻擊力提升三成，持續 3 回合": "Raises the party's attack by 30% for 3 turns",
-  "丟出火球，傷害約 2.6 倍，火屬性": "Hurls a fireball for about 2.6x damage (fire)"
+  "丟出火球，傷害約 2.6 倍，火屬性": "Hurls a fireball for about 2.6x damage (fire)",
+  "攻擊 +8，劍": "Attack +8 (sword)",
+  "防禦 +3，輕甲": "Defense +3 (light armor)",
+  "木盾": "Wooden Shield",
+  "防禦 +2，裝在盾的欄位": "Defense +2 (shield slot)",
+  "劍士": "Swordsman",
+  "魔法師": "Mage"
 }

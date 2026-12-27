@@ -121,9 +121,24 @@ fn attack_skills(p: &Project, learn: &[SkillLearn], level: u32) -> Vec<(i64, f64
         .collect()
 }
 
+/// 某職業的成長（issue #55），沒寫的照 project.json 的 growth。
+fn growth_of(p: &Project, class: Option<&String>) -> rpg_schema::model::Growth {
+    let mut g = p.config.growth.clone();
+    if let Some(cg) = class
+        .and_then(|c| p.config.classes.get(c))
+        .and_then(|c| c.growth.as_ref())
+    {
+        g.hp = cg.hp.unwrap_or(g.hp);
+        g.attack = cg.attack.unwrap_or(g.attack);
+        g.defense = cg.defense.unwrap_or(g.defense);
+        g.mp = cg.mp.unwrap_or(g.mp);
+    }
+    g
+}
+
 fn player_at(p: &Project, level: u32, bonus: (i64, i64)) -> Stats {
     let base = &p.config.player;
-    let g = &p.config.growth;
+    let g = &growth_of(p, base.class.as_ref());
     let up = level.saturating_sub(base.level.max(1)) as i64;
     Stats {
         hp: base.hp + g.hp * up,
@@ -136,11 +151,11 @@ fn player_at(p: &Project, level: u32, bonus: (i64, i64)) -> Stats {
 
 /// 所有夥伴在這個等級（低於夥伴加入時的等級就用加入時的數值）。
 fn companions_at(p: &Project, level: u32) -> Vec<Stats> {
-    let g = &p.config.growth;
     p.config
         .companions
         .values()
         .map(|c| {
+            let g = &growth_of(p, c.class.as_ref());
             let lv = level.max(c.level);
             let up = lv.saturating_sub(c.level.max(1)) as i64;
             Stats {

@@ -104,6 +104,8 @@ fn autoplay_uses_the_boat() {
             description: String::new(),
             cures: Vec::new(),
             element: None,
+            slot: None,
+            equip_type: None,
         },
     );
     if let Some(LegendEntry::Block(Block::Chest(c))) =

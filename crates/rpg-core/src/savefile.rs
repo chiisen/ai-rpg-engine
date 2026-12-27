@@ -107,6 +107,17 @@ pub fn repair(e: &mut Engine) -> Vec<String> {
             }
         }
     }
+    let gone: Vec<String> = p
+        .gear
+        .iter()
+        .filter(|(_, id)| !e.state.inventory.contains_key(*id))
+        .map(|(k, _)| k.clone())
+        .collect();
+    for k in gone {
+        if let Some(id) = p.gear.remove(&k) {
+            notes.push(format!("裝備 {id} 不在背包裡，已卸下"));
+        }
+    }
     let quests = &e.game.project.quests;
     let gone: Vec<String> = e
         .state

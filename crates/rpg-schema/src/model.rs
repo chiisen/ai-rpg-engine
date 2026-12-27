@@ -81,6 +81,9 @@ pub struct ProjectConfig {
     /// 戰鬥方式（v0.10.0，issue #53）：turn（預設，隊伍選完換怪物）或 time（依速度輪流行動）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub battle_mode: Option<BattleMode>,
+    /// 職業（v0.10.0，issue #55）：鍵是職業 ID。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub classes: BTreeMap<String, ClassDef>,
     /// 共用事件（v0.10.0，issue #46）：可重複呼叫的指令組，用 {"cmd": "call", "event": ID} 執行。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub common_events: BTreeMap<String, CommonEvent>,
@@ -359,6 +362,9 @@ pub struct PlayerInit {
     /// 速度（v0.10.0，issue #53）：時間制戰鬥裡越快越常行動；預設 10，每升一級加 1。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agility: Option<i64>,
+    /// 職業（v0.10.0，issue #55）：project.json 的 classes 裡的 ID。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
 }
 
 impl Default for PlayerInit {
@@ -375,6 +381,7 @@ impl Default for PlayerInit {
             mp: 0,
             skills: Vec::new(),
             agility: None,
+            class: None,
         }
     }
 }
@@ -418,6 +425,9 @@ pub struct Companion {
     /// 速度（見 player 的 agility）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agility: Option<i64>,
+    /// 職業（見 player 的 class）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
 }
 
 /// 隊伍最多幾人（含主角）。
@@ -1706,6 +1716,87 @@ pub enum ItemKind {
     Material,
 }
 
+/// 裝備欄位。
+#[derive(
+    Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum EquipSlot {
+    Weapon,
+    Shield,
+    Head,
+    Body,
+    Accessory,
+}
+
+impl EquipSlot {
+    pub const ALL: [EquipSlot; 5] = [
+        EquipSlot::Weapon,
+        EquipSlot::Shield,
+        EquipSlot::Head,
+        EquipSlot::Body,
+        EquipSlot::Accessory,
+    ];
+    pub fn key(self) -> &'static str {
+        match self {
+            EquipSlot::Weapon => "weapon",
+            EquipSlot::Shield => "shield",
+            EquipSlot::Head => "head",
+            EquipSlot::Body => "body",
+            EquipSlot::Accessory => "accessory",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            EquipSlot::Weapon => "武器",
+            EquipSlot::Shield => "盾",
+            EquipSlot::Head => "頭",
+            EquipSlot::Body => "身體",
+            EquipSlot::Accessory => "飾品",
+        }
+    }
+}
+
+impl Item {
+    /// 這件裝備放在哪個欄位（不是裝備回傳 None）。
+    pub fn equip_slot(&self) -> Option<EquipSlot> {
+        match self.kind {
+            ItemKind::Weapon => Some(self.slot.unwrap_or(EquipSlot::Weapon)),
+            ItemKind::Armor => Some(self.slot.unwrap_or(EquipSlot::Body)),
+            _ => None,
+        }
+    }
+}
+
+/// 職業（v0.10.0，issue #55）：能力成長、會學的技能、能裝備的種類。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ClassDef {
+    pub name: String,
+    /// 每升一級增加的能力；沒寫的照 project.json 的 growth。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub growth: Option<ClassGrowth>,
+    /// 這個職業會學的技能（和角色自己的 skills 合併）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<SkillLearn>,
+    /// 能裝備的種類（道具的 equip_type）；空的表示都能裝。沒寫 equip_type 的裝備誰都能裝。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub equip: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ClassGrowth {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hp: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attack: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defense: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mp: Option<i64>,
+}
+
 fn is_consumable(k: &ItemKind) -> bool {
     *k == ItemKind::Consumable
 }
@@ -1738,6 +1829,13 @@ pub struct Item {
     /// 消耗品可以解除的狀態異常（例如解毒草寫 ["poison"]）；狀態只在戰鬥中有，所以要在戰鬥中用。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cures: Vec<StatusKind>,
+    /// 裝備欄位（v0.10.0，issue #55）：weapon、shield、head、body、accessory。
+    /// 不寫時武器是 weapon、防具是 body。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<EquipSlot>,
+    /// 裝備種類（例如 sword、staff、robe），配合職業的 equip 限制誰能裝。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equip_type: Option<String>,
     /// 武器的屬性（普通攻擊帶這個屬性）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub element: Option<String>,

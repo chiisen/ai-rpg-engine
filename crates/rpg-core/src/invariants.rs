@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use rpg_schema::model::{ItemKind, QuestState};
+use rpg_schema::model::QuestState;
 
 use crate::{Engine, Mode, SaveState};
 
@@ -109,10 +109,7 @@ pub fn check(e: &Engine) -> Vec<Violation> {
     }
     for (id, n) in &s.inventory {
         let worn = (0..e.member_count())
-            .filter(|&i| {
-                let m = e.member(i);
-                m.weapon.as_deref() == Some(id.as_str()) || m.armor.as_deref() == Some(id.as_str())
-            })
+            .filter(|&i| e.is_equipped_by(i, id))
             .count() as u32;
         if worn > *n {
             out.push(v(
@@ -147,23 +144,23 @@ pub fn check(e: &Engine) -> Vec<Violation> {
             ));
         }
     }
-    for (slot, item, kind) in [
-        ("武器", &p.weapon, ItemKind::Weapon),
-        ("防具", &p.armor, ItemKind::Armor),
-    ] {
-        if let Some(id) = item {
-            if !s.inventory.contains_key(id) {
-                out.push(v(
-                    "equipped_not_owned",
-                    format!("{slot} {id} 已裝備但不在背包裡"),
-                ));
-            }
-            if proj.items.get(id).is_some_and(|i| i.kind != kind) {
-                out.push(v(
-                    "equipped_wrong_kind",
-                    format!("{slot}欄裝了不是{slot}的 {id}"),
-                ));
-            }
+    for (es, id) in e.equipment_of(0) {
+        let slot = es.label();
+        if !s.inventory.contains_key(&id) {
+            out.push(v(
+                "equipped_not_owned",
+                format!("{slot} {id} 已裝備但不在背包裡"),
+            ));
+        }
+        if proj
+            .items
+            .get(&id)
+            .is_some_and(|i| i.equip_slot() != Some(es))
+        {
+            out.push(v(
+                "equipped_wrong_kind",
+                format!("{slot}欄裝了不是{slot}的 {id}"),
+            ));
         }
     }
     for q in s.quests.keys() {

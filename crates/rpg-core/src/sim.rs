@@ -655,26 +655,18 @@ fn equip_best(e: &mut Engine) {
         let Some(it) = e.game.project.items.get(&id).cloned() else {
             continue;
         };
-        let p = &e.state.player;
-        let better = match it.kind {
-            ItemKind::Weapon => {
-                let cur = p
-                    .weapon
-                    .as_ref()
-                    .and_then(|w| e.game.project.items.get(w))
-                    .map_or(0, |w| w.attack);
-                it.attack > cur
-            }
-            ItemKind::Armor => {
-                let cur = p
-                    .armor
-                    .as_ref()
-                    .and_then(|w| e.game.project.items.get(w))
-                    .map_or(0, |w| w.defense);
-                it.defense > cur
-            }
-            _ => false,
+        let Some(slot) = it.equip_slot() else {
+            continue;
         };
+        if !e.can_equip(0, &it) || e.is_equipped_by(0, &id) {
+            continue;
+        }
+        let score = |x: &rpg_schema::model::Item| x.attack + x.defense;
+        let cur = e
+            .equipped(0, slot)
+            .and_then(|w| e.game.project.items.get(w))
+            .map_or(0, score);
+        let better = score(&it) > cur;
         if better {
             if let Some(msg) = e.use_item(&id, false) {
                 e.toast(msg);

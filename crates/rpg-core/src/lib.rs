@@ -379,6 +379,7 @@ impl Engine {
                 gold: p.gold,
                 weapon: None,
                 armor: None,
+                gear: BTreeMap::new(),
                 mp: p.mp,
                 max_mp: p.mp,
                 status: Vec::new(),
@@ -501,26 +502,63 @@ impl Engine {
     }
 
     /// 這位隊員的技能學習表（主角看 project.player，夥伴看 companions）。
-    fn learn_table(&self, i: usize) -> &[SkillLearn] {
+    fn learn_table(&self, i: usize) -> Vec<SkillLearn> {
         let cfg = &self.game.project.config;
-        match i {
+        let own: &[SkillLearn] = match i {
             0 => &cfg.player.skills,
             _ => cfg
                 .companions
                 .get(&self.state.party[i - 1].id)
                 .map(|c| c.skills.as_slice())
                 .unwrap_or(&[]),
+        };
+        // 職業會學的技能（issue #55）
+        let mut v = own.to_vec();
+        if let Some(c) = self.class_of(i) {
+            for l in &c.skills {
+                if !v.iter().any(|x| x.skill == l.skill) {
+                    v.push(l.clone());
+                }
+            }
+        }
+        v
+    }
+
+    /// 某職業的成長（沒寫的照 project.json 的 growth）。
+    fn growth_for(&self, class: Option<&String>) -> Growth {
+        let cfg = &self.game.project.config;
+        let mut g = cfg.growth.clone();
+        if let Some(cg) = class
+            .and_then(|c| cfg.classes.get(c))
+            .and_then(|c| c.growth.as_ref())
+        {
+            g.hp = cg.hp.unwrap_or(g.hp);
+            g.attack = cg.attack.unwrap_or(g.attack);
+            g.defense = cg.defense.unwrap_or(g.defense);
+            g.mp = cg.mp.unwrap_or(g.mp);
+        }
+        g
+    }
+
+    /// 第 i 位隊員的職業 ID。
+    fn class_id(&self, i: usize) -> Option<String> {
+        let cfg = &self.game.project.config;
+        match i {
+            0 => cfg.player.class.clone(),
+            _ => self
+                .state
+                .party
+                .get(i - 1)
+                .and_then(|m| cfg.companions.get(&m.id))
+                .and_then(|c| c.class.clone()),
         }
     }
 
     /// 這位隊員目前會的技能（ID、技能），依學會等級排序。
     pub fn skills_of(&self, i: usize) -> Vec<(String, Skill)> {
         let level = self.member(i).level;
-        let mut v: Vec<&SkillLearn> = self
-            .learn_table(i)
-            .iter()
-            .filter(|l| l.level <= level)
-            .collect();
+        let table = self.learn_table(i);
+        let mut v: Vec<&SkillLearn> = table.iter().filter(|l| l.level <= level).collect();
         v.sort_by_key(|l| l.level);
         v.into_iter()
             .filter_map(|l| {
@@ -541,7 +579,7 @@ impl Engine {
         let Some(c) = self.game.project.config.companions.get(id).cloned() else {
             return false;
         };
-        let g = self.game.project.config.growth.clone();
+        let g = self.growth_for(c.class.as_ref());
         let up = c.level.saturating_sub(1) as i64;
         let max_hp = c.hp + g.hp * up;
         let max_mp = if c.mp > 0 { c.mp + g.mp * up } else { 0 };
@@ -559,6 +597,7 @@ impl Engine {
                 gold: 0,
                 weapon: None,
                 armor: None,
+                gear: BTreeMap::new(),
                 mp: max_mp,
                 max_mp,
                 status: Vec::new(),
@@ -919,13 +958,95 @@ impl Engine {
     }
 
     fn equip_bonus(&self, i: usize, f: impl Fn(&Item) -> i64) -> i64 {
-        let p = self.member(i);
-        [&p.weapon, &p.armor]
+        self.equipment_of(i)
             .into_iter()
-            .flatten()
-            .filter_map(|id| self.game.project.items.get(id))
+            .filter_map(|(_, id)| self.game.project.items.get(&id))
             .map(f)
             .sum()
+    }
+
+    /// 第 i 位隊員某個欄位裝的東西（issue #55）。
+    pub fn equipped(&self, i: usize, slot: EquipSlot) -> Option<&str> {
+        let p = self.member(i);
+        match slot {
+            EquipSlot::Weapon => p.weapon.as_deref(),
+            EquipSlot::Body => p.armor.as_deref(),
+            other => p.gear.get(other.key()).map(String::as_str),
+        }
+    }
+
+    fn set_equipped(&mut self, i: usize, slot: EquipSlot, id: Option<String>) {
+        let p = self.member_mut(i);
+        match slot {
+            EquipSlot::Weapon => p.weapon = id,
+            EquipSlot::Body => p.armor = id,
+            other => match id {
+                Some(id) => {
+                    p.gear.insert(other.key().to_string(), id);
+                }
+                None => {
+                    p.gear.remove(other.key());
+                }
+            },
+        }
+    }
+
+    /// 第 i 位隊員身上所有裝備（欄位、道具 ID）。
+    pub fn equipment_of(&self, i: usize) -> Vec<(EquipSlot, String)> {
+        EquipSlot::ALL
+            .iter()
+            .filter_map(|&s| self.equipped(i, s).map(|id| (s, id.to_string())))
+            .collect()
+    }
+
+    /// 第 i 位隊員有沒有裝著這件道具。
+    pub fn is_equipped_by(&self, i: usize, id: &str) -> bool {
+        EquipSlot::ALL
+            .iter()
+            .any(|&s| self.equipped(i, s) == Some(id))
+    }
+
+    /// 第 i 位隊員的職業。
+    pub fn class_of(&self, i: usize) -> Option<&rpg_schema::model::ClassDef> {
+        let cfg = &self.game.project.config;
+        let id = match i {
+            0 => cfg.player.class.as_ref(),
+            _ => self
+                .state
+                .party
+                .get(i - 1)
+                .and_then(|m| cfg.companions.get(&m.id))
+                .and_then(|c| c.class.as_ref()),
+        }?;
+        cfg.classes.get(id)
+    }
+
+    /// 職業能不能裝備這件（沒寫 equip_type 或職業沒限制都可以）。
+    pub fn can_equip(&self, i: usize, item: &Item) -> bool {
+        match (self.class_of(i), &item.equip_type) {
+            (Some(c), Some(t)) if !c.equip.is_empty() => c.equip.contains(t),
+            _ => true,
+        }
+    }
+
+    /// 換上這件裝備後的攻擊與防禦（選單顯示換裝前後用）。
+    pub fn stats_with(&self, i: usize, item: &Item) -> (i64, i64) {
+        let Some(slot) = item.equip_slot() else {
+            return (self.attack_of(i), self.defense_of(i));
+        };
+        let old = self
+            .equipped(i, slot)
+            .and_then(|id| self.game.project.items.get(id));
+        let (oa, od) = old.map_or((0, 0), |o| (o.attack, o.defense));
+        let wearing = self.equipped(i, slot) == Some(item.id.as_str());
+        if wearing {
+            (self.attack_of(i) - oa, self.defense_of(i) - od)
+        } else {
+            (
+                self.attack_of(i) - oa + item.attack,
+                self.defense_of(i) - od + item.defense,
+            )
+        }
     }
 
     pub fn exp_to_next(&self) -> i64 {
@@ -1034,7 +1155,11 @@ impl Engine {
             .iter()
             .filter(|(_, n)| **n > 0)
             .map(|(id, n)| {
-                let equipped = p.weapon.as_deref() == Some(id) || p.armor.as_deref() == Some(id);
+                let equipped = EquipSlot::ALL.iter().any(|&s| match s {
+                    EquipSlot::Weapon => p.weapon.as_deref() == Some(id),
+                    EquipSlot::Body => p.armor.as_deref() == Some(id),
+                    other => p.gear.get(other.key()) == Some(id),
+                });
                 (
                     id.clone(),
                     self.game.item_name(id).to_string(),
@@ -2453,12 +2578,10 @@ impl Engine {
         if *e == 0 {
             self.state.inventory.remove(id);
             for i in 0..self.member_count() {
-                let p = self.member_mut(i);
-                if p.weapon.as_deref() == Some(id) {
-                    p.weapon = None;
-                }
-                if p.armor.as_deref() == Some(id) {
-                    p.armor = None;
+                for slot in EquipSlot::ALL {
+                    if self.equipped(i, slot) == Some(id) {
+                        self.set_equipped(i, slot, None);
+                    }
                 }
             }
         }
@@ -2467,10 +2590,7 @@ impl Engine {
     /// 這件裝備有幾位隊員穿著。
     fn equipped_count(&self, id: &str) -> u32 {
         (0..self.member_count())
-            .filter(|&i| {
-                let p = self.member(i);
-                p.weapon.as_deref() == Some(id) || p.armor.as_deref() == Some(id)
-            })
+            .filter(|&i| self.is_equipped_by(i, id))
             .count() as u32
     }
 
@@ -2506,7 +2626,7 @@ impl Engine {
     pub fn gain_exp_of(&mut self, i: usize, amount: i64) -> Vec<String> {
         let mut msgs = Vec::new();
         self.member_mut(i).exp += amount;
-        let g = self.game.project.config.growth.clone();
+        let g = self.growth_for(self.class_id(i).as_ref());
         loop {
             let need = g.exp_per_level.max(1) * self.member(i).level as i64;
             if self.member(i).exp < need {
@@ -2818,13 +2938,17 @@ impl Engine {
                 let member = self.member(who).name.clone();
                 let text = match item.kind {
                     ItemKind::Weapon | ItemKind::Armor => {
-                        let p = self.member(who);
-                        let wearing = p.weapon.as_deref() == Some(id.as_str())
-                            || p.armor.as_deref() == Some(id.as_str());
-                        if wearing {
-                            Some(self.t2("要讓{}卸下【{}】嗎？", &member, &item.name))
+                        let wearing = self.is_equipped_by(who, &id);
+                        // 換裝前後的能力差（issue #55）
+                        let (a0, d0) = (self.attack_of(who), self.defense_of(who));
+                        let (a1, d1) = self.stats_with(who, item);
+                        let diff = format!("（攻擊 {a0} → {a1}、防禦 {d0} → {d1}）");
+                        if !wearing && !self.can_equip(who, item) {
+                            None
+                        } else if wearing {
+                            Some(self.t2("要讓{}卸下【{}】嗎？", &member, &item.name) + &diff)
                         } else {
-                            Some(self.t2("要讓{}裝備【{}】嗎？", &member, &item.name))
+                            Some(self.t2("要讓{}裝備【{}】嗎？", &member, &item.name) + &diff)
                         }
                     }
                     ItemKind::Consumable => {
@@ -2952,23 +3076,20 @@ impl Engine {
             }
             ItemKind::Weapon | ItemKind::Armor if !in_battle => {
                 let t = target.filter(|&t| t < self.member_count()).unwrap_or(0);
-                let weapon = item.kind == ItemKind::Weapon;
-                let wearing = {
-                    let p = self.member(t);
-                    let slot = if weapon { &p.weapon } else { &p.armor };
-                    slot.as_deref() == Some(id)
-                };
+                let slot = item.equip_slot().unwrap_or(EquipSlot::Body);
+                let wearing = self.equipped(t, slot) == Some(id);
+                let name = self.member(t).name.clone();
+                if !wearing && !self.can_equip(t, &item) {
+                    return Some(format!("{name}不能裝備{}。", item.name));
+                }
                 if !wearing && self.equipped_count(id) >= self.item_count(id) {
                     return Some(format!("{}已經被別人裝備了。", item.name));
                 }
-                let p = self.member_mut(t);
-                let name = p.name.clone();
-                let slot = if weapon { &mut p.weapon } else { &mut p.armor };
                 if wearing {
-                    *slot = None;
+                    self.set_equipped(t, slot, None);
                     Some(format!("{name}卸下了{}。", item.name))
                 } else {
-                    *slot = Some(id.to_string());
+                    self.set_equipped(t, slot, Some(id.to_string()));
                     Some(format!("{name}裝備了{}！", item.name))
                 }
             }

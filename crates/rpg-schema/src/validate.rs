@@ -1521,6 +1521,36 @@ impl<'a> Validator<'a> {
                 }
             }
         }
+        // 職業與裝備欄位（issue #55）
+        let classes = self.p.config.classes.clone();
+        for (cid, c) in &classes {
+            for (i, l) in c.skills.iter().enumerate() {
+                self.check_skill_ref(&l.skill, &format!("project.classes.{cid}.skills[{i}]"));
+            }
+        }
+        let mut class_refs: Vec<(String, String)> = Vec::new();
+        if let Some(c) = &self.p.config.player.class {
+            class_refs.push(("project.player.class".into(), c.clone()));
+        }
+        for (id, comp) in &self.p.config.companions {
+            if let Some(c) = &comp.class {
+                class_refs.push((format!("project.companions.{id}.class"), c.clone()));
+            }
+        }
+        for (path, c) in class_refs {
+            if !classes.contains_key(&c) {
+                self.missing("職業", &c, &path, classes.keys().map(String::as_str));
+            }
+        }
+        for it in self.p.items.values().cloned().collect::<Vec<_>>() {
+            if it.slot.is_some() && it.equip_slot().is_none() {
+                self.err(
+                    "invalid_value",
+                    format!("data/items.{}.slot", it.id),
+                    "只有 weapon、armor 種類的道具能寫 slot",
+                );
+            }
+        }
         for e in self.p.enemies.values().cloned().collect::<Vec<Enemy>>() {
             let base = format!("data/enemies.{}", e.id);
             for (el, m) in &e.elements {

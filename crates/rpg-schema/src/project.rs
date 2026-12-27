@@ -305,6 +305,7 @@ impl Project {
                         true
                     }
                     Kind::CommonEvent => self.config.common_events.remove(&id).is_some(),
+                    Kind::Class => self.config.classes.remove(&id).is_some(),
                     Kind::Map => self.maps.remove(&id).is_some(),
                     Kind::Dialogue => self.dialogues.remove(&id).is_some(),
                     Kind::Quest => self.quests.remove(&id).is_some(),
@@ -358,6 +359,15 @@ impl Project {
                             serde_json::from_value(data).map_err(parse_err)?;
                         self.config.common_events.insert(id.clone(), x);
                         Ok(vec![format!("common_event:{id}")])
+                    }
+                    Kind::Class => {
+                        let Some(id) = c.id.clone() else {
+                            return Err(Issue::new("change_shape", at, "class 的 upsert 要寫 id"));
+                        };
+                        let x: crate::model::ClassDef =
+                            serde_json::from_value(data).map_err(parse_err)?;
+                        self.config.classes.insert(id.clone(), x);
+                        Ok(vec![format!("class:{id}")])
                     }
                     Kind::Locale => {
                         let lang = c.id.clone().ok_or_else(|| {
@@ -597,6 +607,8 @@ pub enum Kind {
     Ui,
     /// 共用事件（project.json 的 common_events）：id 是事件 ID，data 是 {steps, auto_when}（v0.10.0）。
     CommonEvent,
+    /// 職業（project.json 的 classes）：id 是職業 ID，data 是 {name, growth, skills, equip}（v0.10.0）。
+    Class,
 }
 
 impl Kind {
@@ -613,6 +625,7 @@ impl Kind {
             Kind::Locale => "locale",
             Kind::Ui => "ui",
             Kind::CommonEvent => "common_event",
+            Kind::Class => "class",
         }
     }
 }
@@ -645,6 +658,7 @@ pub fn schema_for_kind(kind: Kind) -> Value {
         Kind::Locale => schemars::schema_for!(BTreeMap<String, String>),
         Kind::Ui => schemars::schema_for!(crate::model::UiConfig),
         Kind::CommonEvent => schemars::schema_for!(crate::model::CommonEvent),
+        Kind::Class => schemars::schema_for!(crate::model::ClassDef),
     };
     serde_json::to_value(s).unwrap_or(Value::Null)
 }
