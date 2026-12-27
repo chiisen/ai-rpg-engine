@@ -83,6 +83,8 @@ const BUILTIN32: &[(&str, &[u8])] = builtin32![
     "tiles" / "bridge",
     "tiles" / "rock",
     "tiles" / "tree",
+    "tiles" / "tree_small",
+    "tiles" / "bush",
     "tiles" / "decor_flower_a",
     "tiles" / "decor_flower_b",
     "tiles" / "decor_flower_c",
@@ -387,7 +389,28 @@ pub fn render_map(
                     imageops::overlay(&mut img, &ld.get(d), px, py);
                 }
             } else {
+                // 32 格子的內建樹：成片的森林混用大樹、小樹、灌木（issue #72）
+                let tree_mix = ld.tile_size >= 32
+                    && sprite == "tree"
+                    && !root.is_some_and(|r| r.join("assets/tiles/tree.png").is_file());
+                let sprite = if tree_mix {
+                    rpg_schema::assets::tree_variant(
+                        |tx, ty| sprite_at(tx - x, ty - y).as_deref() == Some("tree"),
+                        &m.id,
+                        x,
+                        y,
+                    )
+                    .to_string()
+                } else {
+                    sprite
+                };
                 let tile = ld.get(&sprite);
+                if sprite == "bush" {
+                    let under = rpg_schema::assets::grass_decor(&m.id, x, y)
+                        .0
+                        .unwrap_or("grass");
+                    imageops::overlay(&mut img, &ld.get(under), px, py);
+                }
                 if tile.width() == T && tile.height() == T {
                     imageops::overlay(&mut img, &tile, px, py);
                 } else {

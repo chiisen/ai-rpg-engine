@@ -2942,6 +2942,7 @@ impl App {
         // 32 格子：水邊、草地邊緣用四分之一格拼出來（內建圖集）
         let water_quads = ts >= 32 && !assets.overridden("water") && assets.exists("water_edge");
         let grass_quads = ts >= 32 && !grass_overridden && assets.exists("grass_edge");
+        let tree_mix = ts >= 32 && !assets.overridden("tree");
         let mut quads: Vec<QuadTile> = Vec::new();
         // 地面：(x, y, 圖片)
         let mut ground: Vec<(f32, f32, &str)> = Vec::new();
@@ -3007,6 +3008,17 @@ impl App {
                     }
                     continue;
                 }
+                // 32 格子的內建樹：成片的森林混用大樹、小樹、灌木（issue #72）
+                let sprite = if sprite == "tree" && tree_mix {
+                    rpg_schema::assets::tree_variant(
+                        |tx, ty| sprite_at(tx - x, ty - y) == Some("tree"),
+                        &m.id,
+                        x,
+                        y,
+                    )
+                } else {
+                    sprite
+                };
                 let sp = assets.get(sprite);
                 match &sp {
                     // 比一格大的圖（大樹）：先鋪地面，圖本身底部對齊格子、往上長，跟角色一起排序
@@ -3029,7 +3041,16 @@ impl App {
                             kind: DrawKind::Plain,
                         });
                     }
-                    _ => ground.push((px, py, sprite)),
+                    _ => {
+                        // 灌木是透明背景的一格圖，底下先鋪草地
+                        if sprite == "bush" {
+                            let under = rpg_schema::assets::grass_decor(&m.id, x, y)
+                                .0
+                                .unwrap_or("grass");
+                            ground.push((px, py, under));
+                        }
+                        ground.push((px, py, sprite))
+                    }
                 }
             }
         }

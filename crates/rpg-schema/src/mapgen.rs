@@ -243,9 +243,26 @@ fn try_generate(o: &GenOptions, exits: &[Side], seed: u64) -> Option<Generated> 
             }
         }
         MapKind::Forest => {
+            // 留幾塊空地（issue #72）：森林才不會整片塞滿樹
+            let n_clear = (w * h / 120).max(1);
+            let clearings: Vec<(usize, usize)> = (0..n_clear)
+                .map(|_| {
+                    (
+                        2 + r.below(w.saturating_sub(4).max(1)),
+                        2 + r.below(h.saturating_sub(4).max(1)),
+                    )
+                })
+                .collect();
             for y in 1..h - 1 {
                 for x in 1..w - 1 {
                     if reserved(x, y, &g) || near_path(x, y, &g) {
+                        continue;
+                    }
+                    let open = clearings.iter().any(|&(cx, cy)| {
+                        let (dx, dy) = (x as f32 - cx as f32, (y as f32 - cy as f32) * 1.4);
+                        dx * dx + dy * dy < 6.5
+                    });
+                    if open {
                         continue;
                     }
                     if r.chance(0.30) {

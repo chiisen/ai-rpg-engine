@@ -78,6 +78,8 @@ const BUILTIN32: &[(&str, &[u8])] = builtin32![
     "tiles" / "bridge",
     "tiles" / "rock",
     "tiles" / "tree",
+    "tiles" / "tree_small",
+    "tiles" / "bush",
     "tiles" / "decor_flower_a",
     "tiles" / "decor_flower_b",
     "tiles" / "decor_flower_c",

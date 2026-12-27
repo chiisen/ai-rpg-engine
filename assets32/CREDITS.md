@@ -16,6 +16,7 @@ https://github.com/ElizaWy/LPC
 | tiles/grass、grass_v1～v3、dirt、sand、water、grass_edge、water_edge | Terrain/terrain_summer.png |
 | tiles/grass_tall | Terrain/plants_summer.png（疊在草地上） |
 | tiles/tree | Terrain/trees_summer.png（樹加影子） |
+| tiles/tree_small、bush | 由 tiles/tree 縮小再對回原本的調色盤（`tools/gen_trees32.py`，issue #72） |
 | tiles/rock、decor_rock_a～b | Terrain/Rocks, Grasslands.png |
 | tiles/decor_flower_a～d | Terrain/wildflowers_summer.png |
 | tiles/wall | Structure/Walls/Brick Wall A.png |

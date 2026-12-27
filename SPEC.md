@@ -990,3 +990,9 @@ cargo test --workspace
 - 產生 32×32 的圖（`rpg_schema::spritegen`，純函式），播放器、MCP 預覽共用；專案有同名 PNG 時以 PNG 為準。
 - MCP：`list_assets` 多了 `generators`（可用的外形與花紋），產生的圖 source 是 `generated_image`；`bake_image` 把產生的圖存成專案 PNG 方便手改。範例：頭目戰的巨大食人花用參數產生（紫色花身、紅色花瓣）。
 
+## 森林的樹（issue #72）
+
+- 32 格子新增內建圖塊圖 `tree_small`（約 1.5 格寬）與 `bush`（一格），由大樹縮出來（`tools/gen_trees32.py`）。
+- 地圖上的內建 `tree`：單獨或兩棵並排畫大樹；成片的森林只在每 3 列、每 4 欄的格點放大樹，其餘依位置混用小樹與灌木（`rpg_schema::assets::tree_variant`，播放器與 `render_preview` 共用）。專案自己放了 `tree.png` 就不換。
+- `generate_map` 產生森林時會留幾塊空地。
+

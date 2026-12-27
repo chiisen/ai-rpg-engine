@@ -70,6 +70,8 @@ pub const BUILTIN_IMAGES_32: &[(&str, &str)] = &[
     ("tiles", "bridge"),
     ("tiles", "rock"),
     ("tiles", "tree"),
+    ("tiles", "tree_small"),
+    ("tiles", "bush"),
     ("tiles", "decor_flower_a"),
     ("tiles", "decor_flower_b"),
     ("tiles", "decor_flower_c"),
@@ -431,10 +433,62 @@ pub fn grass_decor(map: &str, x: i32, y: i32) -> (Option<&'static str>, Option<&
     (variant, decor)
 }
 
+/// 32 格子的內建樹：地圖上的 T 依周圍挑大樹、小樹或灌木（issue #72）。
+/// 單獨或兩棵並排的樹畫大樹；成片的森林只在稀疏的格點上放大樹，其餘混用小樹和灌木，
+/// 才不會三格寬的大樹全部擠在一起。`is_tree(x, y)` 回答那一格是不是樹。
+pub fn tree_variant(is_tree: impl Fn(i32, i32) -> bool, map: &str, x: i32, y: i32) -> &'static str {
+    let mut n = 0;
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            if (dx, dy) != (0, 0) && is_tree(x + dx, y + dy) {
+                n += 1;
+            }
+        }
+    }
+    if n <= 1 {
+        return "tree";
+    }
+    // 大樹放在每 3 列、每 4 欄的格點上，每一組錯開兩欄
+    if y.rem_euclid(3) == 2 && (x + (y / 3) * 2).rem_euclid(4) == 0 {
+        return "tree";
+    }
+    let mut h: u64 = 0x84222325cbf29ce4;
+    for b in map.bytes().chain(x.to_le_bytes()).chain(y.to_le_bytes()) {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h ^= h >> 31;
+    if h % 100 < 58 {
+        "tree_small"
+    } else {
+        "bush"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::template_project;
+
+    #[test]
+    fn forest_mixes_tree_sizes() {
+        // 10×6 整片森林：要有大樹、小樹、灌木，而且大樹不會左右相鄰
+        let mut count = std::collections::BTreeMap::new();
+        let mut big = std::collections::HashSet::new();
+        for y in 0..6 {
+            for x in 0..10 {
+                let v = tree_variant(|_, _| true, "forest", x, y);
+                *count.entry(v).or_insert(0) += 1;
+                if v == "tree" {
+                    big.insert((x, y));
+                }
+            }
+        }
+        assert!(count.len() == 3, "{count:?}");
+        assert!(big.iter().all(|&(x, y)| !big.contains(&(x + 1, y))));
+        // 單獨的樹是大樹
+        assert_eq!(tree_variant(|x, y| (x, y) == (3, 3), "m", 3, 3), "tree");
+    }
 
     #[test]
     fn lists_builtin_and_characters() {
