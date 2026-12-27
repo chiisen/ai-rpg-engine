@@ -2745,6 +2745,23 @@ impl App {
                         .sprite_ex(&d.sprite, d.x, y + hop, d.w, d.h, WHITE, flip, squash);
                 }
             }
+            // 草叢（issue #51）：站在草叢格的角色，腳被草蓋住
+            if !matches!(d.kind, DrawKind::Plain) {
+                let cx = ((d.x + d.w / 2.0 + cam.x) / T).floor() as i32;
+                let cy = ((d.bottom - T / 2.0 + cam.y) / T).floor() as i32;
+                if let Some(info) = m.tile(cx, cy).and_then(|n| tiles.get(n)).filter(|i| i.bush) {
+                    let spr = assets.get(&info.sprite);
+                    let (bx, by) = (cx as f32 * T - cam.x, cy as f32 * T - cam.y);
+                    self.ui.sprite(
+                        &spr,
+                        bx,
+                        by + T * 0.45,
+                        T,
+                        T * 0.55,
+                        Color::new(1.0, 1.0, 1.0, 0.85),
+                    );
+                }
+            }
         }
         // 上層（issue #50）：屋頂、樹冠、橋畫在角色上面
         if m.overlay.iter().any(Option::is_some) {

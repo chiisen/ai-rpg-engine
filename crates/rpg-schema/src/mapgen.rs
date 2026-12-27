@@ -361,6 +361,8 @@ fn try_generate(o: &GenOptions, exits: &[Side], seed: u64) -> Option<Generated> 
             weather: None,
             tint: None,
             overlay: Vec::new(),
+            regions: Vec::new(),
+            region: Default::default(),
         },
         seed,
         exits: exit_cells,

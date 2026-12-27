@@ -36,5 +36,6 @@
   },
   "characters": {
     "npc_captain": { "skin": "tan", "hair": "helmet", "hair_color": "black", "outfit": "armor", "outfit_color": "red", "accessory": "cape" }
-  }
+  },
+  "tiles": { "thorns": { "sprite": "grass_tall", "bush": true, "damage": 2 } }
 }

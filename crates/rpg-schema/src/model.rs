@@ -446,6 +446,15 @@ pub struct TileDef {
     /// 自動圖塊：與相鄰的不同圖塊交界處自動畫出邊緣。
     #[serde(default, skip_serializing_if = "is_false")]
     pub autotile: bool,
+    /// 梯子（v0.10.0，issue #51）：只能上下走進、走出、在上面移動。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ladder: bool,
+    /// 草叢：站在上面時下半身被草蓋住。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bush: bool,
+    /// 傷害地板：每走一步全隊扣這麼多 HP（最低剩 1，不會因此倒下）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub damage: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -982,10 +991,33 @@ pub struct MapDef {
     /// 地圖色調：dusk、night、sepia、dark 或 #RRGGBBAA（例如洞窟變暗）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tint: Option<String>,
+    /// 區域（v0.10.0，issue #51）：和 grid 一樣大小的 ASCII，每個字母（或數字）是一個區域編號，. 或空白是沒有。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<String>,
+    /// 區域設定：鍵是 regions 裡的字母。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub region: BTreeMap<String, RegionDef>,
     /// 上層（v0.10.0，issue #50）：和 grid 一樣大小的 ASCII，畫在角色上面（屋頂、樹冠、橋）。
     /// 字母照用 legend（只能對到圖塊），「.」或空白是沒有東西；上層不影響通行。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overlay: Vec<String>,
+}
+
+/// 一個區域：走進去時遇敵（取代遇敵區）或執行指令。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RegionDef {
+    /// 這個區域的遇敵組合（每走一步依 rate 機率）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub encounters: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate: Option<f32>,
+    /// 走進區域時執行（從區域外走進來才算）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on_enter: Vec<Step>,
+    /// on_enter 只執行一次，預設 false。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub once: bool,
 }
 
 /// 地圖四個邊各自相鄰的地圖 ID。從東邊走出去，會出現在東鄰地圖西緣的同一列。

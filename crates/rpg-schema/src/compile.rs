@@ -14,6 +14,9 @@ pub struct TileInfo {
     pub sprite: String,
     /// 與不同圖塊交界處自動畫邊緣。
     pub autotile: bool,
+    pub ladder: bool,
+    pub bush: bool,
+    pub damage: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,6 +67,8 @@ pub struct CompiledMap {
     pub tint: Option<String>,
     /// 上層圖塊（每格一個，沒有是 None），畫在角色上面。
     pub overlay: Vec<Option<String>>,
+    /// 每格的區域字母（issue #51）。
+    pub region_at: Vec<Option<char>>,
 }
 
 impl CompiledMap {
@@ -116,6 +121,10 @@ pub fn compile(p: &Project) -> CompiledGame {
                     walkable: *w,
                     sprite: n.to_string(),
                     autotile: BUILTIN_AUTOTILES.contains(n),
+                    ladder: false,
+                    // 內建的高草就是草叢
+                    bush: *n == "grass_tall",
+                    damage: 0,
                 },
             )
         })
@@ -127,6 +136,9 @@ pub fn compile(p: &Project) -> CompiledGame {
                 walkable: t.walkable,
                 sprite: t.sprite.clone().unwrap_or_else(|| n.clone()),
                 autotile: t.autotile,
+                ladder: t.ladder,
+                bush: t.bush,
+                damage: t.damage.unwrap_or(0),
             },
         );
     }
@@ -237,6 +249,17 @@ fn compile_map(m: &MapDef) -> CompiledMap {
         neighbors: m.neighbors.clone().unwrap_or_default(),
         weather: m.weather,
         tint: m.tint.clone(),
+        region_at: {
+            let mut o = vec![None; (width * height) as usize];
+            for (y, row) in m.regions.iter().enumerate().take(height as usize) {
+                for (x, ch) in row.chars().enumerate().take(width as usize) {
+                    if ch != '.' && ch != ' ' {
+                        o[y * width as usize + x] = Some(ch);
+                    }
+                }
+            }
+            o
+        },
         overlay: {
             let mut o = vec![None; (width * height) as usize];
             for (y, row) in m.overlay.iter().enumerate().take(height as usize) {

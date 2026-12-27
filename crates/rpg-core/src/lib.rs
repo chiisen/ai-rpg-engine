@@ -1275,6 +1275,20 @@ impl Engine {
         Self::tile_walkable(&self.game, self.map(), x, y)
     }
 
+    /// 這格的圖塊屬性（梯子、草叢、傷害地板）。
+    pub fn tile_info(&self, x: i32, y: i32) -> Option<&rpg_schema::compile::TileInfo> {
+        self.map().tile(x, y).and_then(|t| self.game.tiles.get(t))
+    }
+
+    /// 梯子只能上下走：從梯子或往梯子橫著走不行（issue #51）。
+    pub fn ladder_ok(&self, from: (i32, i32), to: (i32, i32)) -> bool {
+        if from.1 != to.1 {
+            return true;
+        }
+        let ladder = |p: (i32, i32)| self.tile_info(p.0, p.1).is_some_and(|t| t.ladder);
+        !ladder(from) && !ladder(to)
+    }
+
     fn tile_walkable(game: &CompiledGame, m: &rpg_schema::CompiledMap, x: i32, y: i32) -> bool {
         m.tile(x, y).is_some_and(|t| game.walkable_tile(t))
     }
@@ -1494,6 +1508,9 @@ impl Engine {
         if !self.cell_walkable_static(x, y) {
             return;
         }
+        if !self.ladder_ok((self.state.x, self.state.y), (x, y)) {
+            return;
+        }
         if let Some(msg) = self.blocked_by_instance(x, y) {
             if let Some(m) = msg {
                 self.toast(m);
@@ -1568,9 +1585,63 @@ impl Engine {
                 _ => {}
             }
         }
+        // 傷害地板（issue #51）：全隊扣血，最低剩 1
+        let dmg = self.tile_info(x, y).map(|t| t.damage).unwrap_or(0);
+        if dmg > 0 {
+            self.state.player.hp = self.state.player.hp.saturating_sub(dmg as i64).max(1);
+            for m in &mut self.state.party {
+                if m.stats.hp > 0 {
+                    m.stats.hp = m.stats.hp.saturating_sub(dmg as i64).max(1);
+                }
+            }
+            self.sounds.push("hurt".into());
+        }
+        // 區域：從區域外走進來時執行 on_enter；有遇敵組合就取代遇敵區
+        let m = self.map();
+        let idx = m.index(x, y);
+        let region = m.region_at.get(idx).copied().flatten();
+        let prev = self.last_move.as_ref().and_then(|mv| {
+            let (px, py) = mv.from;
+            (!mv.warped && m.in_bounds(px, py))
+                .then(|| m.region_at[m.index(px, py)])
+                .flatten()
+        });
+        let mut region_rolled = false;
+        if let Some(r) = region {
+            let def = self
+                .game
+                .project
+                .maps
+                .get(&self.state.map)
+                .and_then(|d| d.region.get(&r.to_string()))
+                .cloned();
+            if let Some(def) = def {
+                let key = format!("region:{}:{}", self.state.map, r);
+                if prev != Some(r) && !def.on_enter.is_empty() && !(def.once && self.used(&key)) {
+                    if def.once {
+                        self.mark_used(&key);
+                    }
+                    self.run_script(def.on_enter.clone());
+                    if !matches!(self.mode, Mode::Explore) {
+                        return;
+                    }
+                }
+                if !def.encounters.is_empty() {
+                    region_rolled = true;
+                    if self.rng.chance(def.rate.unwrap_or(0.1) as f64) {
+                        let pick = self.rng.range(def.encounters.len());
+                        self.start_battle(&def.encounters[pick]);
+                        return;
+                    }
+                }
+            }
+        }
         // 遇敵
         let m = self.map();
         let idx = m.index(x, y);
+        if region_rolled {
+            return;
+        }
         if let Some(zi) = m.zone_at.get(idx).copied().flatten() {
             let zone = m.zones[zi].clone();
             if !zone.encounters.is_empty() && self.rng.chance(zone.rate) {
@@ -3124,7 +3195,7 @@ impl Engine {
                 if !m.in_bounds(nx.0, nx.1) || prev.contains_key(&nx) || nx == start {
                     continue;
                 }
-                if !self.passable(nx.0, nx.1) {
+                if !self.passable(nx.0, nx.1) || !self.ladder_ok(cur, nx) {
                     continue;
                 }
                 // 坐船時下了船就不能再回到水上

@@ -101,5 +101,6 @@
   "看看圖片與標題卡": "Show me pictures and title cards",
   "第二章　新的旅程": "Chapter 2: A New Journey",
   "這隻史萊姆是一張圖片，不是真的怪物。": "This slime is just a picture, not a real monster.",
-  "【引擎導覽】show_picture 顯示圖片或標題卡（text），move_picture 移動、縮放、淡入淡出，hide_picture 收掉。fit: cover 可以把 CG 鋪滿全螢幕；圖片放在專案的 assets/pictures。": "[Engine Tour] show_picture shows an image or a title card (text), move_picture moves, scales and fades it, and hide_picture removes it. fit: cover fills the screen with a CG; put pictures in the project's assets/pictures."
+  "【引擎導覽】show_picture 顯示圖片或標題卡（text），move_picture 移動、縮放、淡入淡出，hide_picture 收掉。fit: cover 可以把 CG 鋪滿全螢幕；圖片放在專案的 assets/pictures。": "[Engine Tour] show_picture shows an image or a title card (text), move_picture moves, scales and fades it, and hide_picture removes it. fit: cover fills the screen with a CG; put pictures in the project's assets/pictures.",
+  "湖面吹來一陣涼風。（【引擎導覽】這裡是區域 S：走進來時執行指令，也能指定專屬的遇敵組合）": "A cool breeze blows off the lake. ([Engine Tour] This is region S: it runs commands when you walk in and can have its own encounters.)"
 }

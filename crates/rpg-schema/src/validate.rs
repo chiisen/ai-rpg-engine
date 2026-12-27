@@ -378,6 +378,70 @@ impl<'a> Validator<'a> {
                 }
             }
         }
+        if !m.regions.is_empty() || !m.region.is_empty() {
+            let rp = format!("{base}.regions");
+            let width = m.grid.first().map(|r| r.chars().count()).unwrap_or(0);
+            if !m.regions.is_empty() && m.regions.len() != m.grid.len() {
+                self.err(
+                    "invalid_value",
+                    rp.clone(),
+                    format!(
+                        "regions 要和 grid 一樣 {} 列，現在 {} 列",
+                        m.grid.len(),
+                        m.regions.len()
+                    ),
+                );
+            }
+            let mut used = std::collections::BTreeSet::new();
+            for (y, row) in m.regions.iter().enumerate() {
+                if row.chars().count() != width {
+                    self.err(
+                        "invalid_value",
+                        format!("{rp}[{y}]"),
+                        format!("每列要 {width} 個字，這列 {} 個", row.chars().count()),
+                    );
+                }
+                used.extend(
+                    row.chars()
+                        .filter(|c| *c != '.' && *c != ' ')
+                        .map(String::from),
+                );
+            }
+            let regions: Vec<(String, crate::model::RegionDef)> = m
+                .region
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            for (k, r) in regions {
+                let p = format!("{base}.region.{k}");
+                if !used.contains(&k) {
+                    self.report.warn(Issue::new(
+                        "unused_region",
+                        &p,
+                        format!("區域 {k} 沒有出現在 regions 裡"),
+                    ));
+                }
+                for (i, enc) in r.encounters.iter().enumerate() {
+                    self.encounter_refs.insert(enc.clone());
+                    if !self.p.encounters.contains_key(enc) {
+                        self.missing(
+                            "遇敵組合",
+                            enc,
+                            &format!("{p}.encounters[{i}]"),
+                            self.p.encounters.keys().map(String::as_str),
+                        );
+                    }
+                }
+                if r.rate.is_some_and(|x| !(0.0..=1.0).contains(&x)) {
+                    self.err(
+                        "invalid_value",
+                        format!("{p}.rate"),
+                        "rate 要在 0 到 1 之間",
+                    );
+                }
+                self.check_steps(&r.on_enter, &format!("{p}.on_enter"));
+            }
+        }
         if let Some(t) = &m.tint {
             if crate::model::parse_tint(t).is_none() {
                 self.err(
