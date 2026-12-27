@@ -131,6 +131,12 @@ pub struct SaveState {
     /// 倒數中的計時器（issue #65）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timer: Option<TimerState>,
+    /// tint 指令設的色調（issue #48）；沒有時用地圖自己的 tint。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<String>,
+    /// weather 指令設的天氣與當時的地圖；換地圖就失效。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weather: Option<(String, rpg_schema::model::WeatherKind)>,
 }
 
 /// 計時器：剩下幾秒、時間到要執行的指令。

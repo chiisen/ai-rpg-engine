@@ -323,6 +323,23 @@ pub enum CutEvent {
     Wait {
         seconds: f32,
     },
+    /// 畫面效果（issue #48）：播到這裡時開始，不佔過場時間。
+    Shake {
+        power: f32,
+        seconds: f32,
+    },
+    Flash {
+        color: [f32; 4],
+        seconds: f32,
+    },
+    /// 色調漸變到 color（None 是沒有色調）。
+    Tint {
+        color: Option<[f32; 4]>,
+        seconds: f32,
+    },
+    Weather {
+        weather: Option<rpg_schema::model::WeatherKind>,
+    },
 }
 
 impl Engine {
@@ -370,6 +387,8 @@ impl Engine {
             party: Vec::new(),
             riding: None,
             timer: None,
+            tint: None,
+            weather: None,
         };
         let mut e = Engine {
             game,
@@ -644,6 +663,22 @@ impl Engine {
             self.sounds.push("error".into());
             self.run_script(t.on_end);
         }
+    }
+
+    /// 目前的色調：tint 指令設的優先，沒有就用地圖的。
+    pub fn current_tint(&self) -> Option<[f32; 4]> {
+        let t = self.state.tint.as_deref().or(self.map().tint.as_deref())?;
+        rpg_schema::model::parse_tint(t).flatten()
+    }
+
+    /// 目前的天氣：weather 指令（同一張地圖）優先，沒有就用地圖的。
+    pub fn current_weather(&self) -> Option<rpg_schema::model::WeatherKind> {
+        use rpg_schema::model::WeatherKind;
+        let w = match &self.state.weather {
+            Some((m, w)) if *m == self.state.map => Some(*w),
+            _ => self.map().weather,
+        };
+        w.filter(|w| *w != WeatherKind::None)
     }
 
     /// 計時器剩下的秒數（沒有計時器時是 None）。
@@ -1915,6 +1950,30 @@ impl Engine {
             Step::Wait { seconds } => self.cut_events.push(CutEvent::Wait {
                 seconds: seconds.clamp(0.0, 10.0),
             }),
+            Step::Shake { power, seconds } => self.cut_events.push(CutEvent::Shake {
+                power: power.unwrap_or(4.0).clamp(0.0, 32.0),
+                seconds: seconds.unwrap_or(0.5).clamp(0.0, 10.0),
+            }),
+            Step::Flash { color, seconds } => self.cut_events.push(CutEvent::Flash {
+                color: color
+                    .as_deref()
+                    .and_then(rpg_schema::model::parse_flash)
+                    .unwrap_or([1.0; 4]),
+                seconds: seconds.unwrap_or(0.4).clamp(0.0, 10.0),
+            }),
+            Step::Tint { tint, seconds } => {
+                self.state.tint = (tint != "map").then_some(tint);
+                self.cut_events.push(CutEvent::Tint {
+                    color: self.current_tint(),
+                    seconds: seconds.unwrap_or(1.0).clamp(0.0, 10.0),
+                });
+            }
+            Step::Weather { weather } => {
+                self.state.weather = Some((self.state.map.clone(), weather));
+                self.cut_events.push(CutEvent::Weather {
+                    weather: self.current_weather(),
+                });
+            }
             Step::Say { dialogue } => {
                 let choices = self
                     .game

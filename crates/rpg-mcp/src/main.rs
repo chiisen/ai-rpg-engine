@@ -43,6 +43,7 @@ pub const INSTRUCTIONS: &str = "\
 - 對話文字控制碼：{color:red}…{/color}（顏色名稱或 #RRGGBB）、{icon:道具ID}、{wait:0.5}、{speed:slow／normal／fast／instant}；對話預設逐字顯示，速度在 ui.dialogue.text_speed。拼錯會有 text_code_invalid 警告；翻譯時控制碼要原樣保留在譯文裡。
 - 輸入名字與數字：{\"cmd\": \"input_name\", \"who\": \"player\"（或夥伴 ID）, \"max\": 8, \"suggestions\": [\"亞倫\", ...]}（中文名字放 suggestions，玩家也能用鍵盤打字）；{\"cmd\": \"input_number\", \"var\": 名稱, \"digits\": 4} 存進變數。
 - 計時器：{\"cmd\": \"timer\", \"seconds\": 30, \"on_end\": [指令...]} 開始倒數（畫面上方顯示，戰鬥和選單時暫停，存檔會記住）；{\"cmd\": \"timer\", \"action\": \"stop\"} 停掉，不執行 on_end。同時只有一個計時器。
+- 畫面效果：{\"cmd\": \"shake\", \"power\": 4, \"seconds\": 0.5}、{\"cmd\": \"flash\", \"color\": \"white\"（red、yellow、blue、black 或 #RRGGBB）}、{\"cmd\": \"tint\", \"tint\": \"night\"（dusk、sepia、dark、none、map 或 #RRGGBBAA）, \"seconds\": 1}（會一直保持，map 回到地圖自己的色調）、{\"cmd\": \"weather\", \"weather\": \"rain\"（snow、fog、none，只影響目前地圖）}。效果不佔過場時間，要等就接 wait。地圖檔也可以寫 \"weather\" 和 \"tint\"（例如洞窟 dark、森林 fog）。
 - 隊伍：project.json 的 companions 定義夥伴，指令 join_party／leave_party 加入或離開（最多 4 人）。
 - 同一批 changes 裡的順序不重要，引擎驗證的是合併後的結果。
 - 不確定欄位時用 get_schema 取得該種類的 JSON Schema。";

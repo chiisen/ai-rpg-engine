@@ -676,6 +676,31 @@ pub enum Step {
     Wait {
         seconds: f32,
     },
+    /// 畫面震動（v0.10.0，issue #48）：power 是幅度（像素，預設 4），seconds 預設 0.5。不會擋住後面的指令。
+    Shake {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        power: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seconds: Option<f32>,
+    },
+    /// 畫面閃一下：color 是顏色名稱（white、red、yellow、blue、black）或 #RRGGBB，預設 white；seconds 預設 0.4。
+    Flash {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seconds: Option<f32>,
+    },
+    /// 畫面色調：dusk（傍晚）、night（夜晚）、sepia（懷舊）、dark（變暗）、none（清掉）、#RRGGBBAA，
+    /// 或 map（回到地圖自己的色調）。會一直保持，換地圖也是，直到再改；seconds 是漸變秒數（預設 1）。
+    Tint {
+        tint: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seconds: Option<f32>,
+    },
+    /// 天氣：rain、snow、fog、none。只影響目前地圖，換地圖就回到該地圖自己的 weather。
+    Weather {
+        weather: WeatherKind,
+    },
     /// 數值變數（v0.10.0，issue #45）：op 是 set（預設）、add、sub。變數存在存檔裡，對話可用 {var:名稱} 顯示。
     SetVar {
         var: String,
@@ -796,6 +821,60 @@ impl Dir {
     }
 }
 
+/// 天氣種類。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WeatherKind {
+    None,
+    Rain,
+    Snow,
+    Fog,
+}
+
+/// 色調名稱或 #RRGGBBAA 轉成顏色（RGBA 0～1）。none 回傳 Some(None)；認不得回傳 None。
+pub fn parse_tint(s: &str) -> Option<Option<[f32; 4]>> {
+    Some(Some(match s {
+        "none" => return Some(None),
+        "dusk" => [1.0, 0.5, 0.25, 0.28],
+        "night" => [0.05, 0.08, 0.3, 0.5],
+        "sepia" => [0.55, 0.4, 0.2, 0.32],
+        "dark" => [0.0, 0.0, 0.0, 0.5],
+        _ => {
+            let c = parse_hex(s)?;
+            if s.len() == 7 {
+                [c[0], c[1], c[2], 0.35]
+            } else {
+                c
+            }
+        }
+    }))
+}
+
+/// 閃光顏色：名稱或 #RRGGBB。
+pub fn parse_flash(s: &str) -> Option<[f32; 4]> {
+    Some(match s {
+        "white" => [1.0, 1.0, 1.0, 1.0],
+        "red" => [1.0, 0.2, 0.15, 1.0],
+        "yellow" => [1.0, 0.9, 0.3, 1.0],
+        "blue" => [0.3, 0.5, 1.0, 1.0],
+        "black" => [0.0, 0.0, 0.0, 1.0],
+        _ => parse_hex(s)?,
+    })
+}
+
+fn parse_hex(s: &str) -> Option<[f32; 4]> {
+    let h = s.strip_prefix('#')?;
+    if !(h.len() == 6 || h.len() == 8) || !h.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let b = |i: usize| {
+        u8::from_str_radix(&h[i..i + 2], 16)
+            .map(|v| v as f32 / 255.0)
+            .ok()
+    };
+    Some([b(0)?, b(2)?, b(4)?, if h.len() == 8 { b(6)? } else { 1.0 }])
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum FadeTo {
@@ -841,6 +920,12 @@ pub struct MapDef {
     /// 進入地圖時自動播放的過場劇情（v0.8.8）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cutscenes: Vec<Cutscene>,
+    /// 天氣：rain、snow、fog（v0.10.0，issue #48）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weather: Option<WeatherKind>,
+    /// 地圖色調：dusk、night、sepia、dark 或 #RRGGBBAA（例如洞窟變暗）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<String>,
 }
 
 /// 地圖四個邊各自相鄰的地圖 ID。從東邊走出去，會出現在東鄰地圖西緣的同一列。

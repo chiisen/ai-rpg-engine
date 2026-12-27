@@ -358,6 +358,8 @@ fn try_generate(o: &GenOptions, exits: &[Side], seed: u64) -> Option<Generated> 
             grid: rows,
             legend,
             neighbors: None,
+            weather: None,
+            tint: None,
         },
         seed,
         exits: exit_cells,

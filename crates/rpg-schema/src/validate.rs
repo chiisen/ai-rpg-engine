@@ -303,9 +303,28 @@ impl<'a> Validator<'a> {
         self.tiles.get(tile).copied().unwrap_or(false)
     }
 
+    fn check_secs(&mut self, seconds: Option<f32>, sp: &str) {
+        if seconds.is_some_and(|s| !(0.0..=10.0).contains(&s)) {
+            self.err(
+                "invalid_value",
+                format!("{sp}.seconds"),
+                "seconds 要在 0 到 10 之間",
+            );
+        }
+    }
+
     fn check_map(&mut self, mid: &str) {
         let m = &self.p.maps[mid];
         let base = format!("maps/{mid}");
+        if let Some(t) = &m.tint {
+            if crate::model::parse_tint(t).is_none() {
+                self.err(
+                    "invalid_value",
+                    format!("{base}.tint"),
+                    format!("不認得的色調 {t}：用 dusk、night、sepia、dark、none 或 #RRGGBBAA"),
+                );
+            }
+        }
         self.check_id(mid, &base);
         self.check_tile(m.floor(), &format!("{base}.floor"));
         if let Some(nb) = &m.neighbors {
@@ -998,6 +1017,39 @@ impl<'a> Validator<'a> {
                         );
                     }
                 }
+                Step::Shake { power, seconds } => {
+                    if power.is_some_and(|p| !(0.0..=32.0).contains(&p)) {
+                        self.err(
+                            "invalid_value",
+                            format!("{sp}.power"),
+                            "power 要在 0 到 32 之間",
+                        );
+                    }
+                    self.check_secs(*seconds, &sp);
+                }
+                Step::Flash { color, seconds } => {
+                    if let Some(c) = color {
+                        if crate::model::parse_flash(c).is_none() {
+                            self.err(
+                                "invalid_value",
+                                format!("{sp}.color"),
+                                format!("不認得的顏色 {c}：用 white、red、yellow、blue、black 或 #RRGGBB"),
+                            );
+                        }
+                    }
+                    self.check_secs(*seconds, &sp);
+                }
+                Step::Tint { tint, seconds } => {
+                    if tint != "map" && crate::model::parse_tint(tint).is_none() {
+                        self.err(
+                            "invalid_value",
+                            format!("{sp}.tint"),
+                            format!("不認得的色調 {tint}：用 dusk、night、sepia、dark、none、map 或 #RRGGBBAA"),
+                        );
+                    }
+                    self.check_secs(*seconds, &sp);
+                }
+                Step::Weather { .. } => {}
                 Step::Wait { seconds } => {
                     if !(0.0..=10.0).contains(seconds) {
                         self.err(

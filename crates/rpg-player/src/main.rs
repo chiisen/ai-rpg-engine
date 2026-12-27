@@ -592,6 +592,9 @@ fn stress_project() -> rpg_schema::Project {
         .iter()
         .map(|r| r.iter().collect::<String>())
         .collect::<Vec<_>>());
+    // 天氣粒子與色調也算進效能測試（issue #48）
+    map["weather"] = serde_json::json!("rain");
+    map["tint"] = serde_json::json!("dusk");
     let map: rpg_schema::model::MapDef = serde_json::from_value(map).expect("地圖轉回");
     p.maps.insert("stress_forest".into(), map);
     p.config.start.map = "stress_forest".into();

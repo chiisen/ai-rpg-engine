@@ -1499,8 +1499,14 @@ impl App {
         }
 
         // 過場：播放畫面事件，按任意鍵或點一下就快轉
+        self.cut.fx.tick(dt);
         if let Some(e) = self.engine.as_mut() {
             self.cut.pull(e);
+        }
+        if let Some(e) = &self.engine {
+            if !self.cut.playing() {
+                self.cut.fx.sync(e);
+            }
         }
         if let Some(e) = &self.engine {
             let player = vec2(e.state.x as f32, e.state.y as f32);
@@ -2013,6 +2019,7 @@ impl App {
                         self.draw_pops();
                     } else {
                         self.draw_world();
+                        self.draw_weather();
                         self.perf.mark(1);
                         if self.cut.dark > 0.0 {
                             self.ui.rect(
@@ -2181,6 +2188,10 @@ impl App {
     }
 
     fn camera(&self, e: &Engine) -> Vec2 {
+        self.camera_still(e) + self.cut.fx.shake_offset(self.time)
+    }
+
+    fn camera_still(&self, e: &Engine) -> Vec2 {
         let m = e.map();
         let p = self.cut.cam.unwrap_or_else(|| self.player_pos(e));
         let (mw, mh) = (m.width as f32 * T, m.height as f32 * T);
@@ -2204,6 +2215,72 @@ impl App {
         match &self.anim {
             Some(a) => a.from.lerp(a.to, a.t.clamp(0.0, 1.0)),
             None => vec2(e.state.x as f32, e.state.y as f32),
+        }
+    }
+
+    /// 天氣粒子、色調與閃光（issue #48）。粒子位置由時間算出來，不配置記憶體。
+    fn draw_weather(&self) {
+        use rpg_schema::model::WeatherKind;
+        let u = &self.ui;
+        let t = self.time;
+        let hash = |i: u32, k: u32| {
+            let mut x = i.wrapping_mul(0x9E37_79B9) ^ k.wrapping_mul(0x85EB_CA6B);
+            x ^= x >> 15;
+            x = x.wrapping_mul(0x2C1B_3C6D);
+            x ^= x >> 12;
+            (x & 0xFFFF) as f32 / 65535.0
+        };
+        match self.cut.fx.weather {
+            Some(WeatherKind::Rain) => {
+                u.rect(0.0, 0.0, VW, VH, Color::new(0.1, 0.12, 0.2, 0.18));
+                for i in 0..140u32 {
+                    let speed = 420.0 + hash(i, 1) * 160.0;
+                    let x = (hash(i, 2) * (VW + 80.0) + t * 60.0) % (VW + 80.0) - 40.0;
+                    let y = (hash(i, 3) * (VH + 40.0) + t * speed) % (VH + 40.0) - 20.0;
+                    u.line(
+                        x,
+                        y,
+                        x - 3.0,
+                        y + 12.0,
+                        1.0,
+                        Color::new(0.75, 0.82, 1.0, 0.55),
+                    );
+                }
+            }
+            Some(WeatherKind::Snow) => {
+                for i in 0..110u32 {
+                    let speed = 22.0 + hash(i, 1) * 30.0;
+                    let sway =
+                        (t * (0.8 + hash(i, 4)) + hash(i, 5) * std::f32::consts::TAU).sin() * 8.0;
+                    let x = (hash(i, 2) * VW + sway + VW) % VW;
+                    let y = (hash(i, 3) * (VH + 10.0) + t * speed) % (VH + 10.0) - 5.0;
+                    let r = 1.0 + hash(i, 6) * 1.6;
+                    u.circle(x, y, r, Color::new(1.0, 1.0, 1.0, 0.85));
+                }
+            }
+            Some(WeatherKind::Fog) => {
+                for i in 0..5u32 {
+                    let w = VW * (0.9 + hash(i, 1) * 0.6);
+                    let x = (hash(i, 2) * VW + t * (6.0 + hash(i, 3) * 8.0)) % (VW + w) - w;
+                    let y = hash(i, 4) * VH - 40.0;
+                    u.rect(
+                        x,
+                        y,
+                        w,
+                        90.0 + hash(i, 5) * 60.0,
+                        Color::new(0.85, 0.88, 0.92, 0.10),
+                    );
+                }
+                u.rect(0.0, 0.0, VW, VH, Color::new(0.8, 0.83, 0.88, 0.16));
+            }
+            _ => {}
+        }
+        if let Some(c) = self.cut.fx.tint() {
+            u.rect(0.0, 0.0, VW, VH, Color::new(c[0], c[1], c[2], c[3]));
+        }
+        if let Some((c, tt, d)) = self.cut.fx.flash {
+            let a = (1.0 - tt / d).clamp(0.0, 1.0) * 0.85 * c[3];
+            u.rect(0.0, 0.0, VW, VH, Color::new(c[0], c[1], c[2], a));
         }
     }
 
@@ -4286,6 +4363,94 @@ const CUT_STEP: f32 = 0.22;
 /// 鏡頭移動多久。
 const CUT_PAN: f32 = 0.5;
 
+/// 畫面效果（issue #48）：震動、閃光、色調、天氣。
+#[derive(Default)]
+struct ScreenFx {
+    shake_left: f32,
+    shake_power: f32,
+    flash: Option<([f32; 4], f32, f32)>,
+    tint_from: Option<[f32; 4]>,
+    tint_to: Option<[f32; 4]>,
+    tint_t: f32,
+    tint_dur: f32,
+    /// 色調漸變或天氣剛被指令改過：等引擎那邊確定後才自動對齊。
+    synced: bool,
+    weather: Option<rpg_schema::model::WeatherKind>,
+}
+
+impl ScreenFx {
+    fn tick(&mut self, dt: f32) {
+        self.shake_left = (self.shake_left - dt).max(0.0);
+        if let Some((_, t, d)) = &mut self.flash {
+            *t += dt;
+            if *t >= *d {
+                self.flash = None;
+            }
+        }
+        if self.tint_t < self.tint_dur {
+            self.tint_t = (self.tint_t + dt).min(self.tint_dur);
+        }
+    }
+
+    /// 沒有過場在播時，跟引擎目前的色調與天氣對齊（換地圖、讀檔時直接換上）。
+    fn sync(&mut self, e: &Engine) {
+        let tint = e.current_tint();
+        if self.tint_t >= self.tint_dur && self.tint_to != tint {
+            self.tint_from = tint;
+            self.tint_to = tint;
+        }
+        self.weather = e.current_weather();
+        self.synced = true;
+    }
+
+    fn apply(&mut self, ev: &rpg_core::CutEvent) {
+        use rpg_core::CutEvent;
+        match ev {
+            CutEvent::Shake { power, seconds } => {
+                self.shake_power = *power;
+                self.shake_left = *seconds;
+            }
+            CutEvent::Flash { color, seconds } => {
+                self.flash = Some((*color, 0.0, seconds.max(0.01)))
+            }
+            CutEvent::Tint { color, seconds } => {
+                self.tint_from = self.tint();
+                self.tint_to = *color;
+                self.tint_t = 0.0;
+                self.tint_dur = *seconds;
+            }
+            CutEvent::Weather { weather } => self.weather = *weather,
+            _ => {}
+        }
+    }
+
+    fn tint(&self) -> Option<[f32; 4]> {
+        let k = if self.tint_dur <= 0.0 {
+            1.0
+        } else {
+            self.tint_t / self.tint_dur
+        };
+        let z = |c: Option<[f32; 4]>, o: Option<[f32; 4]>| {
+            c.unwrap_or_else(|| {
+                let o = o.unwrap_or([0.0; 4]);
+                [o[0], o[1], o[2], 0.0]
+            })
+        };
+        let a = z(self.tint_from, self.tint_to);
+        let b = z(self.tint_to, self.tint_from);
+        let c: [f32; 4] = std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k);
+        (c[3] > 0.001).then_some(c)
+    }
+
+    fn shake_offset(&self, time: f32) -> Vec2 {
+        if self.shake_left <= 0.0 {
+            return Vec2::ZERO;
+        }
+        let p = self.shake_power * (self.shake_left * 4.0).min(1.0);
+        vec2((time * 61.0).sin() * p, (time * 47.0).cos() * p * 0.6)
+    }
+}
+
 /// 播放引擎送來的過場事件（issue #39）。引擎已經把位置改好，這裡只負責畫面：
 /// 走位中的角色先畫在舊位置，一格一格走過去；全部播完就照引擎的位置畫。
 #[derive(Default)]
@@ -4296,6 +4461,8 @@ struct CutPlay {
     vis: std::collections::HashMap<String, (Vec2, Facing)>,
     /// 正在走的角色（畫走路動作）。
     walking: Option<String>,
+    /// 畫面效果（issue #48）。
+    fx: ScreenFx,
     /// 鏡頭中心（格子座標）；None 跟著主角。
     cam: Option<Vec2>,
     cam_from: Vec2,
@@ -4365,6 +4532,10 @@ impl CutPlay {
                 CutEvent::Face { .. } => 0.0,
                 CutEvent::Camera { .. } => CUT_PAN,
                 CutEvent::Fade { seconds, .. } | CutEvent::Wait { seconds } => *seconds,
+                CutEvent::Shake { .. }
+                | CutEvent::Flash { .. }
+                | CutEvent::Tint { .. }
+                | CutEvent::Weather { .. } => 0.0,
             };
             let step = budget.min(dur - *t).max(0.0);
             *t += step;
@@ -4414,6 +4585,14 @@ impl CutPlay {
                     self.dark = self.dark_from + (target - self.dark_from) * k;
                 }
                 CutEvent::Wait { .. } => {}
+                CutEvent::Shake { .. }
+                | CutEvent::Flash { .. }
+                | CutEvent::Tint { .. }
+                | CutEvent::Weather { .. } => {
+                    if *t == 0.0 || dur <= 0.0 {
+                        self.fx.apply(ev);
+                    }
+                }
             }
             if k >= 1.0 {
                 self.cur = None;

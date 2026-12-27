@@ -43,6 +43,45 @@
         ]
       },
       {
+        "label": "看看畫面效果",
+        "do": [
+          {
+            "cmd": "shake",
+            "power": 6,
+            "seconds": 0.6
+          },
+          {
+            "cmd": "flash",
+            "color": "white"
+          },
+          {
+            "cmd": "tint",
+            "tint": "night",
+            "seconds": 1.5
+          },
+          {
+            "cmd": "weather",
+            "weather": "snow"
+          },
+          {
+            "cmd": "wait",
+            "seconds": 2
+          },
+          {
+            "cmd": "say",
+            "dialogue": "dlg_elder_fx"
+          },
+          {
+            "cmd": "tint",
+            "tint": "map"
+          },
+          {
+            "cmd": "weather",
+            "weather": "none"
+          }
+        ]
+      },
+      {
         "label": "沒事"
       }
     ]
@@ -205,6 +244,13 @@
     "speaker": "村長",
     "lines": [
       "時間到！計時器可以用在限時逃脫、護送或小遊戲。"
+    ]
+  },
+  "dlg_elder_fx": {
+    "speaker": "村長",
+    "lines": [
+      "天黑了還下起雪……開玩笑的，這是畫面效果。",
+      "【引擎導覽】shake 震動、flash 閃光、tint 色調（dusk 傍晚、night 夜晚、sepia 懷舊）、weather 天氣（rain、snow、fog）。地圖檔也能寫 weather 和 tint，例如森林深處有霧。"
     ]
   }
 }

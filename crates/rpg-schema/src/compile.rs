@@ -60,6 +60,8 @@ pub struct CompiledMap {
     pub zones: Vec<Zone>,
     /// 無縫相鄰的地圖。
     pub neighbors: Neighbors,
+    pub weather: Option<crate::model::WeatherKind>,
+    pub tint: Option<String>,
 }
 
 impl CompiledMap {
@@ -231,5 +233,7 @@ fn compile_map(m: &MapDef) -> CompiledMap {
         zone_at,
         zones,
         neighbors: m.neighbors.clone().unwrap_or_default(),
+        weather: m.weather,
+        tint: m.tint.clone(),
     }
 }

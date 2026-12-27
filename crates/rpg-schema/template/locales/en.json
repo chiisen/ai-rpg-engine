@@ -94,5 +94,8 @@
   "試試計時器": "Try the timer",
   "好，給你 15 秒，到處走走看吧。": "All right, you have 15 seconds. Walk around.",
   "時間到！計時器可以用在限時逃脫、護送或小遊戲。": "Time's up! Timers suit timed escapes, escorts and minigames.",
-  "【引擎導覽】timer 指令開始倒數，畫面上方顯示剩下時間，時間到執行 on_end；把 action 設成 stop 可以中途停掉。戰鬥和選單時會暫停。": "[Engine Tour] The timer command starts a countdown shown at the top of the screen and runs on_end when it reaches zero; set action to stop to end it early. It pauses during battles and menus."
+  "【引擎導覽】timer 指令開始倒數，畫面上方顯示剩下時間，時間到執行 on_end；把 action 設成 stop 可以中途停掉。戰鬥和選單時會暫停。": "[Engine Tour] The timer command starts a countdown shown at the top of the screen and runs on_end when it reaches zero; set action to stop to end it early. It pauses during battles and menus.",
+  "看看畫面效果": "Show me screen effects",
+  "天黑了還下起雪……開玩笑的，這是畫面效果。": "Night falls and it snows... just kidding, these are screen effects.",
+  "【引擎導覽】shake 震動、flash 閃光、tint 色調（dusk 傍晚、night 夜晚、sepia 懷舊）、weather 天氣（rain、snow、fog）。地圖檔也能寫 weather 和 tint，例如森林深處有霧。": "[Engine Tour] shake, flash, tint (dusk, night, sepia) and weather (rain, snow, fog). Map files can set weather and tint too; the deep forest is foggy."
 }

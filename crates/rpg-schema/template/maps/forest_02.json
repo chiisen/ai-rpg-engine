@@ -3,6 +3,7 @@
   "name": "森林深處",
   "music": "forest_quiet",
   "floor": "grass",
+  "weather": "fog",
   "grid": [
     "############",
     "#TT,,,,,#.C#",
