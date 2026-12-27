@@ -245,6 +245,21 @@ impl<'a> Validator<'a> {
     fn check_config(&mut self) {
         self.check_ui();
         self.check_common_events();
+        if let Some(col) = self
+            .p
+            .config
+            .title_screen
+            .as_ref()
+            .and_then(|t| t.color.clone())
+        {
+            if !col.starts_with('#') || crate::model::parse_tint(&col).is_none() {
+                self.err(
+                    "invalid_value",
+                    "project.title_screen.color".to_string(),
+                    format!("不認得的顏色 {col}：用 #RRGGBB"),
+                );
+            }
+        }
         let c = &self.p.config;
         if let Some(t) = c.tile_size {
             if !crate::model::TILE_SIZES.contains(&t) {
@@ -1188,7 +1203,7 @@ impl<'a> Validator<'a> {
                     }
                     self.check_secs(*seconds, &sp);
                 }
-                Step::Weather { .. } => {}
+                Step::Weather { .. } | Step::Ending { .. } => {}
                 Step::ShowPicture {
                     id,
                     image,

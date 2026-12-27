@@ -86,6 +86,9 @@ fn run(
         }
         e.sounds.clear();
         e.toasts.clear();
+        if e.game_over {
+            e.rescue();
+        }
         if let Some(bad) = w.after_press(&e).into_iter().next() {
             return Some((i + 1, bad.code.to_string(), bad.message));
         }
@@ -212,6 +215,9 @@ pub fn finding_report(
         .saturating_sub(usize::from(f.code == "panic"))]
     {
         let _ = catch_unwind(AssertUnwindSafe(|| e.press(*inp)));
+        if e.game_over {
+            e.rescue();
+        }
     }
     std::panic::set_hook(prev_hook);
     DebugReport {

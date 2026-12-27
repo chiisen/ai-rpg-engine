@@ -115,5 +115,9 @@
   "巨大食人花": "Giant Man-Eater",
   "巨大食人花張開了大嘴！": "The Giant Man-Eater opens its huge jaws!",
   "【引擎導覽】這是頭目戰示範：怪物有行動模式（HP 低於一半更常撒毒粉），遇敵組合有戰鬥事件（台詞、援軍、換階段）。": "[Engine Tour] A boss battle demo: monsters have action patterns (more poison powder below half HP) and encounters have battle events (lines, reinforcements, phase changes).",
-  "巨大食人花叫來了史萊姆！": "The Giant Man-Eater called a slime!"
+  "巨大食人花叫來了史萊姆！": "The Giant Man-Eater called a slime!",
+  "看看結局（播完回到標題畫面）": "See the ending (returns to the title screen)",
+  "於是，村子恢復了平靜。": "And so, peace returned to the village.",
+  "勇者的冒險還會繼續……": "The hero's adventure goes on...",
+  "企劃、地圖與劇本：AI RPG Engine 範例專案": "Design, maps and story: AI RPG Engine sample project"
 }

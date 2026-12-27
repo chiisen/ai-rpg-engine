@@ -1,5 +1,6 @@
 {
   "title": "史萊姆討伐",
+  "credits": ["企劃、地圖與劇本：AI RPG Engine 範例專案"],
   "tile_size": 32,
   "start": { "map": "village_01" },
   "player": {

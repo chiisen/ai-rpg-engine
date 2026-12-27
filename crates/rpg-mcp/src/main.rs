@@ -52,6 +52,7 @@ pub const INSTRUCTIONS: &str = "\
 - 屬性與能力增減：技能加 \"element\"（fire、ice、thunder、wind、earth、water、light、dark 或自訂），武器道具也能寫 element（普通攻擊帶屬性）；怪物寫 \"elements\": {\"fire\": 2.0, \"ice\": 0.5}（大於 1 弱點、小於 1 抗性、0 無效）、\"evade\"、\"crit\"（0～1）。隊員固定 4% 會心一擊（1.5 倍）。kind=\"buff\" 的技能寫 \"buff\": {\"stat\": \"attack\" 或 \"defense\", \"rate\": 1.3, \"turns\": 3}：大於 1 加在自己隊伍（all 全隊），小於 1 減在敵人身上。戰鬥畫面會顯示怪物弱點與增減。
 - 職業與裝備欄位：project.json 的 classes（apply_changes 用 kind=\"class\"，id 是職業 ID）：{\"name\", \"growth\": {hp, attack, defense, mp}（沒寫照 growth）, \"skills\": [{skill, level}]（和角色自己的合併）, \"equip\": [裝備種類]（空的都能裝）}；player 和 companions 寫 \"class\"。道具加 \"slot\"：weapon、shield、head、body、accessory（不寫時武器是 weapon、防具是 body）與 \"equip_type\"（例如 sword、staff）。選單換裝時會顯示攻擊、防禦的前後差。
 - 頭目戰：怪物寫 \"actions\": [{\"skill\": 技能ID（不寫是普通攻擊）, \"weight\": 權重, \"when\": 條件}]，條件 {\"turn\": 第幾回合起, \"every\": 每幾回合, \"hp_below\": 0.5（自己的 HP 比例）, \"party_at_least\": 隊員人數}；遇敵組合寫 \"events\": [{\"when\": 條件（hp_below 看 \"enemy\": 第幾隻，從 0 開始）, \"say\": [台詞], \"summon\": [援軍怪物ID], \"transform\": 換成的怪物ID（換階段）, \"once\": true}]。出招預告會照行動模式顯示。
+- 標題與結局：project.json 的 \"title_screen\": {\"background\": 圖片ID, \"subtitle\": 副標題, \"color\": \"#RRGGBB\", \"hide_characters\": true}、\"credits\": [製作人員名單]、\"on_defeat\": \"rescue\"（預設，救回起點）或 \"game_over\"（遊戲結束畫面）；標題音樂寫 music 的 title。指令 {\"cmd\": \"ending\", \"lines\": [結語]} 播製作人員名單後回標題（匯出時附素材作者檔）。
 - 隊伍：project.json 的 companions 定義夥伴，指令 join_party／leave_party 加入或離開（最多 4 人）。
 - 同一批 changes 裡的順序不重要，引擎驗證的是合併後的結果。
 - 不確定欄位時用 get_schema 取得該種類的 JSON Schema。";

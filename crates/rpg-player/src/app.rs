@@ -849,9 +849,24 @@ impl WalkTarget {
 }
 
 enum Screen {
-    Title { cursor: usize },
+    Title {
+        cursor: usize,
+    },
     Playing,
+    /// 全滅且專案設定 game_over（issue #58）。
+    GameOver {
+        cursor: usize,
+    },
+    /// 結局的製作人員名單（issue #58）：（文字, 是不是標題）, 經過秒數。
+    Ending {
+        lines: Vec<(String, bool)>,
+        t: f32,
+    },
 }
+
+/// 結局名單捲動速度（邏輯像素／秒）與行高。
+const CREDIT_SPEED: f32 = 32.0;
+const CREDIT_ROW: f32 = 26.0;
 
 /// 系統選單的項目。
 #[derive(Clone, Copy, PartialEq)]
@@ -1872,6 +1887,45 @@ impl App {
             return;
         }
 
+        // 遊戲結束：讀取存檔／回到標題
+        let n_over = if self.save_exists() { 2 } else { 1 };
+        if let Screen::GameOver { cursor } = &mut self.screen {
+            let n = n_over;
+            let mut choose = None;
+            for inp in &pressed {
+                match inp {
+                    Input::Up => *cursor = (*cursor + n - 1) % n,
+                    Input::Down => *cursor = (*cursor + 1) % n,
+                    Input::Confirm => choose = Some(*cursor),
+                    _ => {}
+                }
+            }
+            if let Some(p) = click {
+                for i in 0..n {
+                    let y = 220.0 + i as f32 * 30.0;
+                    if (p.x - VW / 2.0).abs() < 140.0 && p.y >= y - 4.0 && p.y < y + 26.0 {
+                        choose = Some(i);
+                    }
+                }
+            }
+            match choose {
+                Some(0) if n == 2 => self.open_slots(false),
+                Some(_) => self.back_to_title(),
+                None => {}
+            }
+            return;
+        }
+        // 結局名單：播完或按取消回標題；按住確定加速
+        if let Screen::Ending { lines, t } = &mut self.screen {
+            let fast =
+                key_down(&[KeyCode::Enter, KeyCode::Space]) || self.pad.held.iter().any(|h| *h);
+            *t += dt * if fast { 4.0 } else { 1.0 };
+            let total = (VH + lines.len() as f32 * CREDIT_ROW + 40.0) / CREDIT_SPEED;
+            if *t > total + 2.0 || pressed.contains(&Input::Cancel) {
+                self.back_to_title();
+            }
+            return;
+        }
         // 選項：新遊戲、（繼續遊戲）、語言
         let n = if self.save_exists() { 3 } else { 2 };
         if let Screen::Title { cursor } = &mut self.screen {
@@ -2192,6 +2246,7 @@ impl App {
         let _ = new_violation;
         self.handle_save_point();
         self.autosave_on_map_change();
+        self.check_end_screens();
         if let Some(e) = &mut self.engine {
             if let Some(c) = e.celebration.take() {
                 self.celebrate = Some((c, self.time));
@@ -2229,6 +2284,13 @@ impl App {
                 };
                 (std::mem::take(&mut e.sounds), want)
             }
+            (Screen::Ending { .. }, _) => (Vec::new(), Some("ending".to_string())),
+            (Screen::GameOver { .. }, _) => (
+                Vec::new(),
+                self.audio
+                    .has_music("game_over")
+                    .then(|| "game_over".to_string()),
+            ),
             _ => (
                 Vec::new(),
                 self.audio.has_music("title").then(|| "title".to_string()),
@@ -2282,6 +2344,8 @@ impl App {
             .rect(0.0, 0.0, VW, VH, Color::new(0.07, 0.07, 0.12, 1.0));
         match self.screen {
             Screen::Title { cursor } => self.draw_title(cursor),
+            Screen::GameOver { cursor } => self.draw_game_over(cursor),
+            Screen::Ending { .. } => self.draw_ending(),
             Screen::Playing => {
                 if self.engine.is_some() {
                     let battle =
@@ -2386,8 +2450,161 @@ impl App {
         }
     }
 
+    /// 引擎說遊戲結束或跑到結局指令時換畫面（issue #58）。
+    fn check_end_screens(&mut self) {
+        let Some(e) = &mut self.engine else {
+            return;
+        };
+        if !matches!(self.screen, Screen::Playing) {
+            return;
+        }
+        if let Some(extra) = e.ending.take() {
+            crate::log::line("結局：播放製作人員名單");
+            let lines = self.credit_lines(extra);
+            self.screen = Screen::Ending { lines, t: 0.0 };
+        } else if e.game_over {
+            crate::log::line("全滅：遊戲結束");
+            self.screen = Screen::GameOver { cursor: 0 };
+        }
+    }
+
+    fn back_to_title(&mut self) {
+        self.engine = None;
+        self.anim = None;
+        self.walk = None;
+        self.slot_pick = None;
+        self.screen = Screen::Title { cursor: 0 };
+    }
+
+    /// 結局名單：指令給的幾行、遊戲標題、製作人員、素材作者、字型、引擎。
+    fn credit_lines(&self, extra: Vec<String>) -> Vec<(String, bool)> {
+        let mut v: Vec<(String, bool)> = extra.into_iter().map(|l| (l, false)).collect();
+        if !v.is_empty() {
+            v.push((String::new(), false));
+        }
+        let Some(p) = &self.project else {
+            return v;
+        };
+        v.push((p.config.title.clone(), true));
+        v.push((String::new(), false));
+        if !p.config.credits.is_empty() {
+            v.push(("製作".into(), true));
+            v.extend(p.config.credits.iter().map(|c| (c.clone(), false)));
+            v.push((String::new(), false));
+        }
+        v.push(("素材".into(), true));
+        v.push(("Kenney（CC0）".into(), false));
+        v.push((
+            "ArMM1998「Zelda-like tilesets and sprites」（CC0）".into(),
+            false,
+        ));
+        if p.config.tile_size() >= 32 {
+            v.push(("LPC Revised（OGA-BY 3.0，作者見素材作者檔）".into(), false));
+        }
+        v.push(("字型：Noto Sans TC（SIL OFL 1.1）".into(), false));
+        v.push((String::new(), false));
+        v.push(("引擎".into(), true));
+        v.push((
+            format!("AI RPG Engine v{}", env!("CARGO_PKG_VERSION")),
+            false,
+        ));
+        v.push((String::new(), false));
+        v.push((String::new(), false));
+        v.push(("謝謝遊玩".into(), true));
+        v
+    }
+
+    fn draw_game_over(&mut self, cursor: usize) {
+        let u = &self.ui;
+        u.rect(0.0, 0.0, VW, VH, Color::new(0.05, 0.0, 0.0, 1.0));
+        u.text_center(
+            "遊戲結束",
+            VW / 2.0,
+            110.0,
+            44.0,
+            Color::new(0.85, 0.2, 0.2, 1.0),
+        );
+        let mut opts = Vec::new();
+        if self.save_exists() {
+            opts.push("讀取存檔");
+        }
+        opts.push("回到標題");
+        for (i, o) in opts.iter().enumerate() {
+            let y = 220.0 + i as f32 * 30.0;
+            let sel = i == cursor;
+            let label = if sel {
+                format!("▶ {o}")
+            } else {
+                o.to_string()
+            };
+            u.text_center(&label, VW / 2.0, y, 20.0, if sel { GOLD } else { INK });
+        }
+    }
+
+    fn draw_ending(&mut self) {
+        let Screen::Ending { lines, t } = &self.screen else {
+            return;
+        };
+        let u = &self.ui;
+        u.rect(0.0, 0.0, VW, VH, BLACK);
+        let top = VH + 10.0 - t * CREDIT_SPEED;
+        for (i, (l, head)) in lines.iter().enumerate() {
+            let y = top + i as f32 * CREDIT_ROW;
+            if y < -30.0 || y > VH + 10.0 || l.is_empty() {
+                continue;
+            }
+            let (size, col) = if *head { (20.0, GOLD) } else { (16.0, INK) };
+            u.text_center(l, VW / 2.0, y, size, col);
+        }
+    }
+
     fn draw_title(&mut self, cursor: usize) {
-        // 背景：用範例圖塊鋪一片草地
+        let ts = self
+            .project
+            .as_ref()
+            .and_then(|p| p.config.title_screen.clone())
+            .unwrap_or_default();
+        if let Some(bg) = &ts.background {
+            // 自訂背景：鋪滿畫面（保持比例、裁掉多的部分）
+            let spr = self.assets.get(bg);
+            if let Sprite::Texture(tex, _) = &spr {
+                let (w, h) = (tex.width(), tex.height());
+                let k = (VW / w).max(VH / h);
+                let (dw, dh) = (w * k, h * k);
+                self.ui
+                    .sprite(&spr, (VW - dw) / 2.0, (VH - dh) / 2.0, dw, dh, WHITE);
+            }
+        } else {
+            self.draw_title_field();
+        }
+        let title = self
+            .project
+            .as_ref()
+            .map(|p| p.config.title.clone())
+            .unwrap_or_else(|| "AI RPG Engine".into());
+        let u = &self.ui;
+        let bob = (self.time * 2.0).sin() * 3.0;
+        let color = ts
+            .color
+            .as_deref()
+            .and_then(rpg_schema::model::parse_tint)
+            .flatten()
+            .map(|c| Color::new(c[0], c[1], c[2], 1.0))
+            .unwrap_or(GOLD);
+        u.text_center(&title, VW / 2.0, 70.0 + bob, 44.0, color);
+        let sub = ts
+            .subtitle
+            .clone()
+            .unwrap_or_else(|| format!("AI 優先 RPG 引擎　v{}", env!("CARGO_PKG_VERSION")));
+        u.text_center(&sub, VW / 2.0, 128.0, 16.0, DIM);
+        if !ts.hide_characters {
+            self.draw_title_characters(bob);
+        }
+        self.draw_title_options(cursor);
+    }
+
+    /// 內建標題背景：用範例圖塊鋪一片草地。
+    fn draw_title_field(&mut self) {
         let grass = self.assets.get("grass");
         let tree = self.assets.get("tree");
         let u = &self.ui;
@@ -2416,20 +2633,9 @@ impl App {
                 }
             }
         }
-        let title = self
-            .project
-            .as_ref()
-            .map(|p| p.config.title.clone())
-            .unwrap_or_else(|| "AI RPG Engine".into());
-        let bob = (self.time * 2.0).sin() * 3.0;
-        u.text_center(&title, VW / 2.0, 70.0 + bob, 44.0, GOLD);
-        u.text_center(
-            &format!("AI 優先 RPG 引擎　v{}", env!("CARGO_PKG_VERSION")),
-            VW / 2.0,
-            128.0,
-            16.0,
-            DIM,
-        );
+    }
+
+    fn draw_title_characters(&mut self, bob: f32) {
         let hero = match self.assets.get("hero") {
             s @ Sprite::Sheet(_, f) if f.x == f.y => s,
             _ => self.assets.get("hero_down"),
@@ -2440,6 +2646,10 @@ impl App {
         u.sprite(&elder, 220.0, 160.0, 48.0, 48.0, WHITE);
         u.sprite(&hero, 296.0, 160.0 + bob.abs(), 48.0, 48.0, WHITE);
         u.sprite(&slime, 372.0, 166.0 - bob.abs() * 0.5, 48.0, 48.0, WHITE);
+    }
+
+    fn draw_title_options(&mut self, cursor: usize) {
+        let u = &self.ui;
         let mut opts = vec!["新遊戲".to_string()];
         if self.save_exists() {
             opts.push("繼續遊戲".into());

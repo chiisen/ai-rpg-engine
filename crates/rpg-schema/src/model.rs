@@ -68,6 +68,15 @@ pub struct ProjectConfig {
     /// 換地圖時自動存檔（issue #57）；不寫就是開著，false 關掉。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub autosave: Option<bool>,
+    /// 標題畫面（issue #58）：背景圖、副標題、標題字色。標題音樂寫在 music 的 title。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_screen: Option<TitleScreen>,
+    /// 全滅時（issue #58）：rescue（預設，救回起點、金錢減半）或 game_over（遊戲結束畫面，可讀檔或回標題）。
+    #[serde(default, skip_serializing_if = "DefeatRule::is_rescue")]
+    pub on_defeat: DefeatRule,
+    /// 製作人員名單（結局捲動、匯出時寫進素材作者檔）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub credits: Vec<String>,
     /// 一格幾像素：16（預設）、32 或 48。設成 32 或 48 時，內建圖塊與角色換成 32×32 的版本
     /// （LPC Revised，OGA-BY 3.0）；專案自己的圖照原尺寸畫，比一格大的圖底部對齊格子、往上長。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -780,6 +789,12 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seconds: Option<f32>,
     },
+    /// 結局（issue #58）：畫面捲動製作人員名單（lines 先列，接著 project.json 的 credits 與素材作者），
+    /// 播完回到標題畫面。
+    Ending {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lines: Vec<String>,
+    },
     /// 數值變數（v0.10.0，issue #45）：op 是 set（預設）、add、sub。變數存在存檔裡，對話可用 {var:名稱} 顯示。
     SetVar {
         var: String,
@@ -910,6 +925,39 @@ pub enum PictureFit {
     Cover,
     /// 等比例完整放進畫面。
     Contain,
+}
+
+/// 標題畫面設定。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TitleScreen {
+    /// 背景圖 ID（assets/pictures 或 sprites 的 PNG），鋪滿畫面；不寫用內建的草地。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    /// 標題下方的一行字；不寫顯示引擎版本。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    /// 標題字色 #RRGGBB；不寫用金色。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// 標題畫面不畫內建的三個角色。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_characters: bool,
+}
+
+/// 全滅時怎麼辦。
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DefeatRule {
+    #[default]
+    Rescue,
+    GameOver,
+}
+
+impl DefeatRule {
+    pub fn is_rescue(&self) -> bool {
+        *self == DefeatRule::Rescue
+    }
 }
 
 /// 天氣種類。

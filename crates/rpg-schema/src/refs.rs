@@ -156,6 +156,14 @@ pub fn used_images(p: &Project) -> std::collections::BTreeSet<String> {
             }
         }
     }
+    if let Some(bg) = p
+        .config
+        .title_screen
+        .as_ref()
+        .and_then(|t| t.background.clone())
+    {
+        out.insert(bg);
+    }
     let hero = &p.config.player.sprite;
     out.insert(hero.clone());
     for d in ["up", "down", "left", "right"] {

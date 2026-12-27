@@ -11,6 +11,7 @@ use serde::Serialize;
 const OFL: &str = include_str!("../../../assets/fonts/OFL.txt");
 /// 32 格子內建圖（LPC Revised，OGA-BY 3.0）的作者標註：發佈遊戲時要附上。
 const LPC_CREDITS: &str = include_str!("../../../assets32/CREDITS.md");
+const ASSET_CREDITS: &str = include_str!("../../../assets/CREDITS.md");
 
 #[derive(Serialize)]
 pub struct ExportReport {
@@ -90,6 +91,17 @@ pub fn export(
         write("game.json", bundle_with_images(p, &images).as_bytes())?;
     }
     write("字型授權-OFL.txt", OFL.as_bytes())?;
+    // 素材作者（issue #58）：遊戲的製作人員名單加上內建素材來源
+    let mut credits = String::new();
+    if !p.config.credits.is_empty() {
+        credits.push_str(&format!("# {}\n\n", p.config.title));
+        for c in &p.config.credits {
+            credits.push_str(&format!("- {c}\n"));
+        }
+        credits.push('\n');
+    }
+    credits.push_str(ASSET_CREDITS);
+    write("素材作者.txt", credits.as_bytes())?;
     if p.config.tile_size() >= 32 {
         write("素材作者-LPC-Revised.txt", LPC_CREDITS.as_bytes())?;
     }

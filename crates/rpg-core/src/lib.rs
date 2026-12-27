@@ -261,6 +261,10 @@ pub struct Engine {
     pub last_move: Option<Move>,
     /// 玩家在存檔點選了記錄；播放器寫檔後清掉。
     pub save_requested: bool,
+    /// 跑到 ending 指令（issue #58）：要先列的幾行字；播放器播完名單後回標題。
+    pub ending: Option<Vec<String>>,
+    /// 全滅且 on_defeat 是 game_over（issue #58）：播放器顯示遊戲結束畫面。
+    pub game_over: bool,
     /// 這次按鍵要播的音效名稱，播放器取走後清掉。
     pub sounds: Vec<String>,
     /// 任務完成演出（播放器顯示後清掉；無頭模式不理它）。
@@ -405,6 +409,8 @@ impl Engine {
             toasts: Vec::new(),
             last_move: None,
             save_requested: false,
+            ending: None,
+            game_over: false,
             sounds: Vec::new(),
             celebration: None,
             recorder: debug::Recorder::default(),
@@ -1226,6 +1232,10 @@ impl Engine {
     // ───────────────────────── 輸入 ─────────────────────────
 
     pub fn press(&mut self, input: Input) {
+        // 遊戲結束畫面由播放器處理，這時引擎不收按鍵
+        if self.game_over {
+            return;
+        }
         if let Some(t) = &mut self.trace {
             t.push(debug::input_name(input).to_string());
         }
@@ -2256,6 +2266,9 @@ impl Engine {
                         });
                     }
                 }
+            }
+            Step::Ending { lines } => {
+                self.ending = Some(lines);
             }
             Step::Weather { weather } => {
                 self.state.weather = Some((self.state.map.clone(), weather));
@@ -3302,7 +3315,20 @@ impl Engine {
     }
 
     fn finish_loss(&mut self) {
+        self.queue.clear();
+        if self.game.project.config.on_defeat == rpg_schema::model::DefeatRule::GameOver {
+            self.game_over = true;
+            self.mode = Mode::Explore;
+            return;
+        }
+        self.rescue();
+    }
+
+    /// 全滅後救回起點：HP 補滿、清掉異常狀態、金錢減半。
+    /// 試玩與亂按測試遇到遊戲結束也用這個繼續。
+    pub fn rescue(&mut self) {
         let start = self.game.project.config.start.clone();
+        self.game_over = false;
         self.queue.clear();
         self.teleport(&start.map, &start.spawn);
         for i in 0..self.member_count() {

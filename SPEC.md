@@ -949,3 +949,11 @@ cargo test --workspace
 - 圖形化地圖編輯器。
 - 多人連線。
 - RPG Maker MZ 格式相容。
+
+## 標題畫面、遊戲結束與結局（issue #58）
+
+- `project.json` 的 `title_screen`：`background`（圖片 ID，鋪滿畫面）、`subtitle`、`color`（#RRGGBB）、`hide_characters`。標題音樂沿用 `music` 的 `title`。
+- `on_defeat`：`rescue`（預設：救回起點、HP 補滿、金錢減半）或 `game_over`（顯示遊戲結束畫面：讀取存檔／回到標題；`music` 的 `game_over` 有寫就播）。試玩與亂按測試遇到遊戲結束會用救回繼續跑。
+- 指令 `ending`（可給 `lines`）：捲動製作人員名單（結語、遊戲標題、`credits`、內建素材作者、字型、引擎），按住確定加速、取消跳過，播完回標題。背景音樂用 `ending`。
+- 匯出時寫 `素材作者.txt`：遊戲的 `credits` 加上內建素材來源。
+

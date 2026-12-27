@@ -202,6 +202,10 @@ fn run(
             bot.timeline
                 .push(format!("第 {step} 鍵［{}］{}", e.state.map, t.text));
         }
+        if e.game_over {
+            // 專案設定全滅就遊戲結束：試玩當作讀檔重來，從起點繼續
+            e.rescue();
+        }
         let is_battle = matches!(e.mode, Mode::Battle(_));
         if was_battle && !is_battle {
             if e.state.battles_won > battles_won_before {
