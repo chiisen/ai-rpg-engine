@@ -110,5 +110,10 @@
   "木盾": "Wooden Shield",
   "防禦 +2，裝在盾的欄位": "Defense +2 (shield slot)",
   "劍士": "Swordsman",
-  "魔法師": "Mage"
+  "魔法師": "Mage",
+  "頭目戰示範": "Boss battle demo",
+  "巨大食人花": "Giant Man-Eater",
+  "巨大食人花張開了大嘴！": "The Giant Man-Eater opens its huge jaws!",
+  "【引擎導覽】這是頭目戰示範：怪物有行動模式（HP 低於一半更常撒毒粉），遇敵組合有戰鬥事件（台詞、援軍、換階段）。": "[Engine Tour] A boss battle demo: monsters have action patterns (more poison powder below half HP) and encounters have battle events (lines, reinforcements, phase changes).",
+  "巨大食人花叫來了史萊姆！": "The Giant Man-Eater called a slime!"
 }

@@ -320,6 +320,19 @@ impl<'a> Validator<'a> {
         }
     }
 
+    fn check_battle_cond(&mut self, c: &crate::model::BattleCond, p: &str) {
+        if c.hp_below.is_some_and(|r| !(0.0..=1.0).contains(&r)) {
+            self.err(
+                "invalid_value",
+                format!("{p}.hp_below"),
+                "hp_below 要在 0 到 1 之間（HP 比例）",
+            );
+        }
+        if c.every == Some(0) {
+            self.err("invalid_value", format!("{p}.every"), "every 至少 1");
+        }
+    }
+
     fn check_secs(&mut self, seconds: Option<f32>, sp: &str) {
         if seconds.is_some_and(|s| !(0.0..=10.0).contains(&s)) {
             self.err(
@@ -1418,6 +1431,35 @@ impl<'a> Validator<'a> {
         for en in encs {
             let base = format!("data/encounters.{}", en.id);
             self.check_id(&en.id, &base);
+            // 戰鬥事件（issue #56）
+            for (i, ev) in en.events.iter().enumerate() {
+                let ep = format!("{base}.events[{i}]");
+                self.check_battle_cond(&ev.when, &format!("{ep}.when"));
+                if ev.when.enemy.is_some_and(|k| k >= en.enemies.len().min(4)) {
+                    self.err(
+                        "invalid_value",
+                        format!("{ep}.when.enemy"),
+                        format!("這場只有 {} 隻怪（從 0 開始數）", en.enemies.len().min(4)),
+                    );
+                }
+                for (j, id) in ev.summon.iter().chain(ev.transform.iter()).enumerate() {
+                    if !self.p.enemies.contains_key(id) {
+                        self.missing(
+                            "怪物",
+                            id,
+                            &format!("{ep}[{j}]"),
+                            self.p.enemies.keys().map(String::as_str),
+                        );
+                    }
+                }
+                if ev.say.is_empty() && ev.summon.is_empty() && ev.transform.is_none() {
+                    self.report.warn(Issue::new(
+                        "empty_event",
+                        &ep,
+                        "事件沒有 say、summon 或 transform，不會有任何效果",
+                    ));
+                }
+            }
             if en.enemies.is_empty() {
                 self.err(
                     "invalid_value",
@@ -1553,6 +1595,15 @@ impl<'a> Validator<'a> {
         }
         for e in self.p.enemies.values().cloned().collect::<Vec<Enemy>>() {
             let base = format!("data/enemies.{}", e.id);
+            for (i, a) in e.actions.iter().enumerate() {
+                let ap = format!("{base}.actions[{i}]");
+                if let Some(sk) = &a.skill {
+                    self.check_skill_ref(sk, &format!("{ap}.skill"));
+                }
+                if let Some(c) = &a.when {
+                    self.check_battle_cond(c, &format!("{ap}.when"));
+                }
+            }
             for (el, m) in &e.elements {
                 if !(0.0..=10.0).contains(m) {
                     self.err(

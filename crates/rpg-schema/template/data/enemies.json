@@ -1,7 +1,8 @@
 {
-  "cols": ["id", "name", "sprite", "hp", "attack", "defense", "exp", "gold", "drop", "drop_rate", "skills", "move", "range", "elements", "evade"],
+  "cols": ["id", "name", "sprite", "hp", "attack", "defense", "exp", "gold", "drop", "drop_rate", "skills", "move", "range", "elements", "evade", "actions"],
   "rows": [
     ["slime_green", "綠史萊姆", "enemy_slime", 30, 9, 1, 10, 5, "slime_jelly", 0.3, null, null, null, {"fire": 1.5}],
-    ["stump", "食人花", "enemy_plant", 45, 13, 3, 18, 12, null, null, ["poison_powder"], 1, 2, {"fire": 2.0, "ice": 0.5}, 0.05]
+    ["stump", "食人花", "enemy_plant", 45, 13, 3, 18, 12, null, null, ["poison_powder"], 1, 2, {"fire": 2.0, "ice": 0.5}, 0.05],
+    ["giant_plant", "巨大食人花", "enemy_plant", 140, 15, 4, 60, 50, null, null, ["poison_powder"], null, null, {"fire": 1.5}, null, [{"weight": 2}, {"skill": "poison_powder", "weight": 1}, {"skill": "poison_powder", "weight": 4, "when": {"hp_below": 0.5}}]]
   ]
 }

@@ -1882,6 +1882,9 @@ pub struct Enemy {
     /// 會心一擊機率（0～1），預設 0。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crit: Option<f64>,
+    /// 行動模式（v0.10.0，issue #56）：每回合從條件成立的行動裡依權重挑一個；不寫就是原本的隨機（三成機率用 skills）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<EnemyAction>,
 }
 
 impl Enemy {
@@ -2050,6 +2053,9 @@ pub struct Encounter {
     /// `#` 岩石、`~` 水（都不能走）、`a` 我方起始位置、`e` 敵方起始位置。不寫就用內建的 10×6 戰場。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub field: Vec<String>,
+    /// 戰鬥事件（v0.10.0，issue #56）：頭目戰的台詞、援軍、換階段。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<BattleEvent>,
     /// 這場的戰鬥方式，沒寫就用 project.json 的 battle_mode（戰術格子戰鬥不受影響）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub battle_mode: Option<BattleMode>,
@@ -2057,6 +2063,58 @@ pub struct Encounter {
     /// 不寫就用地圖的 battle_background，再沒有就依地圖地形自動挑。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+}
+
+/// 怪物的一個行動：skill 是技能 ID（不寫是普通攻擊），weight 是權重（預設 1），when 是條件。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct EnemyAction {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<BattleCond>,
+}
+
+/// 戰鬥中的條件（全部寫的都要成立）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BattleCond {
+    /// 第幾回合起（從 1 開始）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<u32>,
+    /// 每幾回合一次（例如 3 是第 3、6、9 回合）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every: Option<u32>,
+    /// 自己（行動模式）或某隻怪（事件，用 enemy 指定第幾隻，從 0 開始）的 HP 比例低於多少（0～1）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hp_below: Option<f64>,
+    /// 事件用：看第幾隻怪的 HP（預設 0，也就是頭目通常放第一隻）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enemy: Option<usize>,
+    /// 還站著的隊員至少幾人。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub party_at_least: Option<u32>,
+}
+
+/// 遇敵組合的戰鬥事件（issue #56）：條件成立時說話、叫援軍、換階段（把某隻怪換成另一種）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BattleEvent {
+    pub when: BattleCond,
+    /// 顯示的台詞（戰鬥訊息）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub say: Vec<String>,
+    /// 叫來的援軍（怪物 ID；最多 4 隻同時在場）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub summon: Vec<String>,
+    /// 換階段：把 when.enemy 那隻怪換成這個怪物 ID（HP 補滿）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transform: Option<String>,
+    /// 只發生一次，預設 true。
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub once: bool,
 }
 
 /// 戰鬥方式。

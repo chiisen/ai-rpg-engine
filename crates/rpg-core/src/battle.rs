@@ -37,6 +37,8 @@ pub struct Foe {
     pub crit: f64,
     /// 身上的能力增減。
     pub buffs: Vec<ActiveBuff>,
+    /// 行動模式（issue #56）。
+    pub actions: Vec<rpg_schema::model::EnemyAction>,
     /// 身上的狀態異常。
     pub status: Vec<Affliction>,
     /// 預告的下一招。
@@ -51,6 +53,35 @@ pub const MAX_FOES: usize = 4;
 enum Pending {
     Attack,
     Skill(String),
+}
+
+/// 怪物資料變成戰鬥中的一隻怪。
+pub fn make_foe(e: &Enemy) -> Foe {
+    Foe {
+        id: e.id.clone(),
+        name: e.name.clone(),
+        sprite: e
+            .sprite
+            .clone()
+            .unwrap_or_else(|| format!("enemy_{}", e.id)),
+        hp: e.hp,
+        max_hp: e.hp,
+        attack: e.attack,
+        defense: e.defense,
+        exp: e.exp,
+        gold: e.gold,
+        drop: e.drop.clone(),
+        drop_rate: e.drop_rate.unwrap_or(0.0),
+        skills: e.skills.clone(),
+        agility: e.agility.unwrap_or(10).max(1),
+        elements: e.elements.clone(),
+        evade: e.evade.unwrap_or(0.0).clamp(0.0, 1.0),
+        crit: e.crit.unwrap_or(0.0).clamp(0.0, 1.0),
+        buffs: Vec::new(),
+        actions: e.actions.clone(),
+        status: Vec::new(),
+        intent: None,
+    }
 }
 
 /// 隊員的會心一擊機率。
@@ -168,6 +199,11 @@ pub struct Battle {
     acts: u32,
     /// 隊員身上的能力增減（issue #54）。
     pub member_buffs: Vec<Vec<ActiveBuff>>,
+    /// 第幾回合（從 1 開始，issue #56）。
+    pub turn: u32,
+    /// 戰鬥事件與發生過沒有（不能重複的只發生一次；可重複的每回合最多一次）。
+    pub events: Vec<rpg_schema::model::BattleEvent>,
+    pub fired: Vec<Option<u32>>,
     rewarded: bool,
     /// 戰術格子戰鬥的戰場；None 是一般回合制。
     pub grid: Option<Grid>,
@@ -221,33 +257,7 @@ impl Battle {
     /// 開戰；`foes` 是遇敵組合裡的怪物（最多取 4 隻）。同名的怪加上 A、B、C 區分。
     pub fn new(encounter: &str, enc: &Encounter, foes: &[Enemy]) -> Battle {
         let foes = &foes[..foes.len().min(MAX_FOES)];
-        let mut enemies: Vec<Foe> = foes
-            .iter()
-            .map(|e| Foe {
-                id: e.id.clone(),
-                name: e.name.clone(),
-                sprite: e
-                    .sprite
-                    .clone()
-                    .unwrap_or_else(|| format!("enemy_{}", e.id)),
-                hp: e.hp,
-                max_hp: e.hp,
-                attack: e.attack,
-                defense: e.defense,
-                exp: e.exp,
-                gold: e.gold,
-                drop: e.drop.clone(),
-                drop_rate: e.drop_rate.unwrap_or(0.0),
-                skills: e.skills.clone(),
-                agility: e.agility.unwrap_or(10).max(1),
-                elements: e.elements.clone(),
-                evade: e.evade.unwrap_or(0.0).clamp(0.0, 1.0),
-                crit: e.crit.unwrap_or(0.0).clamp(0.0, 1.0),
-                buffs: Vec::new(),
-                status: Vec::new(),
-                intent: None,
-            })
-            .collect();
+        let mut enemies: Vec<Foe> = foes.iter().map(make_foe).collect();
         let names: Vec<String> = enemies.iter().map(|f| f.name.clone()).collect();
         for (i, f) in enemies.iter_mut().enumerate() {
             if names.iter().filter(|n| **n == names[i]).count() > 1 {
@@ -283,6 +293,9 @@ impl Battle {
             foe_ct: vec![0.0; enemies_len],
             acts: 0,
             member_buffs: vec![Vec::new(); rpg_schema::model::MAX_PARTY],
+            turn: 1,
+            fired: vec![None; enc.events.len()],
+            events: enc.events.clone(),
             rewarded: false,
             grid: None,
             cands: Vec::new(),
@@ -940,7 +953,33 @@ fn plan_one(e: &mut Engine, b: &mut Battle, k: usize) {
             return;
         }
         let skills = b.enemies[k].skills.clone();
-        let skill = if !skills.is_empty() && e.rng().chance(ENEMY_SKILL_CHANCE) {
+        let actions = b.enemies[k].actions.clone();
+        let skill = if !actions.is_empty() {
+            // 行動模式（issue #56）：條件成立的行動依權重挑一個
+            let ok: Vec<&rpg_schema::model::EnemyAction> = actions
+                .iter()
+                .filter(|a| a.when.as_ref().is_none_or(|c| cond_ok(e, b, c, Some(k))))
+                .collect();
+            let total: u32 = ok.iter().map(|a| a.weight.unwrap_or(1).max(1)).sum();
+            if total == 0 {
+                None
+            } else {
+                let mut r = (e.rng().next_f64() * total as f64) as u32;
+                let mut chosen = None;
+                for a in &ok {
+                    let w = a.weight.unwrap_or(1).max(1);
+                    if r < w {
+                        chosen = Some(*a);
+                        break;
+                    }
+                    r -= w;
+                }
+                chosen
+                    .and_then(|a| a.skill.as_ref())
+                    .and_then(|id| e.game.project.skills.get(id))
+                    .cloned()
+            }
+        } else if !skills.is_empty() && e.rng().chance(ENEMY_SKILL_CHANCE) {
             let i = pick(e, skills.len());
             e.game.project.skills.get(&skills[i]).cloned()
         } else {
@@ -963,6 +1002,89 @@ fn plan_one(e: &mut Engine, b: &mut Battle, k: usize) {
             },
         });
     }
+}
+
+/// 戰鬥條件成立嗎（issue #56）。who 是行動模式的那隻怪；事件看 cond.enemy。
+pub fn cond_ok(
+    e: &Engine,
+    b: &Battle,
+    c: &rpg_schema::model::BattleCond,
+    who: Option<usize>,
+) -> bool {
+    if c.turn.is_some_and(|t| b.turn < t) {
+        return false;
+    }
+    if c.every.is_some_and(|n| n == 0 || !b.turn.is_multiple_of(n)) {
+        return false;
+    }
+    if let Some(r) = c.hp_below {
+        let k = who.or(c.enemy).unwrap_or(0);
+        let Some(f) = b.enemies.get(k) else {
+            return false;
+        };
+        if f.hp <= 0 || f.hp as f64 >= f.max_hp as f64 * r {
+            return false;
+        }
+    }
+    !c.party_at_least
+        .is_some_and(|n| (e.alive_members().len() as u32) < n)
+}
+
+/// 戰鬥事件（issue #56）：條件成立的事件發生（台詞、援軍、換階段）。有發生回傳 true。
+fn fire_events(e: &mut Engine, b: &mut Battle) -> bool {
+    let mut any = false;
+    for i in 0..b.events.len() {
+        let ev = b.events[i].clone();
+        let done = match b.fired[i] {
+            Some(t) => ev.once || t == b.turn,
+            None => false,
+        };
+        if done || !cond_ok(e, b, &ev.when, None) {
+            continue;
+        }
+        b.fired[i] = Some(b.turn);
+        any = true;
+        for line in &ev.say {
+            b.say(line.clone());
+        }
+        if let Some(to) = &ev.transform {
+            let k = ev.when.enemy.unwrap_or(0);
+            if let (Some(def), true) =
+                (e.game.project.enemies.get(to).cloned(), k < b.enemies.len())
+            {
+                let mut f = make_foe(&def);
+                f.name = def.name.clone();
+                b.enemies[k] = f;
+                plan_one(e, b, k);
+            }
+        }
+        for id in &ev.summon {
+            if b.grid.is_some() || b.alive_foes().len() >= MAX_FOES {
+                break;
+            }
+            let Some(def) = e.game.project.enemies.get(id).cloned() else {
+                continue;
+            };
+            let f = make_foe(&def);
+            b.say(format!("{}出現了！", f.name));
+            // 倒下的位置優先給援軍
+            let slot = (0..b.enemies.len()).find(|&k| b.enemies[k].hp == 0);
+            let k = match slot {
+                Some(k) => {
+                    b.enemies[k] = f;
+                    k
+                }
+                None if b.enemies.len() < MAX_FOES => {
+                    b.enemies.push(f);
+                    b.foe_ct.push(0.0);
+                    b.enemies.len() - 1
+                }
+                None => continue,
+            };
+            plan_one(e, b, k);
+        }
+    }
+    any
 }
 
 /// 狀態持續的回合數。
@@ -1413,6 +1535,7 @@ fn end_round(e: &mut Engine, b: &mut Battle) {
         }
     }
     b.guard = 0;
+    b.turn += 1;
 }
 
 fn tick_buffs(list: &mut Vec<ActiveBuff>) {
@@ -1474,6 +1597,14 @@ fn hurt_member(e: &mut Engine, b: &mut Battle, t: usize, dmg: i64) {
 }
 
 fn advance(e: &mut Engine, b: &mut Battle) -> Outcome {
+    // 戰鬥事件：輪到下一個人之前檢查（台詞先顯示，看完再繼續）
+    if matches!(b.after, After::Begin | After::NextActor | After::EnemyTurn)
+        && !b.alive_foes().is_empty()
+        && fire_events(e, b)
+    {
+        b.phase = BattlePhase::Message;
+        return Outcome::Continue;
+    }
     match b.after {
         After::Command => {
             b.phase = BattlePhase::Command;

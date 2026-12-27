@@ -244,7 +244,12 @@ mod tests {
             "{:?}",
             r.one_time_objects.missing
         );
-        assert!(r.enemies.percent == 100.0);
+        // 頭目戰示範要任務完成後找村長才打得到
+        assert!(
+            r.enemies.missing.iter().all(|m| m == "giant_plant"),
+            "{:?}",
+            r.enemies.missing
+        );
         // 亂按測試走到的格子比例；對話變長會花掉一些按鍵，留一點餘裕
         assert!(r.tiles.percent > 65.0, "{}", r.tiles.percent);
     }

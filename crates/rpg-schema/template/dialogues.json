@@ -134,6 +134,15 @@
         ]
       },
       {
+        "label": "頭目戰示範",
+        "do": [
+          {
+            "cmd": "battle",
+            "encounter": "enc_boss_demo"
+          }
+        ]
+      },
+      {
         "label": "沒事"
       }
     ]
