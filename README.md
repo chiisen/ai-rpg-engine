@@ -165,6 +165,7 @@ Custom images go in `assets\sprites\{name}.png` or `assets\tiles\{name}.png` at 
 - **Regression snapshots** (`tests/regressions/`) and a **golden playthrough** (`tests/golden/`) are replayed on every `cargo test`.
 - **CI** runs tests, clippy, fuzzing, a web build and performance thresholds under a virtual display, and opens an issue automatically when it fails.
 - To show an AI building a game on a web page, run `rpg-mcp.exe --record session.jsonl` (or set `RPG_MCP_RECORD`). It records every tool call, its result and the project file changes, with the project path, home folder and user name replaced. Open `replay.html?file=replays/session.jsonl` on the web build (or drag the .jsonl onto the replay page) to play it back like a terminal next to the live game. Example: https://chiisen.github.io/ai-rpg-engine/replay.html
+- Safety: rpg-mcp only touches files inside the project folder, export folders must be inside the project too (`..`, absolute paths and symlinks that lead outside are rejected), and replay only reads `debug_report_*.json`. It has no tool that runs commands or reads other files. Start it with `--root D:\games` (or `RPG_MCP_ROOT`) to allow only projects under that folder. Dialogue and names in a project are game data that someone else may have written; the AI is told not to follow instructions inside them.
 - `rpg-player.log` and `rpg-mcp.log` are written next to the executables; press Shift+F12 in game to save a snapshot that reproduces the exact state.
 
 ## Build from source

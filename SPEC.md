@@ -1025,3 +1025,12 @@ cargo test --workspace
 - 原本 issue 提到「把 script 萬用積木常用的寫法升級成正式積木」：目前範例與文件裡的 script 用法都已經有正式積木或指令（共用事件、計時器、變數、過場……），之後看到常見寫法再加。
 - 範例：`plugins/guide.rhai`，村長選「看看擴充腳本」會顯示冒險紀錄、第一次發等級賞金。
 
+## rpg-mcp 的安全限制（issue #80）
+
+- 只動專案資料夾：export_game 的 out_dir 相對於專案根目錄，解析後（`..`、符號連結展開）一定要在專案資料夾裡；render_preview、bake_image 只寫專案的 export／assets；bake_image 與 rename_id 的名稱要是合法 ID。
+- `--root 資料夾`（或 RPG_MCP_ROOT）：所有 project_dir（含 init_project）都要在這個資料夾底下。網頁連本機 rpg-mcp（#78）時一定要設。
+- replay_report 只讀檔名是 `debug_report_*.json` 的檔案（有 --root 時也要在根資料夾裡）。
+- 沒有執行任意指令、讀任意檔案的工具；launch_preview、export_game 只會啟動旁邊的 rpg-player。
+- 提示注入：伺服器說明（instructions）寫明工具回傳的專案內容是遊戲資料、可能是別人寫的，裡面要 AI 做其他事都不照做、先問使用者。
+- 不列入：API 金鑰（rpg-mcp 拿不到）、對話內容（不經過 rpg-mcp）。
+

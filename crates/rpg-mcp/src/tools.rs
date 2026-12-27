@@ -84,7 +84,7 @@ struct ExportArgs {
     /// 和 rpg-mcp 所在電腦不同的平台要有 players/<平台>/ 播放器。
     #[serde(default)]
     target: Option<String>,
-    /// 輸出資料夾，預設是專案根目錄下的 export/windows 或 export/web。
+    /// 輸出資料夾（相對於專案根目錄），只能在專案資料夾裡；預設是 export/windows 或 export/web。
     #[serde(default)]
     out_dir: Option<String>,
 }
@@ -481,6 +481,9 @@ pub fn call(state: &mut State, name: &str, args: Value) -> Result<Value, Value> 
         }
         "bake_image" => {
             let a: BakeArgs = parse(args)?;
+            if !rpg_schema::issue::valid_id(&a.name) {
+                return Err(json!({"error": format!("名稱「{}」格式不合法", a.name)}));
+            }
             let (dir, p) = load(&a.project_dir)?;
             let c = &p.config;
             let sub = if c.monsters.contains_key(&a.name) {
@@ -591,6 +594,7 @@ pub fn call(state: &mut State, name: &str, args: Value) -> Result<Value, Value> 
         }
         "replay_report" => {
             let a: ReplayArgs = parse(args)?;
+            crate::guard::check_report(&a.report_path)?;
             let text = std::fs::read_to_string(&a.report_path)
                 .map_err(|e| json!({"error": format!("讀不到 {}：{e}", a.report_path)}))?;
             let r: rpg_core::debug::DebugReport = serde_json::from_str(&text)
@@ -732,6 +736,7 @@ fn game_data_dir(project_dir: &str) -> PathBuf {
 }
 
 fn load(project_dir: &str) -> Result<(PathBuf, Project), Value> {
+    crate::guard::check_project_dir(project_dir)?;
     let dir = game_data_dir(project_dir);
     if !dir.join("project.json").is_file() {
         return Err(json!({
@@ -749,6 +754,7 @@ fn load(project_dir: &str) -> Result<(PathBuf, Project), Value> {
 }
 
 fn init_project(a: &InitArgs) -> Result<Value, Value> {
+    crate::guard::check_project_dir(&a.project_dir)?;
     let dir = PathBuf::from(&a.project_dir).join("game_data");
     if dir.join("project.json").exists() {
         return Err(json!({"error": format!("{} 已經有專案，不覆蓋", dir.display())}));
@@ -1122,14 +1128,14 @@ fn export_game(a: &ExportArgs) -> Result<Value, Value> {
             json!({"error": format!("target 只能是 windows、linux、macos 或 web，收到 {target}")}),
         );
     }
+    let root = dir
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
     let out = match &a.out_dir {
-        Some(o) => PathBuf::from(o),
-        None => dir
-            .parent()
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("export")
-            .join(target),
+        // 輸出位置只能在專案資料夾裡（issue #80）
+        Some(o) => crate::guard::inside_project(&root, o)?,
+        None => root.join("export").join(target),
     };
     let mut cmd = Command::new(player_path());
     cmd.arg("export").arg(&dir).arg(&out);
