@@ -1192,6 +1192,7 @@ pub const BLOCK_KEYS: &[&str] = &[
     "sign",
     "save_point",
     "vehicle",
+    "building",
 ];
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
@@ -1209,6 +1210,7 @@ pub enum Block {
     Sign(SignBlock),
     SavePoint(SavePointBlock),
     Vehicle(VehicleBlock),
+    Building(BuildingBlock),
 }
 
 impl<'de> Deserialize<'de> for Block {
@@ -1243,6 +1245,7 @@ impl<'de> Deserialize<'de> for Block {
             "inn" => serde_json::from_value(v).map(Block::Inn),
             "sign" => serde_json::from_value(v).map(Block::Sign),
             "save_point" => serde_json::from_value(v).map(Block::SavePoint),
+            "building" => serde_json::from_value(v).map(Block::Building),
             "vehicle" => serde_json::from_value(v).map(Block::Vehicle),
             _ => serde_json::from_value(v).map(Block::Script),
         };
@@ -1265,11 +1268,15 @@ impl Block {
             Block::Sign(_) => "sign",
             Block::SavePoint(_) => "save_point",
             Block::Vehicle(_) => "vehicle",
+            Block::Building(_) => "building",
         }
     }
     /// 單一實例積木的字母在 grid 只能出現一次。
     pub fn single_instance(&self) -> bool {
-        !matches!(self, Block::EncounterZone(_) | Block::Gate(_))
+        !matches!(
+            self,
+            Block::EncounterZone(_) | Block::Gate(_) | Block::Building(_)
+        )
     }
     /// 積木格子底下的圖塊。
     pub fn tile(&self) -> Option<&str> {
@@ -1287,6 +1294,7 @@ impl Block {
             Block::SavePoint(b) => b.tile.as_deref(),
             // 載具停在水上：預設底下是 on 的第一種圖塊
             Block::Vehicle(b) => b.tile.as_deref().or(Some(b.on_tiles()[0])),
+            Block::Building(b) => b.tile.as_deref(),
         }
     }
 }
@@ -1572,6 +1580,62 @@ pub struct SavePointBlock {
 }
 
 /// 載具（v0.8.8，issue #42）：面向它按確認坐上去，坐著時只能在 on 列出的圖塊（預設水）上移動，
+/// 多格建築（issue #73）：字母放在建築的左下角，往上、往右佔 width × height 格，
+/// 整塊不能走，只有門那一格能走（門那一格另外放 door 積木就能進室內地圖）。
+/// 角色走到建築後面會被擋住。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BuildingBlock {
+    /// 外觀：house（民房）、shop（商店，門口有遮雨棚）、inn（旅館，掛招牌）、tower（石塔）、
+    /// wall（城牆，沒有屋頂，門是拱門）。
+    pub building: BuildingStyle,
+    /// 寬幾格，預設 3。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    /// 高幾格（含屋頂），預設 3。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    /// 門在最下面一列的第幾格（從左邊 0 算起），預設正中間；寫 -1 是沒有門。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub door: Option<i32>,
+    /// 牆的顏色 #RRGGBB；不寫用外觀預設的顏色。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wall: Option<String>,
+    /// 屋頂的顏色 #RRGGBB。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roof: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BuildingStyle {
+    House,
+    Shop,
+    Inn,
+    Tower,
+    Wall,
+}
+
+impl BuildingBlock {
+    pub fn size(&self) -> (i32, i32) {
+        (
+            self.width.unwrap_or(3).clamp(1, 12) as i32,
+            self.height.unwrap_or(3).clamp(1, 12) as i32,
+        )
+    }
+    /// 門在第幾格（沒有門回傳 None）。
+    pub fn door_x(&self) -> Option<i32> {
+        let (w, _) = self.size();
+        match self.door {
+            Some(d) if d < 0 => None,
+            Some(d) => Some(d.min(w - 1)),
+            None => Some(w / 2),
+        }
+    }
+}
+
 /// 往能走的陸地走就下船，載具停在原地。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]

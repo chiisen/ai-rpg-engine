@@ -504,6 +504,25 @@ pub fn render_map(
     {
         notes.push("黃色小方塊：看不見的劇情觸發點".into());
     }
+    // 多格建築（issue #73）
+    for b in &m.buildings {
+        let (bw, bh) = b.block.size();
+        let (raw, w, h) = rpg_schema::spritegen::render_building(&b.block);
+        if let Some(full) = RgbaImage::from_raw(w, h, raw) {
+            let sp = if T == 32 {
+                full
+            } else {
+                imageops::resize(
+                    &full,
+                    bw as u32 * T,
+                    bh as u32 * T,
+                    imageops::FilterType::Nearest,
+                )
+            };
+            let (px, py) = at(b.x, b.y);
+            tall.push((py + T as i64, px, sp));
+        }
+    }
     tall.sort_by_key(|(bottom, _, _)| *bottom);
     for (bottom, x, sp) in &tall {
         imageops::overlay(&mut img, sp, *x, bottom - sp.height() as i64);

@@ -408,7 +408,74 @@ impl<'a> Validator<'a> {
         }
     }
 
+    /// 多格建築（issue #73）：整棟要在地圖裡，佔的格子不能放其他積木（門那一格可以放 door）。
+    fn check_buildings(&mut self, mid: &str) {
+        let m = &self.p.maps[mid];
+        let base = format!("maps/{mid}");
+        let rows: Vec<Vec<char>> = m.grid.iter().map(|r| r.chars().collect()).collect();
+        let w = rows.first().map(|r| r.len()).unwrap_or(0) as i32;
+        let mut problems = Vec::new();
+        for (y, row) in rows.iter().enumerate() {
+            for (x, ch) in row.iter().enumerate() {
+                let Some(LegendEntry::Block(Block::Building(b))) = m.legend.get(&ch.to_string())
+                else {
+                    continue;
+                };
+                let d = crate::compile::BuildingDraw {
+                    x: x as i32,
+                    y: y as i32,
+                    block: b.clone(),
+                };
+                let (bw, bh) = b.size();
+                if x as i32 + bw > w || y as i32 + 1 - bh < 0 {
+                    problems.push(Issue::new(
+                        "building_out_of_map",
+                        format!("{base}.grid[{y}]"),
+                        format!(
+                            "建築「{ch}」在 ({x}, {y})，往上 {bh} 格、往右 {bw} 格會超出地圖（字母放在建築的左下角）"
+                        ),
+                    ));
+                    continue;
+                }
+                for (cx, cy) in d.cells() {
+                    if (cx, cy) == (x as i32, y as i32) {
+                        continue;
+                    }
+                    let other = rows[cy as usize][cx as usize];
+                    if let Some(LegendEntry::Block(ob)) = m.legend.get(&other.to_string()) {
+                        if !matches!(ob, Block::Building(_)) || other != *ch {
+                            problems.push(Issue::new(
+                                "block_under_building",
+                                format!("{base}.grid[{cy}]"),
+                                format!(
+                                    "({cx}, {cy}) 的「{other}」（{}）被建築「{ch}」蓋住了；門在最下面一列第 {} 格",
+                                    ob.kind(),
+                                    b.door_x().map(|d| d.to_string()).unwrap_or_else(|| "（沒有門）".into())
+                                ),
+                            ));
+                        }
+                    }
+                }
+                for (field, c) in [("wall", &b.wall), ("roof", &b.roof)] {
+                    if let Some(c) = c {
+                        if crate::effects::parse_color(c).is_none() {
+                            problems.push(Issue::new(
+                                "invalid_value",
+                                format!("{base}.legend.{ch}.{field}"),
+                                format!("顏色 {c} 要寫成 #RRGGBB"),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        for p in problems {
+            self.report.error(p);
+        }
+    }
+
     fn check_map(&mut self, mid: &str) {
+        self.check_buildings(mid);
         let m = &self.p.maps[mid];
         let base = format!("maps/{mid}");
         if !m.overlay.is_empty() {
@@ -853,6 +920,7 @@ impl<'a> Validator<'a> {
                     self.check_id(id, &format!("{path}.id"));
                 }
             }
+            Block::Building(_) => {}
             Block::Vehicle(b) => {
                 self.check_id(&b.vehicle, &format!("{path}.vehicle"));
                 for (i, t) in b.on.iter().enumerate() {

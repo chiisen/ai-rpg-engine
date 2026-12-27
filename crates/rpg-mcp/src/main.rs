@@ -57,6 +57,7 @@ pub const INSTRUCTIONS: &str = "\
 - 衝刺：玩家按住 Shift 或手把衝刺鍵會走快一點；室內或劇情場景不想讓人衝刺就在地圖寫 \"no_dash\": true。
 - 技能特效：project.json 的 \"effects\": {名稱: {\"color\": \"#RRGGBB\", \"color2\", \"count\": 1～200, \"shape\": circle|square|spark|ring, \"motion\": burst|rise|fall|converge|spiral, \"seconds\", \"size\", \"spread\", \"flash\": true, \"sound\": 音效名稱}}，技能的 effect 寫名稱；改完用 render_preview 的 effect 參數看畫格。
 - 參數產生的圖：project.json 的 \"monsters\": {圖片名稱: {\"shape\": slime|bat|skeleton|ghost|plant|eye, \"color\": \"#RRGGBB\", \"color2\"}}（怪物 sprite 寫圖片名稱）、\"tile_gen\": {名稱: {\"pattern\": floor|wall|roof|grass|water|wood|sand, \"color\", \"color2\"}}（再到 tiles 宣告同名圖塊）。想手改就用 bake_image 存成 PNG。
+- 建築：legend 寫 {\"building\": house|shop|inn|tower|wall, \"width\": 3, \"height\": 3, \"door\": 門在最下面一列第幾格（預設中間，-1 沒有門）, \"wall\": \"#RRGGBB\", \"roof\": \"#RRGGBB\"}，字母放在建築左下角，往上、往右佔格子；門那一格另外放 door 積木就能進室內地圖。
 - 隊伍：project.json 的 companions 定義夥伴，指令 join_party／leave_party 加入或離開（最多 4 人）。
 - 同一批 changes 裡的順序不重要，引擎驗證的是合併後的結果。
 - 不確定欄位時用 get_schema 取得該種類的 JSON Schema。";

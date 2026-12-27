@@ -392,6 +392,24 @@ impl Assets {
         self.cache.len() + self.evicted
     }
 
+    /// 多格建築的圖（issue #73），依參數快取。
+    pub fn building(&mut self, b: &rpg_schema::model::BuildingBlock) -> Sprite {
+        let key = format!("building:{}", serde_json::to_string(b).unwrap_or_default());
+        self.touched.insert(key.clone());
+        if let Some(s) = self.cache.get(&key) {
+            return s.clone();
+        }
+        let (bytes, w, h) = rpg_schema::spritegen::render_building(b);
+        let img = Image {
+            bytes,
+            width: w as u16,
+            height: h as u16,
+        };
+        let s = Sprite::Texture(make_texture(img, self.smooth), vec2(w as f32, h as f32));
+        self.cache.insert(key, s.clone());
+        s
+    }
+
     pub fn get(&mut self, name: &str) -> Sprite {
         if !self.touched.contains(name) {
             self.touched.insert(name.to_string());

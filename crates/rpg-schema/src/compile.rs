@@ -48,6 +48,35 @@ pub struct Zone {
     pub rate: f64,
 }
 
+/// 建築佔的格子用的圖塊名稱。
+pub const BUILDING_TILE: &str = "__building";
+
+/// 一棟建築：左下角 (x, y)、寬高、門的位置與外觀。
+#[derive(Debug, Clone, PartialEq)]
+pub struct BuildingDraw {
+    pub x: i32,
+    pub y: i32,
+    pub block: crate::model::BuildingBlock,
+}
+
+impl BuildingDraw {
+    /// 建築佔的格子（門那一格除外）。
+    pub fn cells(&self) -> Vec<(i32, i32)> {
+        let (w, h) = self.block.size();
+        let door = self.block.door_x();
+        let mut v = Vec::new();
+        for dy in 0..h {
+            for dx in 0..w {
+                if dy == 0 && Some(dx) == door {
+                    continue;
+                }
+                v.push((self.x + dx, self.y - dy));
+            }
+        }
+        v
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct CompiledMap {
     pub id: String,
@@ -69,6 +98,8 @@ pub struct CompiledMap {
     pub overlay: Vec<Option<String>>,
     /// 每格的區域字母（issue #51）。
     pub region_at: Vec<Option<char>>,
+    /// 多格建築（issue #73）：畫的時候用；佔的格子已經換成不能走的 building 圖塊。
+    pub buildings: Vec<BuildingDraw>,
 }
 
 impl CompiledMap {
@@ -129,6 +160,18 @@ pub fn compile(p: &Project) -> CompiledGame {
             )
         })
         .collect();
+    // 建築佔的格子（issue #73）：不能走，底下畫草地（建築圖會整塊蓋住，草地才不會在四周拼出泥土邊）
+    tiles.insert(
+        BUILDING_TILE.to_string(),
+        TileInfo {
+            walkable: false,
+            sprite: "grass".into(),
+            autotile: false,
+            ladder: false,
+            bush: false,
+            damage: 0,
+        },
+    );
     for (n, t) in &p.config.tiles {
         tiles.insert(
             n.clone(),
@@ -163,6 +206,7 @@ fn compile_map(m: &MapDef) -> CompiledMap {
     let mut zone_of_letter: BTreeMap<char, usize> = BTreeMap::new();
     let mut spawns = BTreeMap::new();
     let mut instances = Vec::new();
+    let mut buildings: Vec<BuildingDraw> = Vec::new();
     for (y, row) in m.grid.iter().enumerate() {
         for (x, ch) in row.chars().enumerate() {
             if x as i32 >= width {
@@ -228,11 +272,27 @@ fn compile_map(m: &MapDef) -> CompiledMap {
                         Block::Vehicle(b) => {
                             Some((b.vehicle.clone(), InstanceKind::Vehicle(b.clone())))
                         }
+                        Block::Building(b) => {
+                            buildings.push(BuildingDraw {
+                                x,
+                                y,
+                                block: b.clone(),
+                            });
+                            None
+                        }
                     };
                     if let Some((id, kind)) = kind {
                         instances.push(Instance { id, x, y, kind });
                     }
                 }
+            }
+        }
+    }
+    // 建築佔的格子換成不能走的 building 圖塊（門那一格照舊）
+    for b in &buildings {
+        for (x, y) in b.cells() {
+            if x >= 0 && y >= 0 && x < width && y < height {
+                cells[(y * width + x) as usize] = BUILDING_TILE.to_string();
             }
         }
     }
@@ -249,6 +309,7 @@ fn compile_map(m: &MapDef) -> CompiledMap {
         neighbors: m.neighbors.clone().unwrap_or_default(),
         weather: m.weather,
         tint: m.tint.clone(),
+        buildings,
         region_at: {
             let mut o = vec![None; (width * height) as usize];
             for (y, row) in m.regions.iter().enumerate().take(height as usize) {

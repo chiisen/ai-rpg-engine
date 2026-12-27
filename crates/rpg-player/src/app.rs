@@ -3054,6 +3054,24 @@ impl App {
                 }
             }
         }
+        // 多格建築（issue #73）：底部對齊左下角那一列，跟角色一起依腳底排序
+        for b in &m.buildings {
+            let (bw, bh) = b.block.size();
+            let px = b.x as f32 * T - cam.x;
+            let bottom = (b.y + 1) as f32 * T - cam.y;
+            let (w, h) = (bw as f32 * T, bh as f32 * T);
+            if px > VW || px + w < 0.0 || bottom < 0.0 || bottom - h > VH {
+                continue;
+            }
+            tall.push(Drawable {
+                bottom,
+                sprite: assets.building(&b.block),
+                x: px,
+                w,
+                h,
+                kind: DrawKind::Plain,
+            });
+        }
         let t = self.time;
         // 實例
         for (i, inst) in m.instances.iter().enumerate() {

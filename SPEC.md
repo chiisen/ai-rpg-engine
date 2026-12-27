@@ -996,3 +996,11 @@ cargo test --workspace
 - 地圖上的內建 `tree`：單獨或兩棵並排畫大樹；成片的森林只在每 3 列、每 4 欄的格點放大樹，其餘依位置混用小樹與灌木（`rpg_schema::assets::tree_variant`，播放器與 `render_preview` 共用）。專案自己放了 `tree.png` 就不換。
 - `generate_map` 產生森林時會留幾塊空地。
 
+## 多格建築（issue #73）
+
+- 積木 `building`：`house`（民房）、`shop`（遮雨棚）、`inn`（招牌）、`tower`（石塔）、`wall`（城牆，拱門）；`width`、`height`（預設 3×3）、`door`（最下面一列第幾格，預設中間，-1 沒有門）、`wall`／`roof` 顏色。
+- 字母放在建築左下角，往上、往右佔格子；編譯時佔的格子換成不能走的 `__building` 圖塊，只有門那一格能走（門那格放 `door` 積木就能進室內地圖）。
+- 建築圖由 `rpg_schema::spritegen::render_building` 產生（每格 32 像素），和角色一起依腳底排序，走到房子後面會被擋住。
+- 驗證：建築超出地圖（`building_out_of_map`）、蓋到其他積木（`block_under_building`）、顏色格式。
+- `generate_map` 的村莊會放 1～2 間房子（門前保證走得到）。範例：新手村北邊有一間民房。
+

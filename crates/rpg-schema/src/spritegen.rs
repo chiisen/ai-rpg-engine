@@ -369,9 +369,254 @@ pub fn generated_rgba(
     tiles.get(name).map(render_tile)
 }
 
+/// 畫一棟建築（issue #73）：每格 32 像素，回傳 (RGBA, 寬, 高)。下面幾列是牆，上面是屋頂。
+pub fn render_building(b: &crate::model::BuildingBlock) -> (Vec<u8>, u32, u32) {
+    use crate::model::BuildingStyle as S;
+    let (gw, gh) = b.size();
+    let (w, h) = (gw * 32, gh * 32);
+    let (def_wall, def_roof) = match b.building {
+        S::House => ([0.88, 0.80, 0.64], [0.66, 0.24, 0.20]),
+        S::Shop => ([0.70, 0.50, 0.32], [0.22, 0.38, 0.64]),
+        S::Inn => ([0.90, 0.84, 0.70], [0.26, 0.50, 0.30]),
+        S::Tower => ([0.62, 0.62, 0.66], [0.36, 0.36, 0.44]),
+        S::Wall => ([0.60, 0.58, 0.56], [0.60, 0.58, 0.56]),
+    };
+    let wall = b.wall.as_deref().and_then(parse_color).unwrap_or(def_wall);
+    let roof = b.roof.as_deref().and_then(parse_color).unwrap_or(def_roof);
+    let stone = matches!(b.building, S::Tower | S::Wall);
+    // 牆幾列：城牆整面都是牆；其他依高度，至少一列
+    let wall_rows = if b.building == S::Wall {
+        gh
+    } else if gh >= 3 {
+        (gh + 1) / 2 - if gh % 2 == 1 { 1 } else { 0 }
+    } else {
+        1
+    }
+    .max(1);
+    let wall_top = h - wall_rows * 32;
+    let mut px = vec![0u8; (w * h * 4) as usize];
+    let ink = shade(wall, 0.35);
+    // 牆
+    for y in wall_top..h {
+        for x in 0..w {
+            let n = noise(x, y, 21) * 0.08 + 0.96;
+            let c = if stone {
+                let row = (y - wall_top) / 8;
+                let off = if row % 2 == 0 { 0 } else { 8 };
+                if (y - wall_top) % 8 == 7 || (x + off) % 16 == 15 {
+                    shade(wall, 0.72)
+                } else {
+                    shade(wall, n)
+                }
+            } else if b.building == S::Shop {
+                if x % 8 == 7 {
+                    shade(wall, 0.75)
+                } else {
+                    shade(wall, n)
+                }
+            } else {
+                // 灰泥牆加木頭框
+                let beam = x % 32 == 0 || x % 32 == 31 || y == wall_top || y == wall_top + 1;
+                if beam {
+                    [0.42, 0.28, 0.18]
+                } else {
+                    shade(wall, n)
+                }
+            };
+            put(&mut px, w, h, x, y, c);
+        }
+    }
+    // 牆底的陰影線
+    for x in 0..w {
+        put(&mut px, w, h, x, h - 1, shade(wall, 0.5));
+        put(&mut px, w, h, x, h - 2, shade(wall, 0.7));
+    }
+    // 屋頂（城牆是城垛）
+    if b.building == S::Wall {
+        for x in 0..w {
+            for y in 0..6 {
+                let gap = (x / 8) % 2 == 1;
+                if gap {
+                    // 城垛的缺口：透明
+                    let i = ((y * w + x) * 4) as usize;
+                    px[i + 3] = 0;
+                } else if y == 0 {
+                    put(&mut px, w, h, x, y, shade(wall, 1.15));
+                }
+            }
+        }
+    } else {
+        for y in 0..wall_top {
+            // 屋簷比牆稍微突出：用陰影帶表現
+            let t = y as f32 / wall_top.max(1) as f32;
+            for x in 0..w {
+                let row = y / 5;
+                let off = if row % 2 == 0 { 0 } else { 4 };
+                let mut c = if y % 5 == 4 {
+                    shade(roof, 0.65)
+                } else if (x + off) % 8 == 7 {
+                    shade(roof, 0.82)
+                } else {
+                    shade(roof, (noise(x, y, 33) * 0.08 + 0.92) * (1.12 - t * 0.2))
+                };
+                if y < 3 {
+                    c = shade(roof, 0.55); // 屋脊
+                }
+                if x < 2 || x >= w - 2 {
+                    c = shade(roof, 0.6);
+                }
+                put(&mut px, w, h, x, y, c);
+            }
+        }
+        // 屋簷投在牆上的影子
+        for y in wall_top..(wall_top + 4).min(h) {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                for k in 0..3 {
+                    px[i + k] = (px[i + k] as f32 * 0.7) as u8;
+                }
+            }
+        }
+    }
+    // 窗戶：牆的每一格（門以外）中間一扇
+    let door = b.door_x();
+    let bottom_row_top = h - 32;
+    if b.building != S::Wall {
+        for gx in 0..gw {
+            for wr in 0..wall_rows {
+                let top = h - (wr + 1) * 32;
+                if wr == 0 && Some(gx) == door {
+                    continue;
+                }
+                let (x0, y0) = (gx * 32 + 10, top + 9);
+                for y in y0..y0 + 12 {
+                    for x in x0..x0 + 12 {
+                        let edge = x == x0 || x == x0 + 11 || y == y0 || y == y0 + 11;
+                        let cross = x == x0 + 6 || y == y0 + 6;
+                        let c = if edge || cross {
+                            [0.36, 0.24, 0.16]
+                        } else {
+                            [0.55, 0.75, 0.95]
+                        };
+                        put(&mut px, w, h, x, y, c);
+                    }
+                }
+            }
+        }
+    }
+    // 門
+    if let Some(d) = door {
+        let (x0, y0) = (d * 32 + 7, bottom_row_top + 6);
+        for y in y0..h - 1 {
+            for x in x0..x0 + 18 {
+                let arch = b.building == S::Wall || b.building == S::Tower;
+                if arch {
+                    // 拱門：上緣圓弧、裡面是暗的通道
+                    let dx = x as f32 - (x0 as f32 + 8.5);
+                    let dy = y as f32 - (y0 as f32 + 9.0);
+                    if dy < 0.0 && dx * dx + dy * dy > 81.0 {
+                        continue;
+                    }
+                    put(&mut px, w, h, x, y, [0.12, 0.10, 0.10]);
+                } else {
+                    let frame = x == x0 || x == x0 + 17 || y == y0;
+                    let c = if frame {
+                        [0.30, 0.18, 0.10]
+                    } else if x % 4 == 0 {
+                        [0.42, 0.26, 0.14]
+                    } else {
+                        [0.56, 0.36, 0.20]
+                    };
+                    put(&mut px, w, h, x, y, c);
+                }
+            }
+        }
+        if !matches!(b.building, S::Wall | S::Tower) {
+            put(&mut px, w, h, x0 + 14, y0 + 13, [0.95, 0.85, 0.4]);
+        }
+        // 商店的遮雨棚、旅館的招牌
+        if b.building == S::Shop {
+            for y in bottom_row_top - 2..bottom_row_top + 5 {
+                for x in d * 32 + 1..d * 32 + 31 {
+                    let stripe = (x / 5) % 2 == 0;
+                    put(
+                        &mut px,
+                        w,
+                        h,
+                        x,
+                        y,
+                        if stripe {
+                            [0.85, 0.2, 0.2]
+                        } else {
+                            [0.95, 0.95, 0.92]
+                        },
+                    );
+                }
+            }
+        }
+        if b.building == S::Inn {
+            let sx = (d * 32 + 26).min(w - 9);
+            for y in bottom_row_top + 2..bottom_row_top + 12 {
+                for x in sx..sx + 8 {
+                    let edge = x == sx
+                        || x == sx + 7
+                        || y == bottom_row_top + 2
+                        || y == bottom_row_top + 11;
+                    put(
+                        &mut px,
+                        w,
+                        h,
+                        x,
+                        y,
+                        if edge {
+                            [0.30, 0.18, 0.10]
+                        } else {
+                            [0.85, 0.70, 0.30]
+                        },
+                    );
+                }
+            }
+        }
+    }
+    // 外框
+    for x in 0..w {
+        if px[((x) * 4 + 3) as usize] > 0 {
+            put(&mut px, w, h, x, 0, ink);
+        }
+    }
+    for y in 0..h {
+        put(&mut px, w, h, 0, y, ink);
+        put(&mut px, w, h, w - 1, y, ink);
+    }
+    (px, w as u32, h as u32)
+}
+
+fn put(px: &mut [u8], w: i32, h: i32, x: i32, y: i32, c: Rgb) {
+    if x < 0 || y < 0 || x >= w || y >= h {
+        return;
+    }
+    let i = ((y * w + x) * 4) as usize;
+    px[i] = (c[0].clamp(0.0, 1.0) * 255.0) as u8;
+    px[i + 1] = (c[1].clamp(0.0, 1.0) * 255.0) as u8;
+    px[i + 2] = (c[2].clamp(0.0, 1.0) * 255.0) as u8;
+    px[i + 3] = 255;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn buildings_have_the_right_size() {
+        for style in ["house", "shop", "inn", "tower", "wall"] {
+            let b: crate::model::BuildingBlock =
+                serde_json::from_str(&format!(r#"{{"building":"{style}","width":4,"height":3}}"#))
+                    .unwrap();
+            let (px, w, h) = render_building(&b);
+            assert_eq!((w, h), (128, 96), "{style}");
+            assert_eq!(px.len(), (w * h * 4) as usize);
+        }
+    }
 
     #[test]
     fn every_shape_and_pattern_draws_something() {

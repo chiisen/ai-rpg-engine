@@ -224,6 +224,30 @@ fn try_generate(o: &GenOptions, exits: &[Side], seed: u64) -> Option<Generated> 
                     break;
                 }
             }
+            // 房子（issue #73）：3×2，門在下面一列中間，門前要能走
+            let houses = if w * h >= 150 { 2 } else { 1 };
+            let mut placed = 0;
+            for _ in 0..40 {
+                if placed >= houses || w < 7 || h < 6 {
+                    break;
+                }
+                let (hx, hy) = (1 + r.below(w - 5), 2 + r.below(h - 4));
+                // 房子本身加四周一圈都要是空地，門前那格要能走
+                let free = (hy.saturating_sub(2)..=hy + 1).all(|y| {
+                    (hx.saturating_sub(1)..=hx + 3).all(|x| y < h && x < w && !reserved(x, y, &g))
+                });
+                let front = hy + 1 < h - 1 && walkable(g[hy + 1][hx + 1]);
+                if free && front {
+                    for y in hy - 1..=hy {
+                        for x in hx..hx + 3 {
+                            g[y][x] = b'h';
+                        }
+                    }
+                    g[hy][hx] = b'H';
+                    g[hy][hx + 1] = b'.';
+                    placed += 1;
+                }
+            }
             // 角落的樹
             for y in 1..h - 1 {
                 for x in 1..w - 1 {
@@ -346,9 +370,23 @@ fn try_generate(o: &GenOptions, exits: &[Side], seed: u64) -> Option<Generated> 
             _ => "grass",
         }
     };
+    if g.iter().flatten().any(|&c| c == b'H') {
+        legend.insert(
+            "H".into(),
+            LegendEntry::Block(Block::Building(crate::model::BuildingBlock {
+                building: crate::model::BuildingStyle::House,
+                width: Some(3),
+                height: Some(2),
+                door: None,
+                wall: None,
+                roof: None,
+                tile: None,
+            })),
+        );
+    }
     for row in &g {
         for &c in row {
-            if !c.is_ascii_digit() {
+            if !c.is_ascii_digit() && c != b'H' {
                 legend
                     .entry((c as char).to_string())
                     .or_insert_with(|| LegendEntry::Tile(tile_of(c).to_string()));

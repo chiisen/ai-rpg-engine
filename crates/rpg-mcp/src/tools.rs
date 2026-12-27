@@ -1126,6 +1126,10 @@ fn describe_block(b: &Block) -> String {
         Block::Sign(b) => format!("sign 「{}」", b.sign.replace('\n', " ")),
         Block::SavePoint(_) => "save_point".to_string(),
         Block::Vehicle(v) => format!("vehicle {}（{}）", v.vehicle, v.on_tiles().join("、")),
+        Block::Building(b) => {
+            let (w, h) = b.size();
+            format!("building {:?} {w}×{h}", b.building).to_lowercase()
+        }
     }
 }
 
