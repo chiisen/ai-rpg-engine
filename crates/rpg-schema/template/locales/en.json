@@ -90,5 +90,9 @@
   "好名字，{player}！": "Fine name, {player}!",
   "【引擎導覽】input_name 指令讓玩家取名：可以選建議名字、用字母表，或直接用鍵盤打字；input_number 用來輸入密碼或數量，存進變數。": "[Engine Tour] The input_name command lets the player pick a name from suggestions, the letter grid or the keyboard; input_number enters a code or amount into a variable.",
   "亞倫": "Aaron",
-  "莉莉": "Lily"
+  "莉莉": "Lily",
+  "試試計時器": "Try the timer",
+  "好，給你 15 秒，到處走走看吧。": "All right, you have 15 seconds. Walk around.",
+  "時間到！計時器可以用在限時逃脫、護送或小遊戲。": "Time's up! Timers suit timed escapes, escorts and minigames.",
+  "【引擎導覽】timer 指令開始倒數，畫面上方顯示剩下時間，時間到執行 on_end；把 action 設成 stop 可以中途停掉。戰鬥和選單時會暫停。": "[Engine Tour] The timer command starts a countdown shown at the top of the screen and runs on_end when it reaches zero; set action to stop to end it early. It pauses during battles and menus."
 }

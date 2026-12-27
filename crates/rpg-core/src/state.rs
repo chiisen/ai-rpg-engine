@@ -128,6 +128,17 @@ pub struct SaveState {
     /// 正在坐的載具 ID（v0.8.8）；坐著時載具跟著主角。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub riding: Option<String>,
+    /// 倒數中的計時器（issue #65）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timer: Option<TimerState>,
+}
+
+/// 計時器：剩下幾秒、時間到要執行的指令。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TimerState {
+    pub left: f32,
+    pub total: f32,
+    pub on_end: Vec<rpg_schema::model::Step>,
 }
 
 impl SaveState {

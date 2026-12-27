@@ -220,8 +220,23 @@ mod tests {
             },
         );
         assert_eq!(r.maps.percent, 100.0, "{:?}", r.maps.missing);
-        // 要條件成立才換的台詞（任務完成後、打贏練習戰之後）亂按不一定碰得到
-        assert!(r.dialogues.percent >= 70.0, "{:?}", r.dialogues.missing);
+        // 要條件成立才換的台詞（任務完成後的村長導覽、打贏練習戰之後）亂按不一定碰得到；
+        // 沒碰到的只能是這些，其他台詞都要碰到
+        let conditional = [
+            "dlg_captain_again",
+            "dlg_elder_idle",
+            "dlg_elder_name",
+            "dlg_elder_timer",
+            "dlg_elder_timeup",
+            "dlg_villager_thanks",
+        ];
+        let unexpected: Vec<_> = r
+            .dialogues
+            .missing
+            .iter()
+            .filter(|d| !conditional.contains(&d.as_str()))
+            .collect();
+        assert!(unexpected.is_empty(), "沒碰到的台詞：{unexpected:?}");
         assert!(
             r.one_time_objects.percent == 100.0,
             "{:?}",

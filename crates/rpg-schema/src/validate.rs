@@ -165,6 +165,7 @@ impl<'a> Validator<'a> {
                         calls(then, out);
                         calls(otherwise, out);
                     }
+                    Step::Timer { on_end, .. } => calls(on_end, out),
                     _ => {}
                 }
             }
@@ -915,6 +916,34 @@ impl<'a> Validator<'a> {
                     }
                     self.check_steps(then, &format!("{sp}.then"));
                     self.check_steps(otherwise, &format!("{sp}.else"));
+                }
+                Step::Timer {
+                    action,
+                    seconds,
+                    on_end,
+                } => {
+                    if *action == crate::model::TimerAction::Start {
+                        match seconds {
+                            None => self.err(
+                                "missing_field",
+                                format!("{sp}.seconds"),
+                                "timer start 要給 seconds（倒數幾秒）",
+                            ),
+                            Some(v) if !(*v > 0.0 && *v <= 86_400.0) => self.err(
+                                "invalid_value",
+                                format!("{sp}.seconds"),
+                                "seconds 要大於 0、最多 86400（一天）",
+                            ),
+                            _ => {}
+                        }
+                    } else if seconds.is_some() || !on_end.is_empty() {
+                        self.report.warn(Issue::new(
+                            "unused_field",
+                            &sp,
+                            "timer stop 不用 seconds 和 on_end，會被忽略",
+                        ));
+                    }
+                    self.check_steps(on_end, &format!("{sp}.on_end"));
                 }
                 Step::Sound { name } => {
                     let known = self.p.config.sounds.contains_key(name)

@@ -701,6 +701,16 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         digits: Option<u32>,
     },
+    /// 計時器（v0.10.0，issue #65）：start 開始倒數 seconds 秒，畫面上方顯示剩下時間，時間到執行 on_end；
+    /// stop 停掉（不執行 on_end）。同時只有一個計時器，再 start 會重來。戰鬥、選單中暫停。
+    Timer {
+        #[serde(default, skip_serializing_if = "TimerAction::is_start")]
+        action: TimerAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seconds: Option<f32>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        on_end: Vec<Step>,
+    },
     /// 執行共用事件（project.json 的 common_events）。
     Call {
         event: String,
@@ -713,6 +723,21 @@ pub enum Step {
         #[serde(default, rename = "else", skip_serializing_if = "Vec::is_empty")]
         otherwise: Vec<Step>,
     },
+}
+
+/// timer 的動作。
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TimerAction {
+    #[default]
+    Start,
+    Stop,
+}
+
+impl TimerAction {
+    fn is_start(&self) -> bool {
+        *self == TimerAction::Start
+    }
 }
 
 /// set_var 的運算。

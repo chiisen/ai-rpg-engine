@@ -2565,6 +2565,18 @@ impl App {
         };
         let u = &self.ui;
         let p = &e.state.player;
+        // 計時器（issue #65）：畫面上方中間，剩 10 秒變紅
+        if let Some(left) = e.timer_left() {
+            let secs = left.ceil() as u32;
+            let label = format!("{:02}:{:02}", secs / 60, secs % 60);
+            let col = if left <= 10.0 {
+                Color::new(1.0, 0.35, 0.3, 1.0)
+            } else {
+                INK
+            };
+            u.frame(VW / 2.0 - 40.0, 6.0, 80.0, 28.0);
+            u.text_center(&label, VW / 2.0, 11.0, 16.0, col);
+        }
         // 主角的 MP 與夥伴各佔一小列
         let extra: Vec<String> = std::iter::once(p)
             .filter(|p| p.max_mp > 0)

@@ -369,6 +369,7 @@ impl Engine {
             battles_won: 0,
             party: Vec::new(),
             riding: None,
+            timer: None,
         };
         let mut e = Engine {
             game,
@@ -602,6 +603,7 @@ impl Engine {
             t.ttl -= dt;
         }
         self.toasts.retain(|t| t.ttl > 0.0);
+        self.timer_tick(dt);
         // NPC 自主移動：只在自由探索、沒有排隊的指令時
         if !matches!(self.mode, Mode::Explore) || !self.queue.is_empty() {
             return;
@@ -623,6 +625,30 @@ impl Engine {
                 self.npc_move(&id);
             }
         }
+    }
+
+    /// 計時器倒數（issue #65）：探索和對話時才走，戰鬥、選單、商店時暫停。
+    /// 時間到時若正在對話，等回到探索再執行 on_end。
+    pub fn timer_tick(&mut self, dt: f32) {
+        let Some(t) = self.state.timer.as_mut() else {
+            return;
+        };
+        if t.left > 0.0 {
+            if !matches!(self.mode, Mode::Explore | Mode::Dialogue(_)) {
+                return;
+            }
+            t.left = (t.left - dt).max(0.0);
+        }
+        if t.left <= 0.0 && matches!(self.mode, Mode::Explore) && self.queue.is_empty() {
+            let t = self.state.timer.take().expect("timer");
+            self.sounds.push("error".into());
+            self.run_script(t.on_end);
+        }
+    }
+
+    /// 計時器剩下的秒數（沒有計時器時是 None）。
+    pub fn timer_left(&self) -> Option<f32> {
+        self.state.timer.as_ref().map(|t| t.left)
     }
 
     /// 讓目前地圖上所有會走動的 NPC 各走一步（測試用；播放器由 tick 依時間呼叫）。
@@ -1974,6 +2000,21 @@ impl Engine {
                     cursor: 0,
                 });
             }
+            Step::Timer {
+                action,
+                seconds,
+                on_end,
+            } => match action {
+                rpg_schema::model::TimerAction::Stop => self.state.timer = None,
+                rpg_schema::model::TimerAction::Start => {
+                    let total = seconds.unwrap_or(60.0).max(0.1);
+                    self.state.timer = Some(state::TimerState {
+                        left: total,
+                        total,
+                        on_end,
+                    });
+                }
+            },
             Step::Call { event } => {
                 if let Some(c) = self.game.project.config.common_events.get(&event) {
                     for st in c.steps.clone().into_iter().rev() {
