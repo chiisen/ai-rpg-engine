@@ -1,14 +1,19 @@
 name: Release
 
 # 手動觸發：Actions → Release → Run workflow，填版本（例如 v0.8.3）。
-# 編譯 Windows、Linux、macOS 與網頁版，打包成 zip，建立 GitHub Release（標籤同版本）。
-# macOS 版在 macOS 機器上編成通用執行檔（Apple 晶片與 Intel 都能跑，沒有簽章）。
+# 編譯 Windows、Linux 與網頁版，打包成 zip，建立 GitHub Release（標籤同版本）。
+# 勾選 macos 才另外在 macOS 機器上編通用執行檔（Apple 晶片與 Intel 都能跑，沒有簽章）；
+# GitHub 的 macOS 機器常排不到，所以預設不打。
 on:
   workflow_dispatch:
     inputs:
       version:
         description: 版本（例如 v0.8.3，要和 Cargo.toml 的版本一樣）
         required: true
+      macos:
+        description: 也打包 macOS 版（要等 GitHub 的 macOS 機器，常排不到，預設不打）
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -16,6 +21,7 @@ permissions:
 jobs:
   macos:
     name: 編譯 macOS 版
+    if: ${{ inputs.macos }}
     runs-on: macos-latest
     # GitHub 的 macOS 機器有時排不到；最多等 40 分鐘，排不到就先發其他平台
     timeout-minutes: 40
