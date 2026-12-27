@@ -360,6 +360,7 @@ fn try_generate(o: &GenOptions, exits: &[Side], seed: u64) -> Option<Generated> 
             neighbors: None,
             weather: None,
             tint: None,
+            overlay: Vec::new(),
         },
         seed,
         exits: exit_cells,

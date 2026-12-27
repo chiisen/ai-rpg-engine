@@ -2746,6 +2746,29 @@ impl App {
                 }
             }
         }
+        // 上層（issue #50）：屋頂、樹冠、橋畫在角色上面
+        if m.overlay.iter().any(Option::is_some) {
+            for y in 0..m.height {
+                for x in 0..m.width {
+                    let Some(name) = &m.overlay[m.index(x, y)] else {
+                        continue;
+                    };
+                    let px = x as f32 * T - cam.x;
+                    let py = y as f32 * T - cam.y;
+                    if px < -2.0 * T || py < -T || px > VW + T || py > VH + 2.0 * T {
+                        continue;
+                    }
+                    let sprite = tiles.get(name).map(|t| t.sprite.as_str()).unwrap_or(name);
+                    let spr = assets.get(sprite);
+                    let (w, h) = match &spr {
+                        Sprite::Texture(_, size) => (*size / assets.tile_px(*size) * T).into(),
+                        _ => (T, T),
+                    };
+                    self.ui
+                        .sprite(&spr, px + (T - w) / 2.0, py + T - h, w, h, WHITE);
+                }
+            }
+        }
     }
 
     fn draw_hud(&mut self) {

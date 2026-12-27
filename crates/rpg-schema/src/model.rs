@@ -982,6 +982,10 @@ pub struct MapDef {
     /// 地圖色調：dusk、night、sepia、dark 或 #RRGGBBAA（例如洞窟變暗）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tint: Option<String>,
+    /// 上層（v0.10.0，issue #50）：和 grid 一樣大小的 ASCII，畫在角色上面（屋頂、樹冠、橋）。
+    /// 字母照用 legend（只能對到圖塊），「.」或空白是沒有東西；上層不影響通行。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overlay: Vec<String>,
 }
 
 /// 地圖四個邊各自相鄰的地圖 ID。從東邊走出去，會出現在東鄰地圖西緣的同一列。

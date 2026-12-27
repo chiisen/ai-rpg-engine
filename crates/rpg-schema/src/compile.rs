@@ -62,6 +62,8 @@ pub struct CompiledMap {
     pub neighbors: Neighbors,
     pub weather: Option<crate::model::WeatherKind>,
     pub tint: Option<String>,
+    /// 上層圖塊（每格一個，沒有是 None），畫在角色上面。
+    pub overlay: Vec<Option<String>>,
 }
 
 impl CompiledMap {
@@ -235,5 +237,19 @@ fn compile_map(m: &MapDef) -> CompiledMap {
         neighbors: m.neighbors.clone().unwrap_or_default(),
         weather: m.weather,
         tint: m.tint.clone(),
+        overlay: {
+            let mut o = vec![None; (width * height) as usize];
+            for (y, row) in m.overlay.iter().enumerate().take(height as usize) {
+                for (x, ch) in row.chars().enumerate().take(width as usize) {
+                    if ch == '.' || ch == ' ' {
+                        continue;
+                    }
+                    if let Some(LegendEntry::Tile(t)) = m.legend.get(&ch.to_string()) {
+                        o[y * width as usize + x] = Some(t.clone());
+                    }
+                }
+            }
+            o
+        },
     }
 }

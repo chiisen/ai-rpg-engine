@@ -333,6 +333,51 @@ impl<'a> Validator<'a> {
     fn check_map(&mut self, mid: &str) {
         let m = &self.p.maps[mid];
         let base = format!("maps/{mid}");
+        if !m.overlay.is_empty() {
+            let op = format!("{base}.overlay");
+            if m.overlay.len() != m.grid.len() {
+                self.err(
+                    "invalid_value",
+                    op.clone(),
+                    format!(
+                        "overlay 要和 grid 一樣 {} 列，現在 {} 列",
+                        m.grid.len(),
+                        m.overlay.len()
+                    ),
+                );
+            }
+            let width = m.grid.first().map(|r| r.chars().count()).unwrap_or(0);
+            for (y, row) in m.overlay.iter().enumerate() {
+                if row.chars().count() != width {
+                    self.err(
+                        "invalid_value",
+                        format!("{op}[{y}]"),
+                        format!("每列要 {width} 個字，這列 {} 個", row.chars().count()),
+                    );
+                }
+                for ch in row.chars() {
+                    if ch == '.' || ch == ' ' {
+                        continue;
+                    }
+                    match m.legend.get(&ch.to_string()) {
+                        Some(crate::model::LegendEntry::Tile(t)) => {
+                            let t = t.clone();
+                            self.check_tile(&t, &format!("{op}[{y}]"));
+                        }
+                        Some(_) => self.err(
+                            "invalid_value",
+                            format!("{op}[{y}]"),
+                            format!("上層的 {ch} 對到積木；上層只能放圖塊"),
+                        ),
+                        None => self.err(
+                            "unknown_reference",
+                            format!("{op}[{y}]"),
+                            format!("上層的 {ch} 不在 legend 裡（沒東西用 . ）"),
+                        ),
+                    }
+                }
+            }
+        }
         if let Some(t) = &m.tint {
             if crate::model::parse_tint(t).is_none() {
                 self.err(

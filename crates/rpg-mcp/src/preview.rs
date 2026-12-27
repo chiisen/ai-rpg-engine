@@ -475,6 +475,26 @@ pub fn render_map(
     for (bottom, x, sp) in &tall {
         imageops::overlay(&mut img, sp, *x, bottom - sp.height() as i64);
     }
+    // 上層（issue #50）：屋頂、樹冠畫在最上面
+    for y in 0..m.height {
+        for x in 0..m.width {
+            if let Some(name) = &m.overlay[m.index(x, y)] {
+                let sprite = game
+                    .tiles
+                    .get(name)
+                    .map(|t| t.sprite.clone())
+                    .unwrap_or_else(|| name.clone());
+                let sp = ld.get(&sprite);
+                let (px, py) = at(x, y);
+                imageops::overlay(
+                    &mut img,
+                    &sp,
+                    px + (T as i64 - sp.width() as i64) / 2,
+                    py + T as i64 - sp.height() as i64,
+                );
+            }
+        }
+    }
     // 出生點
     if opt.markers && !m.spawns.is_empty() {
         for (x, y) in m.spawns.values() {
