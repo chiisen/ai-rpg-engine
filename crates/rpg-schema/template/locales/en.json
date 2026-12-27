@@ -84,5 +84,11 @@
   "衛兵隊長：「打贏三場了，這瓶魔力水送你。」": "Guard Captain: \"Three wins! Take this Ether.\"",
   "【引擎導覽】我會在附近走來走去：NPC 加上 movement（random 隨機走、patrol 照路線巡邏）就會自己動，說話時會轉向你。": "[Engine Tour] I wander around here: give an NPC movement (random to wander, patrol to follow a route) and it moves on its own, turning to face you when you talk.",
   "要不要跟{color:green}史萊姆{/color}和{color:red}食人花{/color}練習一場？{wait:0.4}打贏三場送你{icon:ether}{color:blue}魔力水{/color}。": "Want a practice match against a {color:green}slime{/color} and a {color:red}man-eating flower{/color}?{wait:0.4} Win three and I'll give you an {icon:ether}{color:blue}Ether{/color}.",
-  "【引擎導覽】對話文字可以加控制碼：大括號裡寫 color:red 換{color:red}顏色{/color}、icon:道具ID 插入圖示、wait:0.5 停頓、speed:fast 換速度，顏色用斜線 /color 結束。": "[Engine Tour] Dialogue text can use control codes in curly braces: color:red changes the {color:red}color{/color}, icon:itemID adds an icon, wait:0.5 pauses, speed:fast changes speed, and /color ends a color."
+  "【引擎導覽】對話文字可以加控制碼：大括號裡寫 color:red 換{color:red}顏色{/color}、icon:道具ID 插入圖示、wait:0.5 停頓、speed:fast 換速度，顏色用斜線 /color 結束。": "[Engine Tour] Dialogue text can use control codes in curly braces: color:red changes the {color:red}color{/color}, icon:itemID adds an icon, wait:0.5 pauses, speed:fast changes speed, and /color ends a color.",
+  "想換個名字": "I'd like a new name",
+  "沒事": "Nothing",
+  "好名字，{player}！": "Fine name, {player}!",
+  "【引擎導覽】input_name 指令讓玩家取名：可以選建議名字、用字母表，或直接用鍵盤打字；input_number 用來輸入密碼或數量，存進變數。": "[Engine Tour] The input_name command lets the player pick a name from suggestions, the letter grid or the keyboard; input_number enters a code or amount into a variable.",
+  "亞倫": "Aaron",
+  "莉莉": "Lily"
 }

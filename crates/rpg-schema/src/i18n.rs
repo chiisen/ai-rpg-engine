@@ -137,6 +137,13 @@ pub const ENGINE_EN: &[(&str, &str)] = &[
     ("{}使用了{}，{}解除了。", "{} used {}. Cured {}."),
     ("{}使用了{}，回復 {}，{}解除了。", "{} used {}. Restored {}, cured {}."),
     ("{}使用了{}。", "{} used {}."),
+    // 輸入名字與數字（v0.10.0，issue #59）
+    ("請輸入名字", "Enter a name"),
+    ("最多 {} 個字　鍵盤可以直接打字，Backspace 刪字", "Up to {} characters. Type on the keyboard; Backspace deletes."),
+    ("刪除", "Delete"),
+    ("確定", "OK"),
+    ("請輸入數字", "Enter a number"),
+    ("↑↓ 改數字　←→ 換位　Enter 確定　Esc 取消", "Up/Down: change digit  Left/Right: move  Enter: OK  Esc: cancel"),
     // 變數與共用事件（v0.10.0，issue #45、#46）
     ("指令太多，可能有無限迴圈，已停止。", "Too many commands; this may be an endless loop, so it was stopped."),
     // 戰術格子戰鬥（v0.9.0，issue #43）

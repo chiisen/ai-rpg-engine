@@ -155,6 +155,64 @@ pub enum Mode {
     Menu(MenuState),
     Message(MessageView),
     Shop(ShopView),
+    /// 輸入名字（issue #59）。
+    NameInput(NameInput),
+    /// 輸入數字（issue #59）。
+    NumberInput(NumberInput),
+}
+
+/// 名字輸入畫面：選項依序是建議名字、字母與數字、刪除、確定。
+#[derive(Debug, Clone, PartialEq)]
+pub struct NameInput {
+    /// player 或夥伴 ID。
+    pub who: String,
+    pub text: String,
+    pub max: usize,
+    pub suggestions: Vec<String>,
+    pub cursor: usize,
+}
+
+/// 字母表（一列 NAME_COLS 個）。
+pub const NAME_CHARS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+pub const NAME_COLS: usize = 13;
+
+/// 名字輸入畫面的一個選項。
+#[derive(Debug, Clone, PartialEq)]
+pub enum NameKey {
+    Suggest(String),
+    Char(char),
+    Delete,
+    Done,
+}
+
+impl NameInput {
+    /// 依序列出所有選項。
+    pub fn keys(&self) -> Vec<NameKey> {
+        let mut v: Vec<NameKey> = self
+            .suggestions
+            .iter()
+            .cloned()
+            .map(NameKey::Suggest)
+            .collect();
+        v.extend(NAME_CHARS.chars().map(NameKey::Char));
+        v.push(NameKey::Delete);
+        v.push(NameKey::Done);
+        v
+    }
+}
+
+/// 數字輸入畫面。
+#[derive(Debug, Clone, PartialEq)]
+pub struct NumberInput {
+    pub var: String,
+    pub digits: Vec<u8>,
+    pub cursor: usize,
+}
+
+impl NumberInput {
+    pub fn value(&self) -> i64 {
+        self.digits.iter().fold(0i64, |a, d| a * 10 + *d as i64)
+    }
 }
 
 /// 佇列裡的動作：一般指令或引擎內部動作。
@@ -987,6 +1045,8 @@ impl Engine {
             Mode::Menu(_) => self.menu_input(input),
             Mode::Message(_) => self.message_input(input),
             Mode::Shop(_) => self.shop_input(input),
+            Mode::NameInput(_) => self.name_input(input),
+            Mode::NumberInput(_) => self.number_input(input),
         }
         self.pump();
         // 進到新地圖：播放這張地圖的過場（過場裡又換地圖就再檢查，最多 4 次）
@@ -1038,6 +1098,8 @@ impl Engine {
                 0,
                 0,
             ),
+            Mode::NameInput(v) => (6, v.cursor, v.text.chars().count(), 0),
+            Mode::NumberInput(v) => (7, v.cursor, v.value() as usize, 0),
         };
         Snap {
             kind,
@@ -1875,6 +1937,43 @@ impl Engine {
                 };
                 self.state.flags.insert(var, FlagValue::Int(v));
             }
+            Step::InputName {
+                who,
+                max,
+                suggestions,
+            } => {
+                let text = if who == "player" {
+                    self.state.player.name.clone()
+                } else {
+                    match self.state.party.iter().find(|m| m.id == who) {
+                        Some(m) => m.stats.name.clone(),
+                        None => return,
+                    }
+                };
+                let max = max.unwrap_or(8).clamp(1, 16) as usize;
+                let n = suggestions.len();
+                self.mode = Mode::NameInput(NameInput {
+                    who,
+                    text: text.chars().take(max).collect(),
+                    max,
+                    suggestions,
+                    // 游標預設在「確定」：不想改名直接按確認
+                    cursor: n + NAME_CHARS.chars().count() + 1,
+                });
+            }
+            Step::InputNumber { var, digits } => {
+                let n = digits.unwrap_or(4).clamp(1, 8) as usize;
+                let cur = self.var(&var).clamp(0, 10i64.pow(n as u32) - 1);
+                let digits = (0..n)
+                    .rev()
+                    .map(|i| ((cur / 10i64.pow(i as u32)) % 10) as u8)
+                    .collect();
+                self.mode = Mode::NumberInput(NumberInput {
+                    var,
+                    digits,
+                    cursor: 0,
+                });
+            }
             Step::Call { event } => {
                 if let Some(c) = self.game.project.config.common_events.get(&event) {
                     for st in c.steps.clone().into_iter().rev() {
@@ -2626,6 +2725,116 @@ impl Engine {
     }
 
     // ───────────────────────── 戰鬥（細節在 battle.rs） ─────────────────────────
+
+    /// 名字輸入：方向鍵在字母表上移動，確認選字；取消等於刪一個字，沒字可刪就用目前的名字結束。
+    fn name_input(&mut self, input: Input) {
+        let Mode::NameInput(mut v) = std::mem::replace(&mut self.mode, Mode::Explore) else {
+            return;
+        };
+        let keys = v.keys();
+        let n = keys.len();
+        let ns = v.suggestions.len();
+        match input {
+            Input::Left => v.cursor = (v.cursor + n - 1) % n,
+            Input::Right => v.cursor = (v.cursor + 1) % n,
+            Input::Up | Input::Down => {
+                // 建議名字一列；字母表每列 NAME_COLS 個；最後一列是刪除、確定
+                let row_of = |i: usize| -> isize {
+                    if i < ns {
+                        -1
+                    } else {
+                        ((i - ns) / NAME_COLS) as isize
+                    }
+                };
+                let cur_row = row_of(v.cursor);
+                let col = if v.cursor < ns {
+                    0
+                } else {
+                    (v.cursor - ns) % NAME_COLS
+                };
+                let rows = (n - ns).div_ceil(NAME_COLS) as isize;
+                let mut r = cur_row + if input == Input::Up { -1 } else { 1 };
+                let first = if ns > 0 { -1 } else { 0 };
+                if r < first {
+                    r = rows - 1;
+                } else if r >= rows {
+                    r = first;
+                }
+                v.cursor = if r == -1 {
+                    0
+                } else {
+                    (ns + r as usize * NAME_COLS + col).min(n - 1)
+                };
+            }
+            Input::Confirm => match &keys[v.cursor] {
+                NameKey::Suggest(s) => v.text = s.chars().take(v.max).collect(),
+                NameKey::Char(c) => {
+                    if v.text.chars().count() < v.max {
+                        v.text.push(*c);
+                    }
+                }
+                NameKey::Delete => {
+                    v.text.pop();
+                }
+                NameKey::Done => return self.finish_name(v),
+            },
+            Input::Cancel => {
+                if v.text.pop().is_none() {
+                    return self.finish_name(v);
+                }
+            }
+        }
+        self.mode = Mode::NameInput(v);
+    }
+
+    /// 播放器用：鍵盤直接打字（只收字母與數字以外的可見字元也行）。
+    pub fn name_input_type(&mut self, c: char) {
+        if let Mode::NameInput(v) = &mut self.mode {
+            if !c.is_control() && v.text.chars().count() < v.max {
+                v.text.push(c);
+            }
+        }
+    }
+
+    /// 播放器用：退格刪字。
+    pub fn name_input_backspace(&mut self) {
+        if let Mode::NameInput(v) = &mut self.mode {
+            v.text.pop();
+        }
+    }
+
+    fn finish_name(&mut self, v: NameInput) {
+        let name = v.text.trim().to_string();
+        if !name.is_empty() {
+            if v.who == "player" {
+                self.state.player.name = name;
+            } else if let Some(m) = self.state.party.iter_mut().find(|m| m.id == v.who) {
+                m.stats.name = name;
+            }
+        }
+        self.mode = Mode::Explore;
+    }
+
+    /// 數字輸入：上下改數字、左右換位，確認存進變數；取消不改變數直接結束。
+    fn number_input(&mut self, input: Input) {
+        let Mode::NumberInput(mut v) = std::mem::replace(&mut self.mode, Mode::Explore) else {
+            return;
+        };
+        let n = v.digits.len();
+        match input {
+            Input::Left => v.cursor = (v.cursor + n - 1) % n,
+            Input::Right => v.cursor = (v.cursor + 1) % n,
+            Input::Up => v.digits[v.cursor] = (v.digits[v.cursor] + 1) % 10,
+            Input::Down => v.digits[v.cursor] = (v.digits[v.cursor] + 9) % 10,
+            Input::Confirm => {
+                let val = v.value();
+                self.state.flags.insert(v.var, FlagValue::Int(val));
+                return;
+            }
+            Input::Cancel => return,
+        }
+        self.mode = Mode::NumberInput(v);
+    }
 
     /// 用遇敵組合 ID 開戰（測試與指令 battle 用）。
     pub fn start_battle(&mut self, encounter: &str) {

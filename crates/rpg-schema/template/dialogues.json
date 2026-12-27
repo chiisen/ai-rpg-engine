@@ -4,6 +4,28 @@
     "lines": [
       "托你的福，村子恢復平靜了。",
       "有空常回來坐坐。"
+    ],
+    "choices": [
+      {
+        "label": "想換個名字",
+        "do": [
+          {
+            "cmd": "input_name",
+            "suggestions": [
+              "勇者",
+              "亞倫",
+              "莉莉"
+            ]
+          },
+          {
+            "cmd": "say",
+            "dialogue": "dlg_elder_name"
+          }
+        ]
+      },
+      {
+        "label": "沒事"
+      }
     ]
   },
   "dlg_q_slime_offer": {
@@ -144,6 +166,13 @@
       {
         "label": "下次吧"
       }
+    ]
+  },
+  "dlg_elder_name": {
+    "speaker": "村長",
+    "lines": [
+      "好名字，{player}！",
+      "【引擎導覽】input_name 指令讓玩家取名：可以選建議名字、用字母表，或直接用鍵盤打字；input_number 用來輸入密碼或數量，存進變數。"
     ]
   }
 }

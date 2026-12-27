@@ -69,6 +69,8 @@ pub fn mode_name(m: &Mode) -> &'static str {
         Mode::Menu(_) => "menu",
         Mode::Message(_) => "message",
         Mode::Shop(_) => "shop",
+        Mode::NameInput(_) => "name_input",
+        Mode::NumberInput(_) => "number_input",
     }
 }
 

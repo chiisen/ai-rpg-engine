@@ -1385,6 +1385,38 @@ impl App {
             .filter(|i| key_pressed(KEYS[*i]) || self.pad.pressed(*i))
             .map(|i| PAD_INPUTS[i])
             .collect();
+        // 輸入名字（issue #59）：鍵盤直接打字，只留方向鍵、Enter、Esc 當指令
+        let typed: Vec<char> = std::iter::from_fn(get_char_pressed).collect();
+        if let Some(e) = self.engine.as_mut() {
+            if matches!(e.mode, Mode::NameInput(_)) {
+                pressed = [
+                    (KeyCode::Up, Input::Up),
+                    (KeyCode::Down, Input::Down),
+                    (KeyCode::Left, Input::Left),
+                    (KeyCode::Right, Input::Right),
+                    (KeyCode::Enter, Input::Confirm),
+                    (KeyCode::KpEnter, Input::Confirm),
+                    (KeyCode::Escape, Input::Cancel),
+                ]
+                .iter()
+                .filter(|(k, _)| is_key_pressed(*k))
+                .map(|(_, i)| *i)
+                .collect();
+                for (i, held) in self.pad.held.iter().enumerate() {
+                    if *held && self.pad.pressed(i) && !pressed.contains(&PAD_INPUTS[i]) {
+                        pressed.push(PAD_INPUTS[i]);
+                    }
+                }
+                for c in typed {
+                    if !c.is_control() {
+                        e.name_input_type(c);
+                    }
+                }
+                if is_key_pressed(KeyCode::Backspace) {
+                    e.name_input_backspace();
+                }
+            }
+        }
         // 自動遊玩（效能與長時間測試用）：用固定種子產生輸入
         let mut auto_held: Option<usize> = None;
         if let Some(a) = &mut self.autoplay {
@@ -1964,6 +1996,7 @@ impl App {
                         self.draw_message();
                         self.draw_shop();
                         self.draw_menu();
+                        self.draw_inputs();
                     }
                     self.draw_toasts();
                 }
@@ -2858,6 +2891,127 @@ impl App {
         }
         if let Some(c) = &v.confirm {
             self.draw_confirm(c);
+        }
+    }
+
+    /// 輸入名字與數字的畫面（issue #59）。
+    fn draw_inputs(&self) {
+        let Some(e) = &self.engine else {
+            return;
+        };
+        let u = &self.ui;
+        match &e.mode {
+            Mode::NameInput(v) => {
+                let (x, y, w, h) = (60.0, 40.0, VW - 120.0, 280.0);
+                u.frame(x, y, w, h);
+                u.text("請輸入名字", x + 20.0, y + 12.0, 15.0, DIM);
+                // 目前的名字與底線
+                let shown = format!(
+                    "{}{}",
+                    v.text,
+                    if (self.time * 2.0).sin() > 0.0 {
+                        "_"
+                    } else {
+                        " "
+                    }
+                );
+                u.text_raw(&shown, x + 20.0, y + 34.0, 22.0, GOLD);
+                u.text(
+                    &format!("最多 {} 個字　鍵盤可以直接打字，Backspace 刪字", v.max),
+                    x + 20.0,
+                    y + 64.0,
+                    11.0,
+                    DIM,
+                );
+                let keys = v.keys();
+                let ns = v.suggestions.len();
+                let mut sx = x + 20.0;
+                for (i, k) in keys.iter().enumerate() {
+                    let sel = i == v.cursor;
+                    let col = if sel { GOLD } else { INK };
+                    match k {
+                        rpg_core::NameKey::Suggest(name) => {
+                            let tw = u.measure_raw(name, 14.0);
+                            if sel {
+                                u.cursor(sx - 2.0, y + 84.0, 12.0);
+                            }
+                            u.text_raw(name, sx + 12.0, y + 84.0, 14.0, col);
+                            sx += tw + 30.0;
+                        }
+                        rpg_core::NameKey::Char(c) => {
+                            let j = i - ns;
+                            let (gx, gy) = (
+                                x + 24.0 + (j % rpg_core::NAME_COLS) as f32 * 30.0,
+                                y + 110.0 + (j / rpg_core::NAME_COLS) as f32 * 26.0,
+                            );
+                            if sel {
+                                u.rect(
+                                    gx - 4.0,
+                                    gy - 2.0,
+                                    22.0,
+                                    22.0,
+                                    Color::new(1.0, 0.85, 0.3, 0.3),
+                                );
+                            }
+                            u.text_raw(&c.to_string(), gx, gy, 16.0, col);
+                        }
+                        rpg_core::NameKey::Delete | rpg_core::NameKey::Done => {
+                            let label = if matches!(k, rpg_core::NameKey::Delete) {
+                                "刪除"
+                            } else {
+                                "確定"
+                            };
+                            let bx = if matches!(k, rpg_core::NameKey::Delete) {
+                                x + w - 170.0
+                            } else {
+                                x + w - 90.0
+                            };
+                            let by = y + h - 36.0;
+                            if sel {
+                                u.cursor(bx - 4.0, by, 14.0);
+                            }
+                            u.text(label, bx + 14.0, by, 16.0, col);
+                        }
+                    }
+                }
+            }
+            Mode::NumberInput(v) => {
+                let n = v.digits.len() as f32;
+                let w = 60.0 + n * 34.0;
+                let (x, y) = ((VW - w) / 2.0, 120.0);
+                u.frame(x, y, w, 110.0);
+                u.text_center("請輸入數字", VW / 2.0, y + 10.0, 14.0, DIM);
+                for (i, d) in v.digits.iter().enumerate() {
+                    let dx = x + 30.0 + i as f32 * 34.0;
+                    let sel = i == v.cursor;
+                    if sel {
+                        u.rect(
+                            dx - 4.0,
+                            y + 38.0,
+                            28.0,
+                            34.0,
+                            Color::new(1.0, 0.85, 0.3, 0.3),
+                        );
+                        u.text_raw("+", dx + 6.0, y + 24.0, 12.0, GOLD);
+                        u.text_raw("-", dx + 7.0, y + 72.0, 12.0, GOLD);
+                    }
+                    u.text_raw(
+                        &d.to_string(),
+                        dx + 2.0,
+                        y + 40.0,
+                        26.0,
+                        if sel { GOLD } else { INK },
+                    );
+                }
+                u.text_center(
+                    "↑↓ 改數字　←→ 換位　Enter 確定　Esc 取消",
+                    VW / 2.0,
+                    y + 90.0,
+                    11.0,
+                    DIM,
+                );
+            }
+            _ => {}
         }
     }
 

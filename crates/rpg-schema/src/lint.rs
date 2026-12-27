@@ -22,7 +22,10 @@ fn flags(v: &Value, path: &str, set: &mut BTreeSet<String>, read: &mut Vec<(Stri
     match v {
         Value::Object(o) => {
             let cmd = o.get("cmd").and_then(Value::as_str);
-            let is_set = matches!(cmd, Some("set_flag") | Some("set_var"));
+            let is_set = matches!(
+                cmd,
+                Some("set_flag") | Some("set_var") | Some("input_number")
+            );
             for (k, x) in o {
                 let here = format!("{path}.{k}");
                 if let Value::String(s) = x {

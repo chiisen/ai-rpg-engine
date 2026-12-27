@@ -220,8 +220,8 @@ mod tests {
             },
         );
         assert_eq!(r.maps.percent, 100.0, "{:?}", r.maps.missing);
-        // 要條件成立才換的台詞（例如打贏練習戰之後）亂按不一定碰得到
-        assert!(r.dialogues.percent >= 75.0, "{:?}", r.dialogues.missing);
+        // 要條件成立才換的台詞（任務完成後、打贏練習戰之後）亂按不一定碰得到
+        assert!(r.dialogues.percent >= 70.0, "{:?}", r.dialogues.missing);
         assert!(
             r.one_time_objects.percent == 100.0,
             "{:?}",

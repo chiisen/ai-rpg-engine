@@ -683,6 +683,24 @@ pub enum Step {
         op: VarOp,
         value: i64,
     },
+    /// 輸入名字（v0.10.0，issue #59）：玩家替主角（who: player，預設）或夥伴取名。
+    /// 畫面上有字母表可選，也能直接用鍵盤打字；suggestions 是可以一鍵選的建議名字（中文名字放這裡）。
+    InputName {
+        #[serde(default = "default_player", skip_serializing_if = "is_player")]
+        who: String,
+        /// 最多幾個字，預設 8。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<u32>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        suggestions: Vec<String>,
+    },
+    /// 輸入數字：上下鍵改這一位、左右鍵換位，確定後存進變數 var（密碼、數量）。
+    InputNumber {
+        var: String,
+        /// 幾位數，預設 4（1～8）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        digits: Option<u32>,
+    },
     /// 執行共用事件（project.json 的 common_events）。
     Call {
         event: String,

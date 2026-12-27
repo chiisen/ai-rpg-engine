@@ -842,6 +842,50 @@ impl<'a> Validator<'a> {
                         self.err("invalid_value", sp, "flag 不能是空字串");
                     }
                 }
+                Step::InputName {
+                    who,
+                    max,
+                    suggestions,
+                } => {
+                    if who != "player" && !self.p.config.companions.contains_key(who) {
+                        self.missing(
+                            "夥伴",
+                            who,
+                            &format!("{sp}.who"),
+                            self.p.config.companions.keys().map(String::as_str),
+                        );
+                    }
+                    let m = max.unwrap_or(8);
+                    if !(1..=16).contains(&m) {
+                        self.err(
+                            "invalid_value",
+                            format!("{sp}.max"),
+                            "max 要在 1 到 16 之間",
+                        );
+                    }
+                    if suggestions
+                        .iter()
+                        .any(|s| s.trim().is_empty() || s.chars().count() > m as usize)
+                    {
+                        self.err(
+                            "invalid_value",
+                            format!("{sp}.suggestions"),
+                            format!("建議名字不能是空的，也不能超過 max（{m} 個字）"),
+                        );
+                    }
+                }
+                Step::InputNumber { var, digits } => {
+                    if var.is_empty() {
+                        self.err("invalid_value", sp.clone(), "var 不能是空字串");
+                    }
+                    if !(1..=8).contains(&digits.unwrap_or(4)) {
+                        self.err(
+                            "invalid_value",
+                            format!("{sp}.digits"),
+                            "digits 要在 1 到 8 之間",
+                        );
+                    }
+                }
                 Step::Call { event } => {
                     if !self.p.config.common_events.contains_key(event) {
                         self.missing(

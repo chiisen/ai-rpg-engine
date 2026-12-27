@@ -264,6 +264,9 @@ fn goal_reached(e: &Engine, g: &Goal, visited: &BTreeSet<String>) -> bool {
 impl Bot {
     fn decide(&mut self, e: &mut Engine) -> Option<Input> {
         match &e.mode {
+            // 名字輸入：用目前的名字（取消到底）；數字輸入：直接確定
+            Mode::NameInput(_) => Some(Input::Cancel),
+            Mode::NumberInput(_) => Some(Input::Confirm),
             Mode::Dialogue(v) => {
                 if e.dialogue_showing_choices() {
                     let want = v
