@@ -47,6 +47,10 @@ struct Ui {
     scale: f32,
     ox: f32,
     oy: f32,
+    /// 直式畫面（手機直拿）：遊戲貼在上方，下方空白放觸控按鍵。
+    portrait: bool,
+    /// 直式時遊戲畫面下方的空白高度（邏輯座標）。
+    below: f32,
     /// 介面圖（面板、游標、血條）。
     skin: crate::assets::Skin,
     /// 秒數，給游標晃動等小動畫用。
@@ -149,7 +153,17 @@ impl Ui {
         let (sw, sh) = (screen_width(), screen_height());
         self.scale = (sw / VW).min(sh / VH);
         self.ox = (sw - VW * self.scale) / 2.0;
-        self.oy = (sh - VH * self.scale) / 2.0;
+        // 直式畫面：遊戲往上靠，下方留給觸控按鍵（不擋住遊戲）
+        let spare = (sh - VH * self.scale) / self.scale;
+        self.portrait = spare > 160.0;
+        if self.portrait {
+            let top = (spare * 0.12).min(48.0);
+            self.oy = top * self.scale;
+            self.below = spare - top;
+        } else {
+            self.oy = (sh - VH * self.scale) / 2.0;
+            self.below = 0.0;
+        }
         self.glyphs.begin_frame(self.px(16.0));
     }
     fn sx(&self, x: f32) -> f32 {
@@ -590,8 +604,23 @@ const PAD_INPUTS: [Input; 6] = [
 ];
 
 impl Pad {
-    fn buttons() -> [(f32, f32, f32); 6] {
+    fn buttons(ui: &Ui) -> [(f32, f32, f32); 6] {
         // (x, y, 半徑)
+        if ui.portrait {
+            // 直式：放在遊戲畫面下方的空白，按鍵放大
+            let cy = VH + ui.below * 0.45;
+            let r = (ui.below * 0.07).clamp(30.0, 46.0);
+            let d = r * 2.1;
+            let lx = 30.0 + r + d;
+            return [
+                (lx, cy - d, r),
+                (lx, cy + d, r),
+                (lx - d, cy, r),
+                (lx + d, cy, r),
+                (VW - 40.0 - r * 1.3, cy - r * 0.6, r * 1.3),
+                (VW - 40.0 - r * 3.6, cy + r * 0.9, r),
+            ];
+        }
         [
             (78.0, 262.0, 20.0),
             (78.0, 322.0, 20.0),
@@ -614,7 +643,7 @@ impl Pad {
                 continue;
             }
             let p = ui.to_logical(t.position);
-            for (i, (x, y, r)) in Self::buttons().iter().enumerate() {
+            for (i, (x, y, r)) in Self::buttons(ui).iter().enumerate() {
                 if (p.x - x).powi(2) + (p.y - y).powi(2) <= (r * 1.4).powi(2) {
                     self.held[i] = true;
                 }
@@ -627,19 +656,29 @@ impl Pad {
     }
 
     fn draw(&self, ui: &Ui) {
-        if !self.seen_touch {
+        if !self.seen_touch && !ui.portrait {
             return;
         }
+        if ui.portrait {
+            ui.text_center(
+                "橫拿手機畫面會更大",
+                VW / 2.0,
+                VH + ui.below - 40.0,
+                14.0,
+                DIM,
+            );
+        }
         let labels = ["▲", "▼", "◀", "▶", "A", "B"];
-        for (i, (x, y, r)) in Self::buttons().iter().enumerate() {
+        for (i, (x, y, r)) in Self::buttons(ui).iter().enumerate() {
             let a = if self.held[i] { 0.55 } else { 0.28 };
             ui.circle(*x, *y, *r, Color::new(1.0, 1.0, 1.0, a));
-            let w = ui.measure(labels[i], 16.0);
+            let fs = (r * 0.8).max(16.0);
+            let w = ui.measure(labels[i], fs);
             ui.text(
                 labels[i],
                 x - w / 2.0,
-                y - 9.0,
-                16.0,
+                y - fs * 0.56,
+                fs,
                 Color::new(0.1, 0.1, 0.2, 0.9),
             );
         }
@@ -1428,8 +1467,8 @@ impl App {
         // 滑鼠或觸控點擊（避開觸控按鍵）：換成地圖座標
         let click = if is_mouse_button_pressed(MouseButton::Left) && self.autoplay.is_none() {
             let p = self.ui.to_logical(mouse_position().into());
-            let on_pad = self.pad.seen_touch
-                && Pad::buttons()
+            let on_pad = (self.pad.seen_touch || self.ui.portrait)
+                && Pad::buttons(&self.ui)
                     .iter()
                     .any(|(x, y, r)| (p.x - x).powi(2) + (p.y - y).powi(2) <= (r * 1.4).powi(2));
             let inside = p.x >= 0.0 && p.y >= 0.0 && p.x < VW && p.y < VH;
@@ -2011,7 +2050,9 @@ impl App {
                 Color::new(0.0, 0.0, 0.0, self.fade / 0.35),
             );
         }
-        self.pad.draw(&self.ui);
+        if !self.ui.portrait {
+            self.pad.draw(&self.ui);
+        }
         self.draw_banner();
         #[cfg(target_arch = "wasm32")]
         if let Some((_, total)) = &self.image_inbox {
@@ -2054,7 +2095,12 @@ impl App {
         draw_rectangle(0.0, 0.0, u.ox, sh, BLACK);
         draw_rectangle(sw - u.ox, 0.0, u.ox + 1.0, sh, BLACK);
         draw_rectangle(0.0, 0.0, sw, u.oy, BLACK);
-        draw_rectangle(0.0, sh - u.oy, sw, u.oy + 1.0, BLACK);
+        let bottom = u.sy(VH);
+        draw_rectangle(0.0, bottom, sw, sh - bottom + 1.0, BLACK);
+        // 直式時觸控按鍵畫在遊戲畫面下方的黑邊上
+        if u.portrait {
+            self.pad.draw(u);
+        }
     }
 
     fn draw_title(&mut self, cursor: usize) {
@@ -4941,6 +4987,8 @@ pub async fn run(source: Source) {
         scale: 1.0,
         ox: 0.0,
         oy: 0.0,
+        portrait: false,
+        below: 0.0,
         skin: crate::assets::load_skin(),
         time: 0.0,
         theme: Theme::default(),

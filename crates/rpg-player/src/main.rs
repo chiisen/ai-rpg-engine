@@ -34,10 +34,18 @@ use macroquad::prelude::*;
 static GLOBAL: perf::CountingAlloc = perf::CountingAlloc;
 
 fn window_conf() -> Conf {
+    // RPG_WINDOW_SIZE=390x844 用來測試手機直式畫面（截圖測試用）
+    let (w, h) = std::env::var("RPG_WINDOW_SIZE")
+        .ok()
+        .and_then(|v| {
+            let (a, b) = v.split_once('x')?;
+            Some((a.parse().ok()?, b.parse().ok()?))
+        })
+        .unwrap_or((1280, 720));
     Conf {
         window_title: "AI RPG Engine".to_string(),
-        window_width: 1280,
-        window_height: 720,
+        window_width: w,
+        window_height: h,
         high_dpi: true,
         window_resizable: true,
         ..Default::default()
