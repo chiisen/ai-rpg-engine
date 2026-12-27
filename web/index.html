@@ -36,6 +36,40 @@
         };
       },
     });
+    // 手機直拿時把遊戲轉 90 度鋪滿整個螢幕（橫著看），觸控座標跟著轉回來
+    var rotated = false;
+    function layout() {
+      var w = window.innerWidth, h = window.innerHeight;
+      rotated = h > w * 1.1 && ("ontouchstart" in window || navigator.maxTouchPoints > 0);
+      var st = canvas.style;
+      if (rotated) {
+        st.width = h + "px"; st.height = w + "px";
+        st.transformOrigin = "0 0";
+        st.transform = "translateX(" + w + "px) rotate(90deg)";
+      } else {
+        st.width = "100%"; st.height = "100%"; st.transform = "";
+      }
+      if (typeof wasm_exports !== "undefined" && wasm_exports) resize(canvas, wasm_exports.resize);
+    }
+    mouse_relative_position = function (x, y) {
+      var d = dpi_scale();
+      if (rotated) return { x: y * d, y: (window.innerWidth - x) * d };
+      var r = canvas.getBoundingClientRect();
+      return { x: (x - r.left) * d, y: (y - r.top) * d };
+    };
+    window.addEventListener("resize", function () { setTimeout(layout, 50); });
+    window.addEventListener("orientationchange", function () { setTimeout(layout, 200); });
+    layout();
+    // Android 的瀏覽器：第一次觸控時切換全螢幕，把網址列藏起來（iPhone 不支援就略過）
+    var askedFull = false;
+    canvas.addEventListener("touchend", function () {
+      if (askedFull) return;
+      askedFull = true;
+      var el = document.documentElement;
+      if (el.requestFullscreen && !document.fullscreenElement) {
+        el.requestFullscreen().then(function () { setTimeout(layout, 200); }).catch(function () {});
+      }
+    });
     load("rpg-player.wasm");
   </script>
 </body>
