@@ -228,7 +228,8 @@ mod tests {
             r.one_time_objects.missing
         );
         assert!(r.enemies.percent == 100.0);
-        assert!(r.tiles.percent > 70.0, "{}", r.tiles.percent);
+        // 亂按測試走到的格子比例；對話變長會花掉一些按鍵，留一點餘裕
+        assert!(r.tiles.percent > 65.0, "{}", r.tiles.percent);
     }
 
     #[test]

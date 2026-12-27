@@ -1,5 +1,6 @@
 //! 遊戲主迴圈：輸入、熱重載、畫面。
 
+use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
@@ -931,6 +932,8 @@ struct App {
     hurt_row: usize,
     /// 正在播的技能特效與開始時間；fx_seen 是看過的特效序號。
     fx: Option<(rpg_core::battle::SkillFx, f32)>,
+    /// NPC 自主移動的補間：ID →（起點、終點、開始時間）。
+    npc_tween: HashMap<String, (Vec2, Vec2, f32)>,
     fx_seen: u32,
     time: f32,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1545,6 +1548,13 @@ impl App {
             return;
         };
         e.tick(dt);
+        for st in std::mem::take(&mut e.npc_steps) {
+            let f = vec2(st.from.0 as f32, st.from.1 as f32);
+            let t = vec2(st.to.0 as f32, st.to.1 as f32);
+            self.npc_tween.insert(st.id, (f, t, self.time));
+        }
+        self.npc_tween
+            .retain(|_, v| self.time - v.2 < MOVE_SECONDS * 2.0);
         let exploring = matches!(e.mode, Mode::Explore);
         let mut inputs = pressed.clone();
         let any_dir_held = (0..4).any(|i| key_down(KEYS[i]) || self.pad.held[i]);
@@ -2239,17 +2249,22 @@ impl App {
                 InstanceKind::Npc(_) | InstanceKind::Shop(_) | InstanceKind::Inn(_)
             );
             let Some(n) = name else { continue };
+            // NPC 自己走動：在兩格之間補間
+            let tween = self.npc_tween.get(&inst.id).and_then(|(f, to, t0)| {
+                let k = (self.time - t0) / (MOVE_SECONDS * 1.6);
+                (k < 1.0).then(|| *f + (*to - *f) * k)
+            });
             let (ipos, iface) = match self.cut.vis.get(&inst.id) {
                 Some(v) => *v,
                 None => {
                     let (x, y) = e.inst_pos(inst);
                     (
-                        vec2(x as f32, y as f32),
+                        tween.unwrap_or(vec2(x as f32, y as f32)),
                         e.inst_face(&inst.id).unwrap_or(Facing::Down),
                     )
                 }
             };
-            let moving = self.cut.walking.as_deref() == Some(inst.id.as_str());
+            let moving = self.cut.walking.as_deref() == Some(inst.id.as_str()) || tween.is_some();
             // 坐著的載具跟著主角
             let riding = e.state.riding.as_deref() == Some(inst.id.as_str());
             let ipos = if riding { pp } else { ipos };
@@ -4561,6 +4576,7 @@ pub async fn run(source: Source) {
         player_flash: 0.0,
         hurt_row: 0,
         fx: None,
+        npc_tween: HashMap::new(),
         fx_seen: 0,
         time: 0.0,
         #[cfg(not(target_arch = "wasm32"))]

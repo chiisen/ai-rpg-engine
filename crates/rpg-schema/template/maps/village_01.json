@@ -22,7 +22,7 @@
     "@": { "spawn": "default", "tile": "dirt" },
     "f": { "spawn": "from_forest", "tile": "dirt" },
     "E": { "npc": "elder", "name": "村長", "sprite": "npc_elder", "talk": "dlg_elder_idle" },
-    "S": { "npc": "villager", "name": "村民", "sprite": "npc_villager", "talk": [{ "when": { "quest": "q_slime", "state": "done" }, "dialogue": "dlg_villager_thanks" }, { "dialogue": "dlg_villager_hint" }] },
+    "S": { "npc": "villager", "name": "村民", "sprite": "npc_villager", "movement": { "type": "random", "radius": 2 }, "talk": [{ "when": { "quest": "q_slime", "state": "done" }, "dialogue": "dlg_villager_thanks" }, { "dialogue": "dlg_villager_hint" }] },
     "C": { "chest": "sword_iron" },
     "G": { "gate": "village_exit", "tile": "dirt", "open_when": { "has_item": "sword_iron" }, "blocked_text": "村外很危險，先找把武器吧。（寶箱裡好像有東西）" },
     "D": { "door": "forest_01", "spawn": "from_village" },

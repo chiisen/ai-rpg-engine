@@ -19,7 +19,7 @@ rpg MCP 連上時會給一份使用指引（工具說明與 instructions），�
 
 1. **地圖**：`generate_map` 產生草稿（village、forest、cave），或自己寫 ASCII grid。每個字元都要在 `legend` 定義；字串是圖塊，物件是積木（一個物件只能有一個積木鍵）。
 2. **連接**：用 `door`（傳送到另一張地圖的 spawn）或 `neighbors`（無縫相鄰）。neighbors 兩邊都要寫，A 的 east 是 B、B 的 west 是 A。
-3. **人物與對話**：`npc` 積木的 `talk` 指到 `dialogues.json` 的對話 ID；對話用 `choices` 分支，選項的 `do` 是指令陣列。對話的 `speaker` 和 NPC 的 `name` 寫一樣，頭像就會自動出現；重要對話用 `bust` 放立繪，每句換圖換表情。
+3. **人物與對話**：`npc` 積木的 `talk` 指到 `dialogues.json` 的對話 ID；對話用 `choices` 分支，選項的 `do` 是指令陣列。對話的 `speaker` 和 NPC 的 `name` 寫一樣，頭像就會自動出現；重要對話用 `bust` 放立繪，每句換圖換表情。想讓村子熱鬧一點，NPC 加 `movement`（`random` 隨機走、`patrol` 巡邏）；必經的窄路別放會走動的 NPC。
 4. **任務**：`kind=quest`，寫 giver、offer、in_progress、turn_in、objectives（defeat／collect／talk 與 count）、rewards。**offer 對話不要寫 choices**，引擎會自動加「接受／拒絕」。
 5. **戰鬥**：`encounter_zone` 指到遇敵組合（可以給陣列，隨機挑一組），組合裡寫怪物 ID，最多 4 隻同時出場；怪物、道具、技能、遇敵都可以用表格式 `{cols, rows}` 一次寫多筆。技能可以用 `inflict` 附加中毒、麻痺、睡眠；有會下毒的怪，記得在商店放解毒的道具（`cures`）。想要戰棋，遇敵組合加 `"tactics": true`，用 `field` 畫戰場（`.` `T` `#` `~` `a` `e`），怪物的 `move`、`range` 決定走多遠、打多遠；`field` 要讓我方走得到敵方，驗證會檢查。
 6. **商店、旅館、告示牌、存檔點**：`shop`、`inn`、`sign`、`save_point` 積木。

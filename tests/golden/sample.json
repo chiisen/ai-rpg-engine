@@ -29,6 +29,7 @@
     "confirm",
     "confirm",
     "confirm",
+    "confirm",
     "down",
     "right",
     "right",
@@ -350,5 +351,5 @@
   "final_map": "meadow_01",
   "final_level": 5,
   "final_gold": 222,
-  "state_hash": "fab94d8491423f25"
+  "state_hash": "a2acc7bbb042093b"
 }

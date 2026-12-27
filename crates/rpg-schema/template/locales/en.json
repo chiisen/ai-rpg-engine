@@ -82,5 +82,6 @@
   "你已經在這裡打贏 {var:practice_wins} 場了。": "You've won {var:practice_wins} practice matches here.",
   "還要再練一場嗎？": "Another round?",
   "【引擎導覽】數值變數：遇敵組合的 on_win 用 set_var 加一，對話用 {var:名稱} 顯示，NPC 的 talk 用 var 和 at_least 換台詞。\n打贏三場會呼叫共用事件 practice_reward（call 指令）送你一瓶魔力水。": "[Engine Tour] Variables: the encounter's on_win adds one with set_var, dialogue shows it with {var:name}, and the NPC's talk switches lines with var and at_least.\nWin three and the common event practice_reward (the call command) gives you an Ether.",
-  "衛兵隊長：「打贏三場了，這瓶魔力水送你。」": "Guard Captain: \"Three wins! Take this Ether.\""
+  "衛兵隊長：「打贏三場了，這瓶魔力水送你。」": "Guard Captain: \"Three wins! Take this Ether.\"",
+  "【引擎導覽】我會在附近走來走去：NPC 加上 movement（random 隨機走、patrol 照路線巡邏）就會自己動，說話時會轉向你。": "[Engine Tour] I wander around here: give an NPC movement (random to wander, patrol to follow a route) and it moves on its own, turning to face you when you talk."
 }

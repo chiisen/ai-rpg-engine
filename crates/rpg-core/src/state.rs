@@ -16,6 +16,16 @@ pub enum Facing {
 }
 
 impl Facing {
+    /// 反方向（NPC 轉身面對主角用）。
+    pub fn opposite(self) -> Facing {
+        match self {
+            Facing::Up => Facing::Down,
+            Facing::Down => Facing::Up,
+            Facing::Left => Facing::Right,
+            Facing::Right => Facing::Left,
+        }
+    }
+
     pub fn from_dir(d: rpg_schema::model::Dir) -> Facing {
         use rpg_schema::model::Dir;
         match d {
@@ -81,6 +91,9 @@ pub struct InstanceState {
     /// 過場轉向後面向的方向。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face: Option<Facing>,
+    /// 巡邏走到路線的第幾步（issue #47）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

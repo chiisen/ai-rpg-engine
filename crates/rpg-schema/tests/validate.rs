@@ -142,6 +142,7 @@ fn duplicate_npc() {
             solid: true,
             tile: None,
             hidden_when: Default::default(),
+            movement: None,
         })),
     );
     m.grid[6] = m.grid[6].replacen('.', "E", 1);

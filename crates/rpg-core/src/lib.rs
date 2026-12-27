@@ -15,7 +15,7 @@ pub mod sim;
 pub use rpg_schema::tactics;
 pub mod state;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use rpg_schema::model::*;
 use rpg_schema::{CompiledGame, InstanceKind};
@@ -214,6 +214,12 @@ pub struct Engine {
     /// 過場的畫面事件（走位、轉向、鏡頭、淡入淡出、停頓），播放器依序播放後清掉；
     /// 引擎在執行指令時就已經把位置改好，無頭模式不理它。
     pub cut_events: Vec<CutEvent>,
+    /// NPC 自主移動走了一步（播放器用來補間動畫，播放器取走後清空）。
+    pub npc_steps: Vec<NpcStep>,
+    /// 每個 NPC 離下一步還有多久。
+    npc_timers: HashMap<String, f32>,
+    /// NPC 隨機走動用的亂數（不影響戰鬥與遇敵的亂數）。
+    npc_rng: Rng,
     queue: VecDeque<Action>,
     rng: Rng,
 }
@@ -225,6 +231,14 @@ const TOAST_SECONDS: f32 = 2.6;
 pub enum Portrait {
     Image(String),
     Character(String),
+}
+
+/// NPC 自主移動的一步。
+#[derive(Debug, Clone, PartialEq)]
+pub struct NpcStep {
+    pub id: String,
+    pub from: (i32, i32),
+    pub to: (i32, i32),
 }
 
 /// 過場的畫面事件（v0.8.8，issue #39）。
@@ -310,6 +324,9 @@ impl Engine {
             recorder: debug::Recorder::default(),
             trace: None,
             cut_events: Vec::new(),
+            npc_steps: Vec::new(),
+            npc_timers: HashMap::new(),
+            npc_rng: Rng::new(seed ^ 0x9e37_79b9),
             queue: VecDeque::new(),
             rng: Rng::new(seed),
         };
@@ -527,6 +544,111 @@ impl Engine {
             t.ttl -= dt;
         }
         self.toasts.retain(|t| t.ttl > 0.0);
+        // NPC 自主移動：只在自由探索、沒有排隊的指令時
+        if !matches!(self.mode, Mode::Explore) || !self.queue.is_empty() {
+            return;
+        }
+        let movers: Vec<(String, f32)> = self
+            .map()
+            .instances
+            .iter()
+            .filter_map(|i| match &i.kind {
+                InstanceKind::Npc(n) => n.movement.as_ref().map(|m| (i.id.clone(), m.every())),
+                _ => None,
+            })
+            .collect();
+        for (id, every) in movers {
+            let t = self.npc_timers.entry(id.clone()).or_insert(every);
+            *t -= dt;
+            if *t <= 0.0 {
+                *t = every;
+                self.npc_move(&id);
+            }
+        }
+    }
+
+    /// 讓目前地圖上所有會走動的 NPC 各走一步（測試用；播放器由 tick 依時間呼叫）。
+    pub fn npc_turn(&mut self) {
+        let ids: Vec<String> = self
+            .map()
+            .instances
+            .iter()
+            .filter(|i| matches!(&i.kind, InstanceKind::Npc(n) if n.movement.is_some()))
+            .map(|i| i.id.clone())
+            .collect();
+        for id in ids {
+            self.npc_move(&id);
+        }
+    }
+
+    /// 一位 NPC 照 movement 走一步；走不過去就原地等。
+    fn npc_move(&mut self, id: &str) {
+        let Some(inst) = self.map().instances.iter().find(|i| i.id == id).cloned() else {
+            return;
+        };
+        let InstanceKind::Npc(n) = &inst.kind else {
+            return;
+        };
+        let Some(mv) = n.movement.clone() else {
+            return;
+        };
+        if self.npc_hidden(n) {
+            return;
+        }
+        let pos = self.inst_pos(&inst);
+        let home = (inst.x, inst.y);
+        let (dir, advance) = match mv.kind {
+            MoveKind::Random => {
+                // 五分之一的機率原地不動
+                let k = (self.npc_rng.next_f64() * 5.0) as usize;
+                let dirs = [Dir::Up, Dir::Down, Dir::Left, Dir::Right];
+                match dirs.get(k) {
+                    Some(d) => (*d, false),
+                    None => return,
+                }
+            }
+            MoveKind::Patrol => {
+                let path: Vec<Dir> = mv
+                    .path
+                    .as_deref()
+                    .unwrap_or("")
+                    .chars()
+                    .filter_map(Dir::from_letter)
+                    .collect();
+                if path.is_empty() {
+                    return;
+                }
+                let i = self
+                    .state
+                    .instances
+                    .get(id)
+                    .and_then(|s| s.step)
+                    .unwrap_or(0);
+                (path[i as usize % path.len()], true)
+            }
+        };
+        let (dx, dy) = dir.delta();
+        let to = (pos.0 + dx, pos.1 + dy);
+        let in_range = mv.kind == MoveKind::Patrol
+            || (home.0.abs_diff(to.0) + home.1.abs_diff(to.1)) <= mv.radius();
+        let free = in_range
+            && self.cell_walkable_static(to.0, to.1)
+            && self.instances_at(self.map(), to.0, to.1).is_empty()
+            && to != (self.state.x, self.state.y);
+        let st = self.state.instances.entry(id.to_string()).or_default();
+        st.face = Some(Facing::from_dir(dir));
+        if !free {
+            return;
+        }
+        st.pos = Some(to);
+        if advance {
+            st.step = Some(st.step.unwrap_or(0) + 1);
+        }
+        self.npc_steps.push(NpcStep {
+            id: id.to_string(),
+            from: pos,
+            to,
+        });
     }
 
     pub fn toast(&mut self, text: impl Into<String>) {
@@ -1444,6 +1566,11 @@ impl Engine {
     }
 
     fn talk_to(&mut self, n: &NpcBlock) {
+        // 會走動的 NPC 說話時轉身面對主角
+        if n.movement.is_some() {
+            let face = self.state.facing.opposite();
+            self.state.instances.entry(n.npc.clone()).or_default().face = Some(face);
+        }
         // talk 目標計數
         let quests: Vec<(String, Quest)> = self
             .game

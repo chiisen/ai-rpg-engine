@@ -995,6 +995,44 @@ pub struct NpcBlock {
     /// 條件成立時 NPC 從地圖上消失（例如夥伴加入隊伍後：{"in_party": "lina"}）。
     #[serde(default, skip_serializing_if = "Condition::is_empty")]
     pub hidden_when: Condition,
+    /// 自主移動（v0.10.0，issue #47）：{"type": "random", "radius": 2} 在原地附近隨機走，
+    /// {"type": "patrol", "path": "RRLL"} 照路線來回走。不寫就站著不動。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub movement: Option<Movement>,
+}
+
+/// NPC 的自主移動。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Movement {
+    #[serde(rename = "type")]
+    pub kind: MoveKind,
+    /// random：離原本位置最多幾格（上下左右步數），預設 2。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<u32>,
+    /// patrol：方向字母 U、D、L、R，走完從頭再來；被擋住就原地等。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// 幾秒走一步，預設 1.5。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every: Option<f32>,
+}
+
+impl Movement {
+    pub fn radius(&self) -> u32 {
+        self.radius.unwrap_or(2)
+    }
+
+    pub fn every(&self) -> f32 {
+        self.every.unwrap_or(1.5).max(0.2)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MoveKind {
+    Random,
+    Patrol,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]

@@ -461,6 +461,40 @@ impl<'a> Validator<'a> {
                         }
                     }
                 }
+                if let Some(mv) = &n.movement {
+                    let mp = format!("{path}.movement");
+                    match mv.kind {
+                        crate::model::MoveKind::Patrol => {
+                            let ok = mv.path.as_deref().is_some_and(|p| {
+                                !p.is_empty() && p.chars().all(|c| Dir::from_letter(c).is_some())
+                            });
+                            if !ok {
+                                self.report.error(
+                                    Issue::new(
+                                        "invalid_value",
+                                        format!("{mp}.path"),
+                                        "patrol 要寫 path，只能用 U、D、L、R",
+                                    )
+                                    .hint("例如 \"RRLL\"：往右兩格再走回來"),
+                                );
+                            }
+                        }
+                        crate::model::MoveKind::Random => {
+                            if mv.radius() > 10 {
+                                self.err("invalid_value", format!("{mp}.radius"), "radius 最多 10");
+                            }
+                        }
+                    }
+                    if !n.solid {
+                        // 穿得過去的 NPC 走動不會擋路，不用檢查
+                    } else if mv.kind == crate::model::MoveKind::Random && mv.radius() == 0 {
+                        self.report.warn(Issue::new(
+                            "movement_no_effect",
+                            mp.clone(),
+                            "radius 是 0，NPC 不會移動",
+                        ));
+                    }
+                }
             }
             Block::Chest(c) => {
                 self.item_sources.insert(c.chest.clone());
