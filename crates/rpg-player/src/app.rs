@@ -1610,6 +1610,22 @@ impl App {
                     _ => {}
                 }
             }
+            // 滑鼠或手機點選項（畫面上每個選項一列，中心在 228 + 28i）
+            if let Some(p) = click {
+                if (p.x - VW / 2.0).abs() < 150.0 {
+                    for i in 0..n {
+                        let y = 228.0 + i as f32 * 28.0;
+                        if p.y >= y - 4.0 && p.y < y + 24.0 {
+                            *cursor = i;
+                            if i == n - 1 {
+                                lang_step += 1;
+                            } else {
+                                choose = Some(i);
+                            }
+                        }
+                    }
+                }
+            }
             if lang_step != 0 {
                 let langs = rpg_schema::i18n::LANGUAGES;
                 let i = langs.iter().position(|(c, _)| *c == self.lang).unwrap_or(0) as i32;
@@ -2184,7 +2200,12 @@ impl App {
             };
             u.text_center(&label, VW / 2.0, y, 20.0, c);
         }
-        u.text_center("方向鍵選擇　Enter／Space 確定", VW / 2.0, 322.0, 13.0, DIM);
+        let hint = if self.pad.seen_touch {
+            "點選項，或用方向鍵和 A 鍵確定"
+        } else {
+            "方向鍵選擇　Enter／Space 確定（也可以用滑鼠點）"
+        };
+        u.text_center(hint, VW / 2.0, 322.0, 13.0, DIM);
     }
 
     fn camera(&self, e: &Engine) -> Vec2 {

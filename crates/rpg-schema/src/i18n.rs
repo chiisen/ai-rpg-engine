@@ -138,6 +138,8 @@ pub const ENGINE_EN: &[(&str, &str)] = &[
     ("{}使用了{}，回復 {}，{}解除了。", "{} used {}. Restored {}, cured {}."),
     ("{}使用了{}。", "{} used {}."),
     ("橫拿手機畫面會更大", "Turn your phone sideways for a bigger view"),
+    ("點選項，或用方向鍵和 A 鍵確定", "Tap an option, or use the arrows and A"),
+    ("方向鍵選擇　Enter／Space 確定（也可以用滑鼠點）", "Arrow keys to choose, Enter/Space to confirm (or click)"),
     // 輸入名字與數字（v0.10.0，issue #59）
     ("請輸入名字", "Enter a name"),
     ("最多 {} 個字　鍵盤可以直接打字，Backspace 刪字", "Up to {} characters. Type on the keyboard; Backspace deletes."),
