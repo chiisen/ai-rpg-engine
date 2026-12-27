@@ -17,6 +17,8 @@ jobs:
   macos:
     name: 編譯 macOS 版
     runs-on: macos-latest
+    # GitHub 的 macOS 機器有時排不到；最多等 40 分鐘，排不到就先發其他平台
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -41,6 +43,8 @@ jobs:
   release:
     name: 編譯、打包、建立 Release
     needs: macos
+    # macOS 失敗或被取消也照樣發 Windows、Linux、網頁版（package_release.sh 沒有 mac_bin 就不打 macOS 包）
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ inputs.version }}
@@ -60,6 +64,7 @@ jobs:
           targets: x86_64-pc-windows-gnu, wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - uses: actions/download-artifact@v4
+        if: ${{ needs.macos.result == 'success' }}
         with:
           name: mac-bin
           path: mac_bin
