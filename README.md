@@ -10,6 +10,8 @@
 
 **✎ Playground: https://chiisen.github.io/ai-rpg-engine/playground.html** edit the game's JSON next to the running game and see changes at once (your edits stay in your browser; download them as a zip). You can also drag a `game_data` folder, a zip or an exported `game.json` onto the game to play your own project; nothing is uploaded.
 
+**⏵ Replay: https://chiisen.github.io/ai-rpg-engine/replay.html** watch a recorded session of Claude adding a quest through rpg-mcp, tool call by tool call, while the game on the right follows along. No API key needed.
+
 **⬇ Download the Windows, Linux, macOS and web builds: [Releases](https://github.com/chiisen/ai-rpg-engine/releases/latest)** (the quick-start guide inside is in Traditional Chinese).
 
 An **AI-first** 2D RPG engine and MCP server, written in Rust.
@@ -162,6 +164,7 @@ Custom images go in `assets\sprites\{name}.png` or `assets\tiles\{name}.png` at 
 - **Save files** use checksums, atomic writes and three rotating backups; a damaged save falls back to the latest good backup.
 - **Regression snapshots** (`tests/regressions/`) and a **golden playthrough** (`tests/golden/`) are replayed on every `cargo test`.
 - **CI** runs tests, clippy, fuzzing, a web build and performance thresholds under a virtual display, and opens an issue automatically when it fails.
+- To show an AI building a game on a web page, run `rpg-mcp.exe --record session.jsonl` (or set `RPG_MCP_RECORD`). It records every tool call, its result and the project file changes, with the project path, home folder and user name replaced. Open `replay.html?file=replays/session.jsonl` on the web build (or drag the .jsonl onto the replay page) to play it back like a terminal next to the live game. Example: https://chiisen.github.io/ai-rpg-engine/replay.html
 - `rpg-player.log` and `rpg-mcp.log` are written next to the executables; press Shift+F12 in game to save a snapshot that reproduces the exact state.
 
 ## Build from source

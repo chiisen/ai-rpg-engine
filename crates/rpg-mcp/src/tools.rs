@@ -14,6 +14,8 @@ use serde_json::{json, Value};
 #[derive(Default)]
 pub struct State {
     preview: Option<Child>,
+    /// 錄下工具呼叫（issue #76，--record）。
+    pub recorder: Option<crate::record::Recorder>,
 }
 
 // ───────────────────────── 參數 ─────────────────────────

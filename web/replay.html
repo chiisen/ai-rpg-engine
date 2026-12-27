@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <title>AI RPG Engine：重播 AI 做遊戲的過程</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    :root { --bg: #0e1116; --panel: #161b22; --line: #2a313c; --text: #d7dde8; --muted: #7d8899;
+      --tool: #79c0ff; --ok: #6fdc8c; --err: #ff7b72; --note: #9aa5b6; --file: #e3b341; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+      font: 14px/1.5 system-ui, "Noto Sans TC", sans-serif; }
+    #app { display: grid; height: 100%; grid-template-columns: minmax(320px, 1fr) minmax(320px, 1.15fr);
+      grid-template-rows: auto 1fr auto; grid-template-areas: "bar bar" "term game" "ctl game"; }
+    header { grid-area: bar; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+    header h1 { font-size: 15px; margin: 0; }
+    header p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+    header a { color: var(--tool); }
+    #term { grid-area: term; overflow: auto; padding: 12px 14px; font: 13px/1.55 ui-monospace, Consolas, monospace; }
+    #term .prompt { color: #fff; margin-bottom: 10px; white-space: pre-wrap; }
+    #term .prompt::before { content: "$ "; color: var(--ok); }
+    #term .e { margin: 2px 0; white-space: pre-wrap; word-break: break-all; }
+    #term .note { color: var(--note); margin-top: 10px; }
+    #term .note::before { content: "# "; }
+    #term .call { color: var(--tool); }
+    #term .call b { color: #fff; font-weight: 600; }
+    #term .ok { color: var(--ok); }
+    #term .err { color: var(--err); }
+    #term .file { color: var(--file); }
+    #term .more { color: var(--muted); cursor: pointer; text-decoration: underline; }
+    #term .cur { outline: 1px solid #3d4a5c; background: #1a212c; }
+    #ctl { grid-area: ctl; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 12px;
+      background: var(--panel); border-top: 1px solid var(--line); }
+    button, select { background: #252d3a; color: var(--text); border: 1px solid #364152; border-radius: 5px;
+      padding: 4px 10px; font: inherit; cursor: pointer; }
+    #seek { flex: 1; min-width: 120px; }
+    #pos { color: var(--muted); font-size: 13px; min-width: 64px; text-align: right; }
+    #game { grid-area: game; border: 0; width: 100%; height: 100%; background: #000; border-left: 1px solid var(--line); }
+    @media (max-width: 900px) {
+      #app { grid-template-columns: 1fr; grid-template-rows: auto 38vh 1fr auto; grid-template-areas: "bar" "game" "term" "ctl"; }
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1 id="title">重播 AI 做遊戲的過程</h1>
+    <p id="sub">左邊是 AI 呼叫 rpg-mcp 的工具和結果，右邊的遊戲畫面跟著專案的變化。不需要 API 金鑰。
+      <a href="playground.html">自己動手改（遊樂場）</a></p>
+  </header>
+  <div id="term"></div>
+  <div id="ctl">
+    <button id="play">▶ 播放</button>
+    <button id="prev" title="上一步">⏮</button>
+    <button id="next" title="下一步">⏭</button>
+    <select id="speed"><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option></select>
+    <input type="range" id="seek" min="0" max="0" value="0">
+    <span id="pos"></span>
+  </div>
+  <iframe id="game" src="index.html?embed=1" title="遊戲畫面"></iframe>
+</div>
+<script>
+(function () {
+  "use strict";
+  // 重播（issue #76）：播放 rpg-mcp --record 錄下的 JSONL。網址加 ?file=xxx.jsonl 換別的錄影，
+  // 也可以把自己錄的 .jsonl 拖進來。
+  var $ = function (id) { return document.getElementById(id); };
+  var term = $("term"), game = $("game");
+  var meta = null, entries = [], shown = 0, playing = false, timer = null;
+  var files = {}, sent = null, gameReady = false;
+
+  function short(text, n) { return text.length > n ? text.slice(0, n) + "…" : text; }
+
+  // 參數太長時只列重點（apply_changes 列出每一筆變更）
+  function describeArgs(tool, args) {
+    var a = Object.assign({}, args);
+    delete a.project_dir;
+    if (tool === "apply_changes" && Array.isArray(a.changes)) {
+      return a.changes.map(function (c) { return "  " + c.op + " " + c.kind + " " + (c.id || ""); }).join("\n");
+    }
+    var s = JSON.stringify(a);
+    return s === "{}" ? "" : "  " + short(s, 220);
+  }
+
+  function line(cls, html, full) {
+    var d = document.createElement("div");
+    d.className = "e " + cls;
+    d.innerHTML = html;
+    if (full) {
+      var m = document.createElement("span");
+      m.className = "more";
+      m.textContent = " 展開";
+      m.onclick = function () { d.textContent = full; };
+      d.appendChild(m);
+    }
+    return d;
+  }
+  function esc(t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+
+  function render(e) {
+    switch (e.kind) {
+      case "note": return line("note", esc(e.text));
+      case "call": {
+        var args = describeArgs(e.tool, e.args || {});
+        return line("call", "› <b>" + esc(e.tool) + "</b>" + (args ? "\n" + esc(args) : ""));
+      }
+      case "result": {
+        var t = e.text || "";
+        return line(e.ok ? "ok" : "err", (e.ok ? "✓ " : "✗ ") + esc(short(t, 260)), t.length > 260 ? t : null);
+      }
+      case "files": {
+        var names = Object.keys(e.changed || {});
+        var list = names.length > 6 ? names.slice(0, 6).join("、") + " 等 " + names.length + " 個檔案" : names.join("、");
+        return line("file", "  專案檔案變更：" + esc(list || "") +
+          (e.removed && e.removed.length ? "；刪除 " + esc(e.removed.join("、")) : ""));
+      }
+    }
+    return null;
+  }
+
+  // 專案到第 k 筆為止的樣子
+  function filesUpTo(k) {
+    var f = {};
+    for (var i = 0; i < k; i++) {
+      var e = entries[i];
+      if (e.kind !== "files") continue;
+      Object.keys(e.changed || {}).forEach(function (n) { f[n] = e.changed[n]; });
+      (e.removed || []).forEach(function (n) { delete f[n]; });
+    }
+    return f;
+  }
+  function syncGame(reset) {
+    files = filesUpTo(shown);
+    if (!files["project.json"]) return;
+    var key = JSON.stringify(files);
+    if (key === sent) return;
+    sent = key;
+    var send = function () {
+      try { game.contentWindow.rpgInbox = JSON.stringify({ mode: reset ? "load" : "edit", files: files }); }
+      catch (err) { console.error(err); }
+    };
+    if (gameReady) send(); else game.addEventListener("load", send, { once: true });
+  }
+  window.rpgOnReport = function () {};
+
+  function redraw() {
+    term.innerHTML = "";
+    if (meta && meta.prompt) {
+      var p = document.createElement("div");
+      p.className = "prompt";
+      p.textContent = meta.prompt;
+      term.appendChild(p);
+    }
+    for (var i = 0; i < shown; i++) {
+      var d = render(entries[i]);
+      if (d) term.appendChild(d);
+    }
+    var last = term.lastElementChild;
+    if (last && shown) last.classList.add("cur");
+    term.scrollTop = term.scrollHeight;
+    $("seek").value = shown;
+    $("pos").textContent = shown + " / " + entries.length;
+  }
+
+  function step(dir) {
+    var before = shown;
+    shown = Math.max(0, Math.min(entries.length, shown + dir));
+    redraw();
+    syncGame(shown < before);
+  }
+
+  function delay(e) {
+    var base = { note: 1500, call: 900, result: 1100, files: 600 }[e.kind] || 600;
+    return base / (+$("speed").value);
+  }
+  function tick() {
+    if (!playing) return;
+    if (shown >= entries.length) { setPlaying(false); return; }
+    step(1);
+    timer = setTimeout(tick, delay(entries[shown - 1]));
+  }
+  function setPlaying(on) {
+    playing = on;
+    clearTimeout(timer);
+    $("play").textContent = on ? "⏸ 暫停" : "▶ 播放";
+    if (on) {
+      if (shown >= entries.length) { shown = 0; redraw(); sent = null; }
+      tick();
+    }
+  }
+
+  function load(text) {
+    var lines = text.split("\n").filter(function (l) { return l.trim(); });
+    entries = [];
+    meta = null;
+    lines.forEach(function (l) {
+      try {
+        var e = JSON.parse(l);
+        if (e.kind === "meta") meta = e;
+        else entries.push(e);
+      } catch (err) { console.warn("略過格式不對的一行", l); }
+    });
+    if (meta) {
+      $("title").textContent = meta.title || $("title").textContent;
+      if (meta.note) $("sub").firstChild.textContent = meta.note + " ";
+    }
+    $("seek").max = entries.length;
+    shown = 0;
+    sent = null;
+    redraw();
+  }
+
+  $("play").onclick = function () { setPlaying(!playing); };
+  $("prev").onclick = function () { setPlaying(false); step(-1); };
+  $("next").onclick = function () { setPlaying(false); step(1); };
+  $("seek").oninput = function () {
+    setPlaying(false);
+    var before = shown;
+    shown = +this.value;
+    redraw();
+    syncGame(shown < before);
+  };
+  game.addEventListener("load", function () { gameReady = true; });
+  window.addEventListener("dragover", function (e) { e.preventDefault(); });
+  window.addEventListener("drop", function (e) {
+    e.preventDefault();
+    var f = e.dataTransfer.files[0];
+    if (f) f.text().then(function (t) { setPlaying(false); load(t); });
+  });
+
+  var file = (location.search.match(/[?&]file=([^&]+)/) || [])[1];
+  file = file ? decodeURIComponent(file) : "replays/ring-quest.jsonl";
+  // 只讀同一個網站上的錄影檔
+  if (/^[\w\-./]+\.jsonl$/.test(file) && file.indexOf("..") < 0) {
+    fetch(file).then(function (r) {
+      if (!r.ok) throw new Error(r.status);
+      return r.text();
+    }).then(function (t) { load(t); setTimeout(function () { setPlaying(true); }, 1500); })
+      .catch(function () { term.textContent = "找不到錄影檔 " + file + "。可以把 rpg-mcp --record 錄的 .jsonl 拖進來播放。"; });
+  }
+})();
+</script>
+</body>
+</html>

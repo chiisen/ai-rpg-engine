@@ -10,6 +10,8 @@
 
 **✎ 遊樂場：https://chiisen.github.io/ai-rpg-engine/playground.html** 一邊改遊戲的 JSON 一邊看畫面變化（修改只存在你的瀏覽器，可以下載成 zip）。也可以把 `game_data` 資料夾、zip 或匯出的 `game.json` 拖進遊戲畫面玩自己的專案，檔案不會上傳。
 
+**⏵ 重播：https://chiisen.github.io/ai-rpg-engine/replay.html** 看一段實際錄下的過程：Claude 透過 rpg-mcp 一步步加一個新任務，右邊的遊戲畫面跟著變。不需要 API 金鑰。
+
 **⬇ 下載 Windows、Linux、macOS 與網頁版：[Releases](https://github.com/chiisen/ai-rpg-engine/releases/latest)**（解壓縮後看「快速開始.txt」）
 
 AI 優先（AI-first）的 2D RPG 製作引擎與 MCP Server，以 Rust 撰寫。
@@ -150,6 +152,7 @@ AI 每次寫入，開著的遊戲視窗會自動熱重載；有錯誤時不會�
 
 - `rpg-player.exe` 和 `rpg-mcp.exe` 每次啟動都會在執行檔旁邊寫記錄檔：`rpg-player.log`（載入結果、換地圖、戰鬥、提示訊息、熱重載錯誤）與 `rpg-mcp.log`（每則 MCP 請求與回覆）。資料夾不能寫入時改寫到暫存資料夾（`%TEMP%`）。
 - 遇到問題時把這兩個檔案傳給 Claude 就能查。
+- 想把 AI 做遊戲的過程放上網頁展示：`rpg-mcp.exe --record 過程.jsonl`（或設環境變數 `RPG_MCP_RECORD`）會錄下每次工具呼叫、結果和專案檔案的變化，專案路徑、家目錄和使用者名稱會先換掉。把檔案放進網頁版的 `replays/`，打開 `replay.html?file=replays/過程.jsonl` 就會像終端機一樣重播，右邊遊戲畫面跟著變；也可以直接把 .jsonl 拖進重播頁。範例：https://chiisen.github.io/ai-rpg-engine/replay.html
 - 直接雙擊 `rpg-mcp.exe` 只會看到空白視窗，這是正常的：它在等 Claude Code 透過 stdio 傳訊息。
 
 ## 從原始碼編譯（Windows 11 + PowerShell 7）

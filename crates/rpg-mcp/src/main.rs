@@ -6,6 +6,7 @@
 mod history;
 mod log;
 mod preview;
+mod record;
 mod tools;
 
 use std::io::{BufRead, Write};
@@ -69,6 +70,7 @@ fn main() {
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     let mut state = tools::State::default();
+    state.recorder = record::Recorder::from_env();
     for line in stdin.lock().lines() {
         let Ok(line) = line else {
             break;
@@ -137,7 +139,11 @@ pub fn handle(state: &mut tools::State, msg: Value) -> Option<Value> {
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            match tools::call(state, name, args) {
+            let res = tools::call(state, name, args.clone());
+            if let Some(r) = &mut state.recorder {
+                r.record(name, &args, &res);
+            }
+            match res {
                 Ok(mut v) => {
                     let image = v.as_object_mut().and_then(|o| o.remove(tools::IMAGE_KEY));
                     let mut content = vec![
