@@ -1197,6 +1197,31 @@ impl App {
                 return;
             }
         };
+        if inbox.mode == "tool" {
+            let Some(mut p) = self.project.clone() else {
+                return;
+            };
+            let res = rpg_mcp::mem::call(&mut p, &inbox.tool, inbox.args);
+            let (ok, result, changed) = match res {
+                Ok((v, changed)) => (true, v, changed),
+                Err(v) => (false, v, false),
+            };
+            let files = if changed {
+                let f = p.to_files();
+                self.set_project(p);
+                Some(f)
+            } else {
+                None
+            };
+            crate::bridge::report(&json!({
+                "kind": "tool",
+                "tool": inbox.tool,
+                "ok": ok,
+                "result": result,
+                "files": files,
+            }));
+            return;
+        }
         if inbox.mode == "dump" {
             let files = self
                 .project

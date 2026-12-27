@@ -859,6 +859,7 @@ dependencies = [
  "macroquad",
  "notify",
  "rpg-core",
+ "rpg-mcp",
  "rpg-schema",
  "serde",
  "serde_json",

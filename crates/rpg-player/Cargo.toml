@@ -24,3 +24,7 @@ notify = "6"
 # 手把（issue #62）：Windows 與 macOS 用 gilrs；網頁版用瀏覽器的 Gamepad API
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 gilrs = "0.11"
+
+# 網頁版的「MCP 工具台」（issue #77）：在瀏覽器裡跑 rpg-mcp 不用檔案系統的工具
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rpg-mcp = { path = "../rpg-mcp" }

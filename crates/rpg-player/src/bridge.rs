@@ -10,11 +10,17 @@
 #[derive(serde::Deserialize)]
 pub struct Inbox {
     /// edit：改目前的專案，保留目前位置；load：換成另一個專案，回到標題畫面；
-    /// dump：不改東西，回報目前專案的所有檔案（遊樂場開啟時用）。
+    /// dump：不改東西，回報目前專案的所有檔案（遊樂場開啟時用）；
+    /// tool：在目前的專案上跑一個 rpg-mcp 工具（MCP 工具台），改了專案就換上並回報新的檔案。
     #[serde(default)]
     pub mode: String,
     #[serde(default)]
     pub files: rpg_schema::project::Files,
+    /// mode 是 tool 時：要跑的 rpg-mcp 工具和參數（issue #77）。
+    #[serde(default)]
+    pub tool: String,
+    #[serde(default)]
+    pub args: serde_json::Value,
 }
 
 #[cfg(target_arch = "wasm32")]

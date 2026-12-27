@@ -4,12 +4,13 @@
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
-use rpg_schema::model::{Block, LegendEntry, Talk};
 use rpg_schema::project::schema_for_kind;
 use rpg_schema::{template_project, validate, Change, Kind, Project};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
+
+pub use rpg_mcp::mem::{read_entry, summary};
 
 #[derive(Default)]
 pub struct State {
@@ -1086,172 +1087,6 @@ fn rename(a: &RenameArgs) -> Result<Value, Value> {
         }
     }
     Ok(out)
-}
-
-fn read_entry(p: &Project, kind: Kind, id: Option<&str>) -> Result<Value, Value> {
-    let need_id = || id.ok_or_else(|| json!({"error": "需要 id"}));
-    let not_found = |id: &str| json!({"error": format!("{} {id} 不存在", kind.as_str())});
-    let v = match kind {
-        Kind::Project => serde_json::to_value(&p.config),
-        Kind::Ui => serde_json::to_value(&p.config.ui),
-        Kind::Map => {
-            let id = need_id()?;
-            serde_json::to_value(p.maps.get(id).ok_or_else(|| not_found(id))?)
-        }
-        Kind::Dialogue => {
-            let id = need_id()?;
-            serde_json::to_value(p.dialogues.get(id).ok_or_else(|| not_found(id))?)
-        }
-        Kind::Quest => {
-            let id = need_id()?;
-            serde_json::to_value(p.quests.get(id).ok_or_else(|| not_found(id))?)
-        }
-        Kind::Item => {
-            let id = need_id()?;
-            serde_json::to_value(p.items.get(id).ok_or_else(|| not_found(id))?)
-        }
-        Kind::Enemy => {
-            let id = need_id()?;
-            serde_json::to_value(p.enemies.get(id).ok_or_else(|| not_found(id))?)
-        }
-        Kind::Locale => {
-            let id = need_id()?;
-            serde_json::to_value(p.locales.get(id).ok_or_else(|| not_found(id))?)
-        }
-        Kind::Encounter => {
-            let id = need_id()?;
-            serde_json::to_value(p.encounters.get(id).ok_or_else(|| not_found(id))?)
-        }
-        Kind::Skill => {
-            let id = need_id()?;
-            serde_json::to_value(p.skills.get(id).ok_or_else(|| not_found(id))?)
-        }
-        Kind::CommonEvent => match id {
-            Some(id) => serde_json::to_value(
-                p.config
-                    .common_events
-                    .get(id)
-                    .ok_or_else(|| not_found(id))?,
-            ),
-            None => serde_json::to_value(&p.config.common_events),
-        },
-        Kind::Class => match id {
-            Some(id) => {
-                serde_json::to_value(p.config.classes.get(id).ok_or_else(|| not_found(id))?)
-            }
-            None => serde_json::to_value(&p.config.classes),
-        },
-        Kind::Plugin => match id {
-            Some(id) => serde_json::to_value(p.plugins.get(id).ok_or_else(|| not_found(id))?),
-            None => serde_json::to_value(p.plugins.keys().collect::<Vec<_>>()),
-        },
-    };
-    v.map_err(|e| json!({"error": e.to_string()}))
-}
-
-fn describe_block(b: &Block) -> String {
-    match b {
-        Block::Npc(n) => {
-            let talk = match &n.talk {
-                Some(Talk::One(d)) => format!(" talk={d}"),
-                Some(Talk::Cases(c)) => format!(
-                    " talk=[{}]",
-                    c.iter()
-                        .map(|x| x.dialogue.as_str())
-                        .collect::<Vec<_>>()
-                        .join(",")
-                ),
-                None => String::new(),
-            };
-            format!("npc {}{talk}", n.npc)
-        }
-        Block::Chest(c) => format!("chest {}", c.chest),
-        Block::Door(d) => format!("door → {}/{}", d.door, d.spawn),
-        Block::EncounterZone(z) => {
-            format!("encounter_zone {}", z.encounter_zone.to_vec().join(","))
-        }
-        Block::Gate(g) => format!("gate {}", g.gate),
-        Block::Spawn(s) => format!("spawn {}", s.spawn),
-        Block::Script(s) => format!("script（{} 個指令）", s.script.len()),
-        Block::Shop(b) => format!("shop {}", b.shop.join("、")),
-        Block::Inn(b) => format!("inn {} 金幣", b.inn),
-        Block::Sign(b) => format!("sign 「{}」", b.sign.replace('\n', " ")),
-        Block::SavePoint(_) => "save_point".to_string(),
-        Block::Vehicle(v) => format!("vehicle {}（{}）", v.vehicle, v.on_tiles().join("、")),
-        Block::Building(b) => {
-            let (w, h) = b.size();
-            format!("building {:?} {w}×{h}", b.building).to_lowercase()
-        }
-    }
-}
-
-pub fn summary(p: &Project) -> Value {
-    let r = validate(p);
-    let maps: Vec<Value> = p
-        .maps
-        .values()
-        .map(|m| {
-            let w = m.grid.first().map(|r| r.chars().count()).unwrap_or(0);
-            let mut tiles = serde_json::Map::new();
-            let mut blocks = serde_json::Map::new();
-            for (k, e) in &m.legend {
-                match e {
-                    LegendEntry::Tile(t) => {
-                        tiles.insert(k.clone(), json!(t));
-                    }
-                    LegendEntry::Block(b) => {
-                        blocks.insert(k.clone(), json!(describe_block(b)));
-                    }
-                }
-            }
-            json!({
-                "id": m.id,
-                "name": m.name,
-                "size": format!("{w}x{}", m.grid.len()),
-                "neighbors": m.neighbors,
-                "tiles": tiles,
-                "blocks": blocks,
-            })
-        })
-        .collect();
-    let quests: Vec<Value> = p
-        .quests
-        .iter()
-        .map(|(id, q)| {
-            let obj: Vec<String> = q
-                .objectives
-                .iter()
-                .map(|o| {
-                    if let Some(e) = &o.defeat {
-                        format!("defeat {e} ×{}", o.count)
-                    } else if let Some(i) = &o.collect {
-                        format!("collect {i} ×{}", o.count)
-                    } else {
-                        format!("talk {}", o.talk.as_deref().unwrap_or("?"))
-                    }
-                })
-                .collect();
-            json!({"id": id, "name": q.name, "giver": q.giver, "objectives": obj})
-        })
-        .collect();
-    let raw = r
-        .warnings
-        .iter()
-        .filter(|w| w.code == "raw_script_used")
-        .count();
-    json!({
-        "title": p.config.title,
-        "start": format!("{}/{}", p.config.start.map, p.config.start.spawn),
-        "maps": maps,
-        "dialogues": p.dialogues.keys().collect::<Vec<_>>(),
-        "quests": quests,
-        "items": p.items.values().map(|i| format!("{}（{}）", i.id, i.name)).collect::<Vec<_>>(),
-        "enemies": p.enemies.values().map(|e| format!("{}（{} HP{}）", e.id, e.name, e.hp)).collect::<Vec<_>>(),
-        "encounters": p.encounters.values().map(|e| format!("{} = {}", e.id, e.enemies.join("+"))).collect::<Vec<_>>(),
-        "errors": r.errors.len(),
-        "warnings": r.warnings.len(),
-        "raw_script_used": raw > 0,
-    })
 }
 
 /// 找 rpg-player：與 rpg-mcp 同目錄，否則用 PATH。

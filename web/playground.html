@@ -44,6 +44,18 @@
     #issues .row { cursor: pointer; padding: 2px 0; }
     #issues .row:hover { text-decoration: underline; }
     #issues .e { color: var(--err); } #issues .ok { color: var(--ok); } #issues .wn { color: var(--num); }
+    #console { grid-area: edit; display: none; flex-direction: column; gap: 6px; padding: 8px 10px; overflow: hidden; }
+    body.mcp #console { display: flex; }
+    body.mcp #edit { display: none; }
+    #console .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    #console select { background: #2d3546; color: var(--text); border: 1px solid #3c4558; border-radius: 5px; padding: 4px; font: inherit; }
+    #tdesc { color: var(--muted); font-size: 13px; }
+    #targs { height: 110px; resize: vertical; background: #10141b; color: var(--text); border: 1px solid var(--line);
+      border-radius: 5px; padding: 6px 8px; font: 13px/19px ui-monospace, Consolas, monospace; }
+    #tlog { flex: 1; overflow: auto; background: #10141b; border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px;
+      font: 12.5px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+    #tlog .req { color: var(--key); } #tlog .res { color: var(--str); } #tlog .bad { color: var(--err); }
+    #tlog .more { color: var(--muted); cursor: pointer; text-decoration: underline; }
     #game { grid-area: game; border: 0; width: 100%; height: 100%; background: #000; border-left: 1px solid var(--line); }
     #drop { position: fixed; inset: 0; z-index: 9; display: none; align-items: center; justify-content: center;
       background: rgba(0, 0, 0, 0.65); color: #fff; font-size: 20px; border: 3px dashed #8af; }
@@ -63,12 +75,23 @@
     <button id="reset" title="丟掉這裡的修改，回到原本的專案">還原</button>
     <button id="zip">下載 zip</button>
     <button id="open">載入本機專案</button>
+    <button id="mcp" title="在瀏覽器裡跑 rpg-mcp 的工具">MCP 工具台</button>
     <input type="file" id="pick" accept=".zip,.json" hidden>
     <a href="./" target="_blank">只開遊戲</a>
   </header>
   <nav id="files"></nav>
   <div id="edit"><div id="gutter"></div><div id="wrap"><pre id="hl"></pre><textarea id="src" spellcheck="false"
     autocomplete="off" autocapitalize="off"></textarea></div></div>
+  <div id="console">
+    <div class="row">
+      <select id="tool"></select>
+      <button class="primary" id="run">執行</button>
+      <button id="tclear">清除紀錄</button>
+    </div>
+    <div id="tdesc"></div>
+    <textarea id="targs" spellcheck="false"></textarea>
+    <div id="tlog"></div>
+  </div>
   <div id="issues">載入中……</div>
   <iframe id="game" src="index.html?embed=1" title="遊戲畫面"></iframe>
 </div>
@@ -200,7 +223,75 @@
     send("edit", files);
   }
 
+  // ───── MCP 工具台（issue #77）：在瀏覽器裡跑 rpg-mcp 的工具，改的就是遊樂場的專案 ─────
+  var TOOLS = [
+    ["get_summary", "專案概要：地圖、積木、任務、道具、怪物，以及錯誤和警告數。", {}],
+    ["read_entry", "讀一筆資料的完整 JSON。kind 可以是 project、map、dialogue、quest、item、enemy、encounter、skill、plugin……", { kind: "map", id: "village_01" }],
+    ["find_references", "找一個 ID 在哪裡被用到。", { id: "potion_hp" }],
+    ["apply_changes", "批次新增、修改、刪除；驗證通過才套用，遊戲畫面馬上換上。dry_run: true 只檢查。",
+      { changes: [{ op: "upsert", kind: "item", id: "apple", data: { id: "apple", name: "蘋果", price: 5, heal: 10, description: "回復 10 HP" } }] }],
+    ["validate", "驗證整個專案，回傳錯誤和警告。", {}],
+    ["generate_map", "產生新地圖（village、forest、cave）。預設只給草稿，加 dry_run: false 才加進專案。",
+      { id: "new_cave", kind: "cave", width: 16, height: 10, seed: 1, exits: ["west"] }],
+    ["simulate", "自動試玩：goal 是 all_quests、quest:任務ID、item:道具ID 或 map:地圖ID。", { goal: "all_quests", seed: 1 }],
+    ["balance_report", "各等級打各遇敵組合的勝率與回合數。", { levels: [1, 3, 5] }],
+    ["list_plugins", "列出擴充腳本提供的指令與條件。", {}],
+    ["run_plugin", "試跑一個外掛函式（不改專案）。", { call: "guide.bonus", args: { per_level: 5 }, game: { level: 3 } }],
+    ["get_schema", "某一種資料的 JSON Schema（寫 data 前先查）。", { kind: "quest" }],
+  ];
+  var rpcId = 0;
+  TOOLS.forEach(function (t) {
+    var o = document.createElement("option");
+    o.value = t[0]; o.textContent = t[0];
+    $("tool").appendChild(o);
+  });
+  function pickTool() {
+    var t = TOOLS.filter(function (x) { return x[0] === $("tool").value; })[0];
+    $("tdesc").textContent = t[1] + "（project_dir 不用給，用的就是左邊這個專案）";
+    $("targs").value = JSON.stringify(t[2], null, 2);
+  }
+  $("tool").onchange = pickTool;
+  pickTool();
+  function logLine(cls, text) {
+    var d = document.createElement("div");
+    d.className = cls;
+    if (text.length > 1500) {
+      d.textContent = text.slice(0, 1500) + "…";
+      var m = document.createElement("span");
+      m.className = "more"; m.textContent = " 展開";
+      m.onclick = function () { d.textContent = text; };
+      d.appendChild(m);
+    } else d.textContent = text;
+    $("tlog").appendChild(d);
+    $("tlog").scrollTop = $("tlog").scrollHeight;
+  }
+  $("mcp").onclick = function () {
+    document.body.classList.toggle("mcp");
+    $("mcp").textContent = document.body.classList.contains("mcp") ? "回到編輯器" : "MCP 工具台";
+  };
+  $("tclear").onclick = function () { $("tlog").innerHTML = ""; };
+  $("run").onclick = function () {
+    var args;
+    try { args = JSON.parse($("targs").value || "{}"); }
+    catch (e) { logLine("bad", "參數不是正確的 JSON：" + e.message); return; }
+    var name = $("tool").value;
+    logLine("req", "→ " + JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method: "tools/call", params: { name: name, arguments: args } }));
+    game.contentWindow.rpgInbox = JSON.stringify({ mode: "tool", tool: name, args: args });
+  };
+
   window.rpgOnReport = function (r) {
+    if (r.kind === "tool") {
+      logLine(r.ok ? "res" : "bad", "← " + (r.ok ? "" : "isError ") + JSON.stringify(r.result, null, 2));
+      if (r.files) {
+        // 工具改了專案：左邊的檔案換成新的（images 保留）
+        Object.keys(files).forEach(function (n) { if (editable(n) && !(n in r.files)) delete files[n]; });
+        Object.keys(r.files).forEach(function (n) { files[n] = r.files[n]; });
+        save();
+        open(current && files[current] !== undefined ? current : "project.json");
+        logLine("res", "（專案已更新，左邊的檔案和遊戲畫面都換上了）");
+      }
+      return;
+    }
     if (r.kind === "files") {
       if (base) return;
       base = r.files;

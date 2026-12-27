@@ -8,7 +8,7 @@
 
 **▶ 在瀏覽器直接試玩範例遊戲：https://chiisen.github.io/ai-rpg-engine/**（方向鍵或滑鼠點擊移動、Space 對話、Esc 選單、F5 存檔在瀏覽器裡；每次推 main 自動更新）
 
-**✎ 遊樂場：https://chiisen.github.io/ai-rpg-engine/playground.html** 一邊改遊戲的 JSON 一邊看畫面變化（修改只存在你的瀏覽器，可以下載成 zip）。也可以把 `game_data` 資料夾、zip 或匯出的 `game.json` 拖進遊戲畫面玩自己的專案，檔案不會上傳。
+**✎ 遊樂場：https://chiisen.github.io/ai-rpg-engine/playground.html** 一邊改遊戲的 JSON 一邊看畫面變化（修改只存在你的瀏覽器，可以下載成 zip）。按「MCP 工具台」可以在瀏覽器裡直接跑 rpg-mcp 的工具（get_summary、apply_changes、generate_map、simulate 等），就像 AI 在本機操作一樣。也可以把 `game_data` 資料夾、zip 或匯出的 `game.json` 拖進遊戲畫面玩自己的專案，檔案不會上傳。
 
 **⏵ 重播：https://chiisen.github.io/ai-rpg-engine/replay.html** 看一段實際錄下的過程：Claude 透過 rpg-mcp 一步步加一個新任務，右邊的遊戲畫面跟著變。不需要 API 金鑰。
 

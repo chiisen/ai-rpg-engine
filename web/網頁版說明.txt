@@ -20,6 +20,8 @@
 打開 http://localhost:8080/playground.html：左邊選檔案直接改 JSON，停止打字就自動套用，
 遊戲畫面馬上換上（保留目前位置）；有錯會標在那一行，遊戲先維持原樣。
 修改只存在這個瀏覽器，「下載 zip」可以帶走（game_data 加 assets）。
+「MCP 工具台」可以在瀏覽器裡跑 rpg-mcp 的工具（get_summary、apply_changes、generate_map、simulate……），
+改的就是遊樂場的專案；要讀寫檔案的工具（匯出、預覽圖、復原）要用本機的 rpg-mcp。
 
 【載入本機專案】
 把 game_data 資料夾、整個專案資料夾、zip 或匯出的 game.json 拖進遊戲畫面（或遊樂場）就能玩，
