@@ -181,6 +181,8 @@ pub fn export(
         )?;
         for name in [
             "index.html",
+            "playground.html",
+            "rpg-files.js",
             "mq_js_bundle.js",
             "rpg-player.wasm",
             "serve.bat",

@@ -7,12 +7,22 @@
   <style>
     html, body, canvas { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
       position: absolute; background: black; z-index: 0; touch-action: none; }
+    #rpg-msg { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 10;
+      max-width: min(92vw, 640px); max-height: 70vh; overflow: auto; display: none;
+      background: rgba(20, 24, 34, 0.95); color: #eee; border: 1px solid #556; border-radius: 8px;
+      padding: 10px 14px; font: 14px/1.5 system-ui, sans-serif; white-space: pre-wrap; }
+    #rpg-msg.err { border-color: #c55; }
+    #rpg-drop { position: fixed; inset: 0; z-index: 9; display: none; align-items: center; justify-content: center;
+      background: rgba(0, 0, 0, 0.6); color: #fff; font: 20px system-ui, sans-serif; border: 3px dashed #8af; }
   </style>
 </head>
 <body>
   <canvas id="glcanvas" tabindex="1"></canvas>
+  <div id="rpg-msg"></div>
+  <div id="rpg-drop">放開就載入這個專案（只在這個瀏覽器裡讀，不會上傳）</div>
   <!-- mq_js_bundle.js 來自 macroquad（MIT / Apache-2.0） -->
   <script src="mq_js_bundle.js"></script>
+  <script src="rpg-files.js"></script>
   <script>
     // 存檔放在瀏覽器的 localStorage（rpg-player 的 storage.rs 呼叫這三個函式）
     miniquad_add_plugin({
@@ -63,6 +73,78 @@
         };
       },
     });
+    // 網頁工具和遊戲互傳資料（issue #74、#75）：把 {mode, files} 放進 window.rpgInbox，
+    // 遊戲每一幀取一次；處理完的結果交給 window.rpgOnReport（在遊樂場裡交給父頁面）。
+    var embedded = /[?&]embed=1/.test(location.search);
+    window.rpgInbox = null;
+    var inboxBytes = null;
+    miniquad_add_plugin({
+      name: "rpg_bridge",
+      version: 1,
+      register_plugin: function (importObject) {
+        importObject.env.rpg_inbox_len = function () {
+          if (window.rpgInbox === null) return -1;
+          inboxBytes = new TextEncoder().encode(window.rpgInbox);
+          return inboxBytes.length;
+        };
+        importObject.env.rpg_inbox_take = function (buf, len) {
+          new Uint8Array(wasm_memory.buffer, buf, len).set(inboxBytes.subarray(0, len));
+          window.rpgInbox = null;
+          inboxBytes = null;
+        };
+        importObject.env.rpg_report = function (ptr, len) {
+          var r;
+          try { r = JSON.parse(new TextDecoder().decode(new Uint8Array(wasm_memory.buffer, ptr, len))); }
+          catch (e) { console.error(e); return; }
+          if (embedded && window.parent !== window && window.parent.rpgOnReport) window.parent.rpgOnReport(r);
+          else if (window.rpgOnReport) window.rpgOnReport(r);
+        };
+      },
+    });
+    var msg = document.getElementById("rpg-msg"), msgTimer = null;
+    function showMsg(text, isErr, keep) {
+      clearTimeout(msgTimer);
+      msg.textContent = text;
+      msg.className = isErr ? "err" : "";
+      msg.style.display = "block";
+      if (!keep) msgTimer = setTimeout(function () { msg.style.display = "none"; }, 4000);
+    }
+    msg.addEventListener("click", function () { msg.style.display = "none"; });
+    window.rpgOnReport = function (r) {
+      if (r.kind !== "result") return;
+      if (r.ok) {
+        showMsg("已載入「" + r.title + "」（" + r.maps + " 張地圖）" +
+          (r.warnings.length ? "，" + r.warnings.length + " 個警告" : ""), false);
+        return;
+      }
+      var lines = r.errors.slice(0, 10).map(function (e) { return "・" + e.path + "：" + e.message; });
+      if (r.errors.length > 10) lines.push("……還有 " + (r.errors.length - 10) + " 個");
+      showMsg("專案有 " + r.errors.length + " 個錯誤，沒有載入（點這裡關掉）：\n" + lines.join("\n"), true, true);
+    };
+    // 拖放本機專案（issue #75）：game_data 資料夾、整個專案資料夾、zip，或匯出的 game.json
+    if (embedded) {
+      // 在遊樂場裡：拖到遊戲畫面上的東西交給遊樂場處理
+      window.addEventListener("dragover", function (e) { e.preventDefault(); });
+      window.addEventListener("drop", function (e) {
+        e.preventDefault();
+        if (window.parent.rpgDrop) window.parent.rpgDrop(e.dataTransfer);
+      });
+    } else {
+      var drop = document.getElementById("rpg-drop"), depth = 0;
+      window.addEventListener("dragenter", function (e) { e.preventDefault(); depth++; drop.style.display = "flex"; });
+      window.addEventListener("dragleave", function () { if (--depth <= 0) { depth = 0; drop.style.display = "none"; } });
+      window.addEventListener("dragover", function (e) { e.preventDefault(); });
+      window.addEventListener("drop", function (e) {
+        e.preventDefault();
+        depth = 0;
+        drop.style.display = "none";
+        showMsg("讀取中……", false, true);
+        RpgFiles.readDrop(e.dataTransfer).then(function (entries) {
+          window.rpgInbox = JSON.stringify({ mode: "load", files: RpgFiles.toProjectFiles(entries) });
+          showMsg("驗證中……", false, true);
+        }).catch(function (err) { showMsg(String(err.message || err), true, true); });
+      });
+    }
     // 手機直拿時把遊戲轉 90 度鋪滿整個螢幕（橫著看），觸控座標跟著轉回來
     var rotated = false;
     function layout() {

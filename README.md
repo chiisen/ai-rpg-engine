@@ -8,6 +8,8 @@
 
 **▶ Play the sample game in your browser: https://chiisen.github.io/ai-rpg-engine/** (arrow keys or mouse clicks to move, Space to talk, Esc for the menu, F5 to save in the browser; rebuilt automatically on every push to main).
 
+**✎ Playground: https://chiisen.github.io/ai-rpg-engine/playground.html** edit the game's JSON next to the running game and see changes at once (your edits stay in your browser; download them as a zip). You can also drag a `game_data` folder, a zip or an exported `game.json` onto the game to play your own project; nothing is uploaded.
+
 **⬇ Download the Windows, Linux, macOS and web builds: [Releases](https://github.com/chiisen/ai-rpg-engine/releases/latest)** (the quick-start guide inside is in Traditional Chinese).
 
 An **AI-first** 2D RPG engine and MCP server, written in Rust.

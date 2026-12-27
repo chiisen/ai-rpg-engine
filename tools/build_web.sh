@@ -8,7 +8,7 @@ rustup target add wasm32-unknown-unknown >/dev/null
 cargo build --release -p rpg-player --target wasm32-unknown-unknown
 mkdir -p "$ROOT/dist/web"
 cp "$ROOT/target/wasm32-unknown-unknown/release/rpg-player.wasm" "$ROOT/dist/web/"
-cp "$ROOT/web/index.html" "$ROOT/web/mq_js_bundle.js" "$ROOT/web/serve.bat" "$ROOT/web/serve.ps1" "$ROOT/web/網頁版說明.txt" "$ROOT/dist/web/"
+cp "$ROOT/web/index.html" "$ROOT/web/playground.html" "$ROOT/web/rpg-files.js" "$ROOT/web/mq_js_bundle.js" "$ROOT/web/serve.bat" "$ROOT/web/serve.ps1" "$ROOT/web/網頁版說明.txt" "$ROOT/dist/web/"
 if [ "${1:-}" != "" ]; then
   cargo run --release -p rpg-player -- pack "$1" -o "$ROOT/dist/web/game.json"
 fi

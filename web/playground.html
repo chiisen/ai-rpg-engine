@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <title>AI RPG Engine 遊樂場</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    :root { --bg: #14171f; --panel: #1c212c; --line: #2c3342; --text: #dde3ee; --muted: #8b95a8;
+      --key: #8cc8ff; --str: #b5e08c; --num: #f2b66d; --kw: #e88bd6; --com: #6c7690; --err: #ff6b6b; --ok: #6fdc8c; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+      font: 14px/1.45 system-ui, "Noto Sans TC", sans-serif; }
+    #app { display: grid; height: 100%; grid-template-columns: 180px minmax(280px, 1fr) minmax(320px, 1.1fr);
+      grid-template-rows: auto 1fr auto; grid-template-areas: "bar bar bar" "files edit game" "files issues game"; }
+    header { grid-area: bar; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+      padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
+    header h1 { font-size: 15px; margin: 0 8px 0 0; }
+    header a { color: var(--key); }
+    button { background: #2d3546; color: var(--text); border: 1px solid #3c4558; border-radius: 5px;
+      padding: 4px 10px; font: inherit; cursor: pointer; }
+    button:hover { background: #374157; }
+    button.primary { background: #2f5fa8; border-color: #3d72c4; }
+    label { color: var(--muted); display: flex; gap: 4px; align-items: center; }
+    #files { grid-area: files; overflow: auto; border-right: 1px solid var(--line); padding: 6px 0; }
+    #files div { padding: 3px 10px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      font: 13px ui-monospace, Consolas, monospace; }
+    #files div:hover { background: #222838; }
+    #files div.on { background: #2a3550; }
+    #files div.changed::after { content: " ●"; color: var(--num); }
+    #files div.bad::after { content: " ●"; color: var(--err); }
+    #edit { grid-area: edit; position: relative; overflow: hidden; display: flex; }
+    #gutter { width: 46px; padding: 8px 6px 8px 0; text-align: right; color: var(--com); background: var(--panel);
+      font: 13px/19px ui-monospace, Consolas, monospace; overflow: hidden; white-space: pre; user-select: none; }
+    #gutter .bad { color: #fff; background: #8a2c2c; }
+    #wrap { position: relative; flex: 1; overflow: hidden; }
+    #hl, #src { position: absolute; inset: 0; margin: 0; padding: 8px 10px; border: 0; overflow: auto;
+      font: 13px/19px ui-monospace, Consolas, monospace; white-space: pre; tab-size: 2; }
+    #hl { pointer-events: none; color: var(--text); }
+    #src { background: transparent; color: transparent; caret-color: #fff; resize: none; outline: none; }
+    #src::selection { background: rgba(120, 160, 255, 0.35); }
+    .k { color: var(--key); } .s { color: var(--str); } .n { color: var(--num); } .w { color: var(--kw); } .c { color: var(--com); }
+    #issues { grid-area: issues; max-height: 30vh; overflow: auto; border-top: 1px solid var(--line);
+      padding: 6px 10px; background: var(--panel); font-size: 13px; }
+    #issues .row { cursor: pointer; padding: 2px 0; }
+    #issues .row:hover { text-decoration: underline; }
+    #issues .e { color: var(--err); } #issues .ok { color: var(--ok); } #issues .wn { color: var(--num); }
+    #game { grid-area: game; border: 0; width: 100%; height: 100%; background: #000; border-left: 1px solid var(--line); }
+    #drop { position: fixed; inset: 0; z-index: 9; display: none; align-items: center; justify-content: center;
+      background: rgba(0, 0, 0, 0.65); color: #fff; font-size: 20px; border: 3px dashed #8af; }
+    @media (max-width: 900px) {
+      #app { grid-template-columns: 1fr; grid-template-rows: auto 38vh auto 34vh auto;
+        grid-template-areas: "bar" "game" "files" "edit" "issues"; }
+      #files { display: flex; flex-wrap: wrap; max-height: 20vh; border-right: 0; border-bottom: 1px solid var(--line); }
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>AI RPG Engine 遊樂場</h1>
+    <button class="primary" id="apply" title="Ctrl+S">套用</button>
+    <label><input type="checkbox" id="auto" checked> 停止打字就自動套用</label>
+    <button id="reset" title="丟掉這裡的修改，回到原本的專案">還原</button>
+    <button id="zip">下載 zip</button>
+    <button id="open">載入本機專案</button>
+    <input type="file" id="pick" accept=".zip,.json" hidden>
+    <a href="./" target="_blank">只開遊戲</a>
+  </header>
+  <nav id="files"></nav>
+  <div id="edit"><div id="gutter"></div><div id="wrap"><pre id="hl"></pre><textarea id="src" spellcheck="false"
+    autocomplete="off" autocapitalize="off"></textarea></div></div>
+  <div id="issues">載入中……</div>
+  <iframe id="game" src="index.html?embed=1" title="遊戲畫面"></iframe>
+</div>
+<div id="drop">放開就載入這個專案（只在這個瀏覽器裡讀，不會上傳）</div>
+<script src="rpg-files.js"></script>
+<script>
+(function () {
+  "use strict";
+  // 遊樂場（issue #74、#75）：改專案的 JSON，遊戲畫面馬上換上（保留目前位置）。
+  // 修改只存在這個瀏覽器的 localStorage，「下載 zip」可以帶走。
+  var KEY = "ai-rpg-engine:playground";
+  var $ = function (id) { return document.getElementById(id); };
+  var game = $("game"), src = $("src"), hl = $("hl"), gutter = $("gutter"), issuesEl = $("issues");
+  var base = null;      // 原本的檔案（遊戲一開始回報的）
+  var files = null;     // 目前編輯中的檔案
+  var current = null;   // 正在看的檔案
+  var bad = {};         // 檔案 → 有問題的行號
+  var timer = null;
+
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify({ files: files, base: base })); }
+    catch (e) { setIssues([{ cls: "wn", text: "瀏覽器空間不夠，這次的修改沒有存下來（可以先下載 zip）" }]); }
+  }
+  function send(mode, f) { game.contentWindow.rpgInbox = JSON.stringify({ mode: mode, files: f }); }
+  function editable(name) { return !/^images\//.test(name); }
+
+  // ───── 語法上色 ─────
+  function esc(t) { return t.replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+  function highlight(text, name) {
+    var re = /rhai$/.test(name)
+      ? /(\/\/[^\n]*)|("(?:[^"\\\n]|\\.)*"|`[^`]*`)|\b(fn|let|const|if|else|return|for|in|while|loop|true|false|private|break|continue)\b|(-?\b\d+(?:\.\d+)?\b)/g
+      : /()("(?:[^"\\\n]|\\.)*")(\s*:)?|\b(true|false|null)\b|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)/g;
+    var out = "", last = 0, m;
+    while ((m = re.exec(text))) {
+      out += esc(text.slice(last, m.index));
+      if (/rhai$/.test(name)) {
+        if (m[1]) out += '<span class="c">' + esc(m[1]) + "</span>";
+        else if (m[2]) out += '<span class="s">' + esc(m[2]) + "</span>";
+        else if (m[3]) out += '<span class="w">' + m[3] + "</span>";
+        else out += '<span class="n">' + m[4] + "</span>";
+      } else if (m[2]) {
+        out += '<span class="' + (m[3] ? "k" : "s") + '">' + esc(m[2]) + "</span>" + (m[3] || "");
+      } else if (m[4]) out += '<span class="w">' + m[4] + "</span>";
+      else out += '<span class="n">' + m[5] + "</span>";
+      last = re.lastIndex;
+    }
+    return out + esc(text.slice(last)) + "\n";
+  }
+  function paint() {
+    var text = src.value;
+    hl.innerHTML = highlight(text, current || "");
+    var n = text.split("\n").length, rows = [], badLines = bad[current] || [];
+    for (var i = 1; i <= n; i++) rows.push(badLines.indexOf(i) >= 0 ? '<span class="bad">' + i + "</span>" : String(i));
+    gutter.innerHTML = rows.join("\n");
+    sync();
+  }
+  function sync() { hl.scrollTop = src.scrollTop; hl.scrollLeft = src.scrollLeft; gutter.scrollTop = src.scrollTop; }
+
+  // ───── 檔案清單 ─────
+  function list() {
+    var names = Object.keys(files).filter(editable).sort(function (a, b) {
+      var d = (a.indexOf("/") >= 0) - (b.indexOf("/") >= 0);
+      return d || a.localeCompare(b);
+    });
+    $("files").innerHTML = "";
+    names.forEach(function (n) {
+      var d = document.createElement("div");
+      d.textContent = n;
+      d.title = n;
+      if (n === current) d.className = "on";
+      if (bad[n] && bad[n].length) d.classList.add("bad");
+      else if (!base || base[n] !== files[n]) d.classList.add("changed");
+      d.onclick = function () { open(n); };
+      $("files").appendChild(d);
+    });
+  }
+  function open(name, line) {
+    current = name;
+    src.value = files[name] || "";
+    paint();
+    list();
+    if (line) {
+      src.focus();
+      var lines = src.value.split("\n"), pos = 0;
+      for (var i = 0; i < line - 1 && i < lines.length; i++) pos += lines[i].length + 1;
+      src.setSelectionRange(pos, pos + (lines[line - 1] || "").length);
+      src.scrollTop = Math.max(0, (line - 6) * 19);
+      sync();
+    }
+  }
+
+  // ───── 問題清單 ─────
+  function setIssues(rows) {
+    issuesEl.innerHTML = "";
+    rows.forEach(function (r) {
+      var d = document.createElement("div");
+      d.className = "row " + r.cls;
+      d.textContent = r.text;
+      if (r.file) d.onclick = function () { open(r.file, r.line); };
+      issuesEl.appendChild(d);
+    });
+  }
+  function rowsFor(list, cls) {
+    return list.map(function (e) {
+      var at = RpgFiles.issueFile(e.path, files);
+      var line = at ? RpgFiles.issueLine(files[at.file], at.keys) : 0;
+      if (at && cls === "e") (bad[at.file] = bad[at.file] || []).push(line);
+      return { cls: cls, file: at && at.file, line: line,
+        text: (cls === "e" ? "✗ " : "△ ") + e.path + "：" + e.message + (e.hint ? "（" + e.hint + "）" : "") };
+    });
+  }
+
+  // 先在這裡檢查 JSON 語法（行號比較準），沒問題才交給遊戲驗證
+  function apply() {
+    if (!files) return;
+    bad = {};
+    var rows = [];
+    Object.keys(files).filter(function (n) { return /\.json$/.test(n); }).forEach(function (n) {
+      try { JSON.parse(files[n]); } catch (e) {
+        var m = String(e.message).match(/position (\d+)/), line = 1;
+        if (m) line = files[n].slice(0, +m[1]).split("\n").length;
+        else { var lm = String(e.message).match(/line (\d+)/); if (lm) line = +lm[1]; }
+        (bad[n] = bad[n] || []).push(line);
+        rows.push({ cls: "e", file: n, line: line, text: "✗ " + n + " 第 " + line + " 行：JSON 格式錯誤（" + e.message + "）" });
+      }
+    });
+    if (rows.length) { setIssues(rows); paint(); list(); return; }
+    setIssues([{ cls: "", text: "套用中……" }]);
+    send("edit", files);
+  }
+
+  window.rpgOnReport = function (r) {
+    if (r.kind === "files") {
+      if (base) return;
+      base = r.files;
+      var saved = null;
+      try { saved = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) {}
+      if (saved && saved.base && JSON.stringify(saved.base) === JSON.stringify(base) &&
+          JSON.stringify(saved.files) !== JSON.stringify(base)) {
+        files = saved.files;
+        open("project.json");
+        apply();
+        setIssues([{ cls: "wn", text: "已套用你上次在這個瀏覽器的修改；按「還原」回到原本的專案。" }]);
+      } else {
+        files = JSON.parse(JSON.stringify(base));
+        open(files["maps/village_01.json"] ? "maps/village_01.json" : "project.json");
+        setIssues([{ cls: "", text: "左邊選檔案，改完畫面就會跟著變（保留目前位置）。也可以把專案資料夾、zip 或 game.json 拖進來。" }]);
+      }
+      return;
+    }
+    if (r.kind !== "result") return;
+    bad = {};
+    if (r.ok) {
+      var rows = [{ cls: "ok", text: "✓ " + (r.mode === "load" ? "已載入「" + r.title + "」" : "已套用") +
+        (r.warnings.length ? "，" + r.warnings.length + " 個警告" : "") }];
+      setIssues(rows.concat(rowsFor(r.warnings, "wn")));
+      if (r.mode === "load") { base = JSON.parse(JSON.stringify(files)); }
+      save();
+    } else {
+      setIssues([{ cls: "e", text: "專案有 " + r.errors.length + " 個錯誤，遊戲先維持原樣：" }]
+        .concat(rowsFor(r.errors, "e"), rowsFor(r.warnings || [], "wn")));
+    }
+    paint();
+    list();
+  };
+
+  // 遊戲（wasm）準備好之前送的東西會被收走但沒人處理；一直問到回報為止
+  var ask = setInterval(function () {
+    if (base) { clearInterval(ask); return; }
+    try { if (game.contentWindow && game.contentWindow.rpgInbox === null) send("dump", {}); } catch (e) {}
+  }, 500);
+
+  src.addEventListener("input", function () {
+    files[current] = src.value;
+    paint();
+    save();
+    clearTimeout(timer);
+    if ($("auto").checked) timer = setTimeout(apply, 800);
+  });
+  src.addEventListener("scroll", sync);
+  src.addEventListener("keydown", function (e) {
+    if (e.key === "Tab") {
+      e.preventDefault();
+      var s = src.selectionStart;
+      src.setRangeText("  ", s, src.selectionEnd, "end");
+      src.dispatchEvent(new Event("input"));
+    } else if ((e.ctrlKey || e.metaKey) && e.key === "s") {
+      e.preventDefault();
+      apply();
+    }
+  });
+  $("apply").onclick = apply;
+  $("reset").onclick = function () {
+    if (!base || !confirm("丟掉這裡的修改，回到原本的專案？")) return;
+    files = JSON.parse(JSON.stringify(base));
+    localStorage.removeItem(KEY);
+    open(current && files[current] !== undefined ? current : "project.json");
+    apply();
+  };
+  $("zip").onclick = function () {
+    if (!files) return;
+    var out = {};
+    Object.keys(files).forEach(function (n) {
+      if (editable(n)) out["game_data/" + n] = files[n];
+      else {
+        var bin = atob(files[n]), u8 = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+        out["assets/" + n.replace(/^images\//, "")] = u8;
+      }
+    });
+    var title = "game";
+    try { title = JSON.parse(files["project.json"]).title || title; } catch (e) {}
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(RpgFiles.makeZip(out));
+    a.download = title + ".zip";
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+  };
+
+  // ───── 載入本機專案（issue #75） ─────
+  function load(promise) {
+    setIssues([{ cls: "", text: "讀取中……" }]);
+    promise.then(function (entries) {
+      files = RpgFiles.toProjectFiles(entries);
+      open("project.json");
+      setIssues([{ cls: "", text: "驗證中……" }]);
+      send("load", files);
+    }).catch(function (err) { setIssues([{ cls: "e", text: "✗ " + (err.message || err) }]); });
+  }
+  $("open").onclick = function () { $("pick").click(); };
+  $("pick").onchange = function () {
+    var f = this.files[0];
+    if (!f) return;
+    load(f.arrayBuffer().then(function (buf) {
+      return /\.zip$/i.test(f.name) ? RpgFiles.readZip(buf) : [{ path: f.name, bytes: new Uint8Array(buf) }];
+    }));
+    this.value = "";
+  };
+  window.rpgDrop = function (dt) { load(RpgFiles.readDrop(dt)); };
+  var drop = $("drop"), depth = 0;
+  window.addEventListener("dragenter", function (e) { e.preventDefault(); depth++; drop.style.display = "flex"; });
+  window.addEventListener("dragleave", function () { if (--depth <= 0) { depth = 0; drop.style.display = "none"; } });
+  window.addEventListener("dragover", function (e) { e.preventDefault(); });
+  window.addEventListener("drop", function (e) {
+    e.preventDefault();
+    depth = 0;
+    drop.style.display = "none";
+    load(RpgFiles.readDrop(e.dataTransfer));
+  });
+})();
+</script>
+</body>
+</html>

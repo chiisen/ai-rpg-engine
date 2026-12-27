@@ -74,7 +74,7 @@ jobs:
       - name: 整理要上傳的網頁檔（內建範例：引擎導覽）
         run: |
           mkdir -p site
-          cp target/wasm32-unknown-unknown/release/rpg-player.wasm web/index.html web/mq_js_bundle.js site/
+          cp target/wasm32-unknown-unknown/release/rpg-player.wasm web/index.html web/playground.html web/rpg-files.js web/mq_js_bundle.js site/
           # 找不到 game.json 時回 404，播放器就改玩內建範例
           printf '<!DOCTYPE html><meta charset="utf-8"><title>404</title><p>找不到這個頁面。<a href="./">回到遊戲</a></p>\n' > site/404.html
           ls -la site

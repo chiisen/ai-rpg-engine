@@ -1178,6 +1178,84 @@ impl App {
     }
 
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    /// 網頁送來的專案（issue #74、#75）：先驗證，有錯就回報、遊戲照舊；沒錯才換上。
+    /// edit 保留目前位置，load 換成新專案並回到標題畫面。
+    #[cfg(target_arch = "wasm32")]
+    fn apply_inbox(&mut self, text: &str) {
+        use serde_json::json;
+        let issues = |list: &[rpg_schema::Issue]| -> serde_json::Value {
+            serde_json::to_value(list).unwrap_or_default()
+        };
+        let inbox: crate::bridge::Inbox = match serde_json::from_str(text) {
+            Ok(x) => x,
+            Err(e) => {
+                crate::bridge::report(&json!({
+                    "kind": "result",
+                    "ok": false,
+                    "errors": [{"code": "parse_error", "path": "inbox", "message": format!("資料格式錯誤：{e}")}],
+                }));
+                return;
+            }
+        };
+        if inbox.mode == "dump" {
+            let files = self
+                .project
+                .as_ref()
+                .map(|p| p.to_files())
+                .unwrap_or_default();
+            crate::bridge::report(&json!({"kind": "files", "files": files}));
+            return;
+        }
+        let p = match Project::parse_files(&inbox.files) {
+            Ok(p) => p,
+            Err(errors) => {
+                crate::bridge::report(
+                    &json!({"kind": "result", "ok": false, "errors": issues(&errors), "warnings": []}),
+                );
+                return;
+            }
+        };
+        let r = validate(&p);
+        if !r.ok() {
+            crate::bridge::report(&json!({
+                "kind": "result",
+                "ok": false,
+                "errors": issues(&r.errors),
+                "warnings": issues(&r.warnings),
+            }));
+            return;
+        }
+        let images: Vec<(String, Vec<u8>)> = inbox
+            .files
+            .iter()
+            .filter_map(|(k, v)| {
+                let name = k.strip_prefix("images/")?.strip_suffix(".png")?;
+                Some((name.to_string(), rpg_schema::b64::decode(v)?))
+            })
+            .collect();
+        let title = p.config.title.clone();
+        let maps = p.maps.len();
+        if inbox.mode == "load" {
+            self.engine = None;
+            self.screen = Screen::Title { cursor: 0 };
+            self.slot = 1;
+            self.autosave_map.clear();
+            self.assets.set_embedded(images);
+            self.audio.set_project(&p);
+        } else if !images.is_empty() {
+            self.assets.add_embedded(images);
+        }
+        self.set_project(p);
+        crate::bridge::report(&json!({
+            "kind": "result",
+            "ok": true,
+            "mode": inbox.mode,
+            "title": title,
+            "maps": maps,
+            "warnings": issues(&r.warnings),
+        }));
+    }
+
     fn set_project(&mut self, p: Project) {
         *self.light_cache.borrow_mut() = None;
         let report = validate(&p);
@@ -1774,6 +1852,11 @@ impl App {
             if is_key_pressed(KeyCode::F9) && self.pending.is_none() {
                 self.ask_load();
             }
+        }
+        // 網頁遊樂場改了檔案、或拖進另一個專案（issue #74、#75）
+        #[cfg(target_arch = "wasm32")]
+        if let Some(text) = crate::bridge::take() {
+            self.apply_inbox(&text);
         }
 
         // 開發用熱鍵要按住 Shift，避免誤按

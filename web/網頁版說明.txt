@@ -16,6 +16,15 @@
 用 rpg-player.exe pack <專案資料夾> -o game.json，把 game.json 放進這個資料夾，
 重新整理網頁就會玩你的遊戲；沒有 game.json 時玩內建範例。
 
+【遊樂場（playground.html）】
+打開 http://localhost:8080/playground.html：左邊選檔案直接改 JSON，停止打字就自動套用，
+遊戲畫面馬上換上（保留目前位置）；有錯會標在那一行，遊戲先維持原樣。
+修改只存在這個瀏覽器，「下載 zip」可以帶走（game_data 加 assets）。
+
+【載入本機專案】
+把 game_data 資料夾、整個專案資料夾、zip 或匯出的 game.json 拖進遊戲畫面（或遊樂場）就能玩，
+檔案只在瀏覽器裡讀，不會上傳。音檔目前不會一起讀。
+
 【存檔】
 Tab 或右上角「設定」打開系統選單存檔、讀檔，存檔水晶也可以用，存檔放在這個瀏覽器的 localStorage。
 換瀏覽器、換電腦、用無痕模式，或清除網站資料後就讀不到。
