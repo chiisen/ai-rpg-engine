@@ -354,6 +354,7 @@ fn try_generate(o: &GenOptions, exits: &[Side], seed: u64) -> Option<Generated> 
             id: o.id.clone(),
             name: Some(o.name.clone().unwrap_or_else(|| default_name.to_string())),
             music: Some(music.to_string()),
+            ambient: None,
             floor: Some(floor.to_string()),
             grid: rows,
             legend,

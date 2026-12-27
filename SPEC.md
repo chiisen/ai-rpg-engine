@@ -957,3 +957,10 @@ cargo test --workspace
 - 指令 `ending`（可給 `lines`）：捲動製作人員名單（結語、遊戲標題、`credits`、內建素材作者、字型、引擎），按住確定加速、取消跳過，播完回標題。背景音樂用 `ending`。
 - 匯出時寫 `素材作者.txt`：遊戲的 `credits` 加上內建素材來源。
 
+## 音樂與音效檔（issue #61）
+
+- 專案 `assets/audio` 放 ogg 或 wav。地圖 `music`、`sound` 指令、事件音效名稱（例如 `chest`）、`battle`／`title`／`ending`／`game_over` 曲名，有同名音檔就播音檔，否則照舊用參數產生。
+- 地圖 `ambient`：環境音檔名，和背景音樂分開循環（音量較小、戰鬥中停）；背景音樂關掉時一起關。
+- 匯出只帶專案資料裡有寫到的音檔，放 `audio/`，`audio.json` 列出檔名；網頁版在背景下載，到了才播。
+- MCP `list_assets` 列出音檔（source `project_file`，類別 music／ambient／audio）。
+

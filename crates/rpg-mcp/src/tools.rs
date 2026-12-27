@@ -266,7 +266,7 @@ pub fn list() -> Vec<Value> {
         }),
         json!({
             "name": "list_assets",
-            "description": "列出可以用的圖片、音效和音樂：名稱、類別、來源（built_in 內建、project 專案 PNG、character 參數角色、generated 程式產生）、是否已使用、角色圖是否有四方向；另外列出專案用到卻找不到的圖片。寫 sprite 或圖塊名稱前先查這裡。",
+            "description": "列出可以用的圖片、音效和音樂：名稱、類別、來源（built_in 內建、project 專案 PNG、character 參數角色、generated 程式產生、project_file 專案 assets/audio 的 ogg／wav 音檔）、是否已使用、角色圖是否有四方向；另外列出專案用到卻找不到的圖片。音檔類別：music（地圖 music 用到）、ambient（地圖 ambient 環境音）、audio（其他，可當 sound 指令的音效）。寫 sprite、圖塊或音樂名稱前先查這裡。",
             "inputSchema": schema::<AssetArgs>(),
         }),
         json!({
@@ -394,11 +394,14 @@ pub fn call(state: &mut State, name: &str, args: Value) -> Result<Value, Value> 
             let (dir, p) = load(&a.project_dir)?;
             let kind = a.kind.as_deref().unwrap_or("all");
             if ![
-                "all", "sprites", "tiles", "sounds", "music", "sprite", "tile", "sound",
+                "all", "sprites", "tiles", "sounds", "music", "sprite", "tile", "sound", "audio",
+                "ambient",
             ]
             .contains(&kind)
             {
-                return Err(json!({"error": "kind 只能是 sprites、tiles、sounds、music 或 all"}));
+                return Err(
+                    json!({"error": "kind 只能是 sprites、tiles、sounds、music、audio、ambient 或 all"}),
+                );
             }
             let l = rpg_schema::assets::list_assets(&p, dir.parent(), kind);
             Ok(serde_json::to_value(l).unwrap_or_default())

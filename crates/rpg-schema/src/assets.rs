@@ -143,6 +143,68 @@ pub fn project_images(root: &Path) -> Vec<(&'static str, String)> {
     out
 }
 
+/// 音檔副檔名（issue #61）。
+pub const AUDIO_EXTS: &[&str] = &["ogg", "wav"];
+
+/// 專案 assets/audio 底下的音檔：(名稱, 檔名)。
+pub fn project_audio(root: &Path) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let Ok(rd) = std::fs::read_dir(root.join("assets").join("audio")) else {
+        return out;
+    };
+    for e in rd.flatten() {
+        let path = e.path();
+        let ext = path
+            .extension()
+            .and_then(|x| x.to_str())
+            .map(|x| x.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !AUDIO_EXTS.contains(&ext.as_str()) {
+            continue;
+        }
+        if let (Some(stem), Some(file)) = (
+            path.file_stem().and_then(|s| s.to_str()),
+            path.file_name().and_then(|s| s.to_str()),
+        ) {
+            out.push((stem.to_string(), file.to_string()));
+        }
+    }
+    out.sort();
+    out.dedup_by(|a, b| a.0 == b.0);
+    out
+}
+
+/// 專案用到的音檔名稱：專案資料裡任何地方出現的字串（曲名、音效名、環境音），
+/// 加上引擎自己會播的曲名（battle、title、ending、game_over）與事件音效。
+pub fn used_audio(p: &Project, available: &[String]) -> BTreeSet<String> {
+    fn walk(v: &serde_json::Value, want: &BTreeSet<&str>, out: &mut BTreeSet<String>) {
+        match v {
+            serde_json::Value::String(s) if want.contains(s.as_str()) => {
+                out.insert(s.clone());
+            }
+            serde_json::Value::Object(o) => o.values().for_each(|x| walk(x, want, out)),
+            serde_json::Value::Array(a) => a.iter().for_each(|x| walk(x, want, out)),
+            _ => {}
+        }
+    }
+    let want: BTreeSet<&str> = available.iter().map(String::as_str).collect();
+    let mut out = BTreeSet::new();
+    for n in ["battle", "title", "ending", "game_over"]
+        .iter()
+        .chain(SOUND_EVENTS.iter())
+    {
+        if want.contains(n) {
+            out.insert(n.to_string());
+        }
+    }
+    for text in p.to_files().values() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(text) {
+            walk(&v, &want, &mut out);
+        }
+    }
+    out
+}
+
 /// 列出素材。`root` 是專案根目錄（game_data 的上一層），沒有就只列內建與參數產生的。
 /// `kind` 可以是 sprites、tiles、sounds、music 或 all。
 pub fn list_assets(p: &Project, root: Option<&Path>, kind: &str) -> AssetList {
@@ -256,6 +318,34 @@ pub fn list_assets(p: &Project, root: Option<&Path>, kind: &str) -> AssetList {
                 used,
                 four_directions: None,
             });
+        }
+    }
+
+    // 專案的音檔（assets/audio）
+    if let Some(root) = root {
+        let files = project_audio(root);
+        let avail: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
+        let used_a = used_audio(p, &avail);
+        for (name, _) in files {
+            let is_music = p.maps.values().any(|m| m.music.as_deref() == Some(&name))
+                || ["battle", "title", "ending", "game_over"].contains(&name.as_str());
+            let is_ambient = p.maps.values().any(|m| m.ambient.as_deref() == Some(&name));
+            let category = if is_ambient {
+                "ambient"
+            } else if is_music {
+                "music"
+            } else {
+                "audio"
+            };
+            if kind == "all" || kind == "audio" || want(category) {
+                assets.push(AssetEntry {
+                    used: used_a.contains(&name),
+                    name,
+                    category,
+                    source: "project_file",
+                    four_directions: None,
+                });
+            }
         }
     }
 

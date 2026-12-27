@@ -26,6 +26,8 @@ pub struct ExportReport {
     pub images_generated: Vec<String>,
     /// 找不到圖片、遊戲裡會顯示成佔位方塊的名稱。
     pub images_missing: Vec<String>,
+    /// 專案 assets/audio 裡有用到、放進 audio 資料夾的音檔（issue #61）。
+    pub audio_included: Vec<String>,
 }
 
 /// 專案 assets/sprites、assets/tiles 裡、遊戲有用到的圖片。
@@ -89,6 +91,30 @@ pub fn export(
         }
     } else {
         write("game.json", bundle_with_images(p, &images).as_bytes())?;
+    }
+    // 音檔（issue #61）：只帶用到的，放 audio/，audio.json 列出檔名（網頁版背景下載用）
+    let mut audio_included = Vec::new();
+    if let Some(root) = game_data.parent() {
+        let files = rpg_schema::assets::project_audio(root);
+        let avail: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
+        let used = rpg_schema::assets::used_audio(p, &avail);
+        let picked: Vec<&(String, String)> = files.iter().filter(|f| used.contains(&f.0)).collect();
+        if !picked.is_empty() {
+            std::fs::create_dir_all(out.join("audio"))
+                .map_err(|e| format!("建立 audio 資料夾失敗：{e}"))?;
+            for (_, file) in &picked {
+                let bytes = std::fs::read(root.join("assets").join("audio").join(file))
+                    .map_err(|e| format!("讀取音檔 {file} 失敗：{e}"))?;
+                write(&format!("audio/{file}"), &bytes)?;
+                audio_included.push(file.clone());
+            }
+            write(
+                "audio.json",
+                serde_json::to_string(&audio_included)
+                    .unwrap_or_default()
+                    .as_bytes(),
+            )?;
+        }
     }
     write("字型授權-OFL.txt", OFL.as_bytes())?;
     // 素材作者（issue #58）：遊戲的製作人員名單加上內建素材來源
@@ -170,5 +196,6 @@ pub fn export(
         images_builtin: builtin,
         images_generated: generated,
         images_missing: missing,
+        audio_included,
     })
 }

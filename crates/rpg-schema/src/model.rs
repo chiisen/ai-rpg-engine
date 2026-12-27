@@ -1043,9 +1043,13 @@ pub struct MapDef {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// 背景音樂名稱（對應 project.json 的 music；沒有寫參數時依名稱自動產生）。
+    /// 背景音樂名稱：專案 assets/audio 有同名的 ogg／wav 就播音檔，否則對應 project.json 的 music
+    /// （沒有寫參數時依名稱自動產生）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<String>,
+    /// 環境音（issue #61）：assets/audio 裡的音檔名稱（風聲、雨聲），和背景音樂分開循環播放。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ambient: Option<String>,
     /// 積木格子底下的預設地面，預設 grass。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub floor: Option<String>,

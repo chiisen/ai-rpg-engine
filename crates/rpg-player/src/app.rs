@@ -996,6 +996,9 @@ struct App {
     image_inbox: Option<(ImageInbox, usize)>,
     #[cfg(target_arch = "wasm32")]
     images_loaded: usize,
+    /// 網頁版背景下載的音檔（issue #61）。
+    #[cfg(target_arch = "wasm32")]
+    audio_inbox: Option<ImageInbox>,
     /// 任務完成演出與開始時間。
     celebrate: Option<(rpg_core::Celebration, f32)>,
     /// 過場播放（走位、鏡頭、淡入淡出）。
@@ -1188,8 +1191,51 @@ impl App {
         }
     }
 
+    /// 讀專案的音檔（issue #61）：專案的 assets/audio，或匯出遊戲旁邊的 audio 資料夾。
+    #[cfg(not(target_arch = "wasm32"))]
+    fn load_audio_files(&mut self) {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        match self.dir.as_ref().and_then(|d| d.parent()) {
+            Some(root) => dirs.push(root.join("assets").join("audio")),
+            None => {
+                if let Some(d) = std::env::current_exe()
+                    .ok()
+                    .and_then(|x| x.parent().map(PathBuf::from))
+                {
+                    dirs.push(d.join("audio"));
+                }
+                dirs.push(PathBuf::from("audio"));
+            }
+        }
+        let mut files = std::collections::HashMap::new();
+        for d in dirs {
+            let Ok(rd) = std::fs::read_dir(&d) else {
+                continue;
+            };
+            for e in rd.flatten() {
+                let path = e.path();
+                let ext = path
+                    .extension()
+                    .and_then(|x| x.to_str())
+                    .map(|x| x.to_ascii_lowercase())
+                    .unwrap_or_default();
+                if !rpg_schema::assets::AUDIO_EXTS.contains(&ext.as_str()) {
+                    continue;
+                }
+                if let (Some(stem), Ok(bytes)) = (
+                    path.file_stem().and_then(|s| s.to_str()),
+                    std::fs::read(&path),
+                ) {
+                    files.entry(stem.to_string()).or_insert(bytes);
+                }
+            }
+        }
+        self.audio.set_files(files);
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn reload_from_disk(&mut self) {
+        self.load_audio_files();
         let Some(dir) = self.dir.clone() else {
             return;
         };
@@ -1649,6 +1695,16 @@ impl App {
     fn update(&mut self) {
         #[cfg(target_arch = "wasm32")]
         self.receive_images();
+        #[cfg(target_arch = "wasm32")]
+        if let Some(inbox) = &self.audio_inbox {
+            let got: Vec<_> = inbox
+                .lock()
+                .map(|mut v| v.drain(..).collect())
+                .unwrap_or_default();
+            for (name, bytes) in got {
+                self.audio.add_file(name, bytes);
+            }
+        }
         let dt = get_frame_time().min(0.1);
         self.time += dt;
         self.ui.time = self.time;
@@ -2297,6 +2353,15 @@ impl App {
             ),
         };
         self.audio.sync(sounds, want).await;
+        let ambient = match (&self.screen, &self.engine) {
+            (Screen::Playing, Some(e)) if !matches!(e.mode, Mode::Battle(_)) => self
+                .project
+                .as_ref()
+                .and_then(|p| p.maps.get(&e.state.map))
+                .and_then(|m| m.ambient.clone()),
+            _ => None,
+        };
+        self.audio.sync_ambient(ambient).await;
     }
 
     /// 存檔點：打開選存檔欄位的畫面（issue #57）。
@@ -3827,6 +3892,7 @@ impl App {
     /// 網頁版：images.json 列出的圖片在背景一張一張下載，遊戲不用等。
     #[cfg(target_arch = "wasm32")]
     async fn start_image_download(&mut self) {
+        self.start_audio_download().await;
         let Ok(text) = macroquad::file::load_string("images.json").await else {
             return;
         };
@@ -3853,6 +3919,41 @@ impl App {
             }
         });
         self.image_inbox = Some((inbox, total));
+    }
+
+    /// 網頁版：audio.json 列出的音檔（檔名）在背景下載，到了就能播（issue #61）。
+    #[cfg(target_arch = "wasm32")]
+    async fn start_audio_download(&mut self) {
+        let Ok(text) = macroquad::file::load_string("audio.json").await else {
+            return;
+        };
+        let Ok(files) = serde_json::from_str::<Vec<String>>(&text) else {
+            return;
+        };
+        if files.is_empty() {
+            return;
+        }
+        crate::log::line(&format!("背景下載 {} 個音檔", files.len()));
+        let inbox: ImageInbox = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = inbox.clone();
+        macroquad::experimental::coroutines::start_coroutine(async move {
+            for file in files {
+                let name = file
+                    .rsplit_once('.')
+                    .map(|x| x.0)
+                    .unwrap_or(&file)
+                    .to_string();
+                match macroquad::file::load_file(&format!("audio/{file}")).await {
+                    Ok(bytes) => {
+                        if let Ok(mut v) = sink.lock() {
+                            v.push((name, bytes));
+                        }
+                    }
+                    Err(e) => crate::log::line(&format!("音檔下載失敗 {file}：{e}")),
+                }
+            }
+        });
+        self.audio_inbox = Some(inbox);
     }
 
     /// 每幀把背景下載好的圖片交給 assets。
@@ -6180,6 +6281,8 @@ pub async fn run(source: Source) {
         image_inbox: None,
         #[cfg(target_arch = "wasm32")]
         images_loaded: 0,
+        #[cfg(target_arch = "wasm32")]
+        audio_inbox: None,
         fade: 0.0,
         banner,
         pad: Pad::default(),
@@ -6212,6 +6315,8 @@ pub async fn run(source: Source) {
     if let Some(p) = &app.project {
         app.audio.set_project(p);
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    app.load_audio_files();
     app.apply_saved_settings();
     #[cfg(target_arch = "wasm32")]
     app.start_image_download().await;
