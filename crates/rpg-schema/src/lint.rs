@@ -17,17 +17,19 @@ fn tree(p: &Project) -> Value {
     })
 }
 
-/// 收集旗標：被設定的（set_flag 指令）與被讀取的（條件裡的 flag／not_flag），附上讀取位置。
+/// 收集旗標與變數：被設定的（set_flag、set_var 指令）與被讀取的（條件裡的 flag／not_flag／var），附上讀取位置。
 fn flags(v: &Value, path: &str, set: &mut BTreeSet<String>, read: &mut Vec<(String, String)>) {
     match v {
         Value::Object(o) => {
-            let is_set = o.get("cmd").and_then(Value::as_str) == Some("set_flag");
+            let cmd = o.get("cmd").and_then(Value::as_str);
+            let is_set = matches!(cmd, Some("set_flag") | Some("set_var"));
             for (k, x) in o {
                 let here = format!("{path}.{k}");
                 if let Value::String(s) = x {
-                    if k == "flag" && is_set {
+                    // 變數和旗標共用名稱
+                    if (k == "flag" || k == "var") && is_set {
                         set.insert(s.clone());
-                    } else if (k == "flag" || k == "not_flag") && o.get("cmd").is_none() {
+                    } else if (k == "flag" || k == "not_flag" || k == "var") && cmd.is_none() {
                         read.push((s.clone(), here.clone()));
                     }
                 }
@@ -73,7 +75,7 @@ pub fn lint(p: &Project) -> Vec<Issue> {
                 Issue::new(
                     "flag_never_set",
                     path.trim_start_matches('.').to_string(),
-                    format!("條件用到旗標「{flag}」，但沒有任何 set_flag 指令設定它，這個條件永遠不會成立（not_flag 則永遠成立）"),
+                    format!("條件用到旗標或變數「{flag}」，但沒有任何 set_flag 或 set_var 指令設定它，這個條件的結果永遠不會變"),
                 )
                 .hint("在對話選項、腳本或任務完成時加一個 {\"cmd\":\"set_flag\",\"flag\":\"…\"}；或檢查旗標名稱是否打錯"),
             );

@@ -492,6 +492,25 @@ pub struct Condition {
     /// 這位夥伴（project.json companions 的 ID）在隊伍裡。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_party: Option<String>,
+    /// 數值變數（v0.10.0，issue #45），搭配 at_least、below、equals 比較；沒設定過的變數當作 0。
+    /// 變數和旗標共用名稱：set_flag 設 true 的變數值是 1。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub var: Option<String>,
+    /// var 的值 ≥ 這個數。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_least: Option<i64>,
+    /// var 的值 < 這個數。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub below: Option<i64>,
+    /// var 的值 = 這個數。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equals: Option<i64>,
+    /// 身上的金幣 ≥ 這個數。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gold: Option<i64>,
+    /// 主角等級 ≥ 這個數。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<u32>,
 }
 
 impl Condition {
@@ -550,6 +569,7 @@ fn is_flag_true(v: &FlagValue) -> bool {
 }
 
 /// 指令。積木展開與萬用後門共用。
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Step {
@@ -641,6 +661,37 @@ pub enum Step {
     Wait {
         seconds: f32,
     },
+    /// 數值變數（v0.10.0，issue #45）：op 是 set（預設）、add、sub。變數存在存檔裡，對話可用 {var:名稱} 顯示。
+    SetVar {
+        var: String,
+        #[serde(default, skip_serializing_if = "VarOp::is_set")]
+        op: VarOp,
+        value: i64,
+    },
+    /// 隨機分支：chance（0～1）的機率執行 then，否則執行 else。
+    Random {
+        chance: f64,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        then: Vec<Step>,
+        #[serde(default, rename = "else", skip_serializing_if = "Vec::is_empty")]
+        otherwise: Vec<Step>,
+    },
+}
+
+/// set_var 的運算。
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VarOp {
+    #[default]
+    Set,
+    Add,
+    Sub,
+}
+
+impl VarOp {
+    fn is_set(&self) -> bool {
+        *self == VarOp::Set
+    }
 }
 
 fn default_player() -> String {

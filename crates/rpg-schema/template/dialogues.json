@@ -121,5 +121,27 @@
         "label": "下次吧"
       }
     ]
+  },
+  "dlg_captain_again": {
+    "speaker": "衛兵隊長",
+    "lines": [
+      "你已經在這裡打贏 {var:practice_wins} 場了。",
+      "【引擎導覽】數值變數：遇敵組合的 on_win 用 set_var 加一，對話用 {var:名稱} 顯示，NPC 的 talk 用 var 和 at_least 換台詞。",
+      "還要再練一場嗎？"
+    ],
+    "choices": [
+      {
+        "label": "來練習吧",
+        "do": [
+          {
+            "cmd": "battle",
+            "encounter": "enc_training"
+          }
+        ]
+      },
+      {
+        "label": "下次吧"
+      }
+    ]
   }
 }

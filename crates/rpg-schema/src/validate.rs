@@ -609,6 +609,21 @@ impl<'a> Validator<'a> {
     }
 
     fn check_condition(&mut self, c: &Condition, path: &str) {
+        let compares = c.at_least.is_some() || c.below.is_some() || c.equals.is_some();
+        match (&c.var, compares) {
+            (Some(v), _) if v.is_empty() => self.err("invalid_value", path, "var 不能是空字串"),
+            (Some(_), false) => self.err(
+                "condition_shape",
+                path,
+                "var 要搭配 at_least、below 或 equals 其中一個",
+            ),
+            (None, true) => self.err(
+                "condition_shape",
+                path,
+                "at_least、below、equals 只能和 var 一起用",
+            ),
+            _ => {}
+        }
         if let Some(it) = &c.has_item {
             self.check_item_ref(it, &format!("{path}.has_item"));
         } else if c.count.is_some() {
@@ -726,6 +741,26 @@ impl<'a> Validator<'a> {
                     if flag.is_empty() {
                         self.err("invalid_value", sp, "flag 不能是空字串");
                     }
+                }
+                Step::SetVar { var, .. } => {
+                    if var.is_empty() {
+                        self.err("invalid_value", sp, "var 不能是空字串");
+                    }
+                }
+                Step::Random {
+                    chance,
+                    then,
+                    otherwise,
+                } => {
+                    if !(0.0..=1.0).contains(chance) {
+                        self.err(
+                            "invalid_value",
+                            format!("{sp}.chance"),
+                            "chance 要在 0 到 1 之間",
+                        );
+                    }
+                    self.check_steps(then, &format!("{sp}.then"));
+                    self.check_steps(otherwise, &format!("{sp}.else"));
                 }
                 Step::Sound { name } => {
                     let known = self.p.config.sounds.contains_key(name)

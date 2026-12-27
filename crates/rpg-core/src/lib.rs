@@ -550,6 +550,15 @@ impl Engine {
         self.state.flags.get(name).is_some_and(|v| v.truthy())
     }
 
+    /// 數值變數（issue #45）：沒設定過是 0；旗標 true 是 1、false 是 0。
+    pub fn var(&self, name: &str) -> i64 {
+        match self.state.flags.get(name) {
+            Some(FlagValue::Int(i)) => *i,
+            Some(FlagValue::Bool(b)) => *b as i64,
+            None => 0,
+        }
+    }
+
     pub fn item_count(&self, id: &str) -> u32 {
         self.state.inventory.get(id).copied().unwrap_or(0)
     }
@@ -598,6 +607,21 @@ impl Engine {
                 return false;
             }
         }
+        if let Some(v) = &c.var {
+            let x = self.var(v);
+            if c.at_least.is_some_and(|n| x < n)
+                || c.below.is_some_and(|n| x >= n)
+                || c.equals.is_some_and(|n| x != n)
+            {
+                return false;
+            }
+        }
+        if c.gold.is_some_and(|g| self.state.player.gold < g) {
+            return false;
+        }
+        if c.level.is_some_and(|l| self.state.player.level < l) {
+            return false;
+        }
         true
     }
 
@@ -638,10 +662,17 @@ impl Engine {
         self.game.project.config.growth.exp_per_level.max(1) * self.state.player.level as i64
     }
 
-    /// 文字代入 {player}、{gold}。
+    /// 文字代入 {player}、{gold}、{var:名稱}。
     pub fn format(&self, text: &str) -> String {
-        text.replace("{player}", &self.state.player.name)
-            .replace("{gold}", &self.state.player.gold.to_string())
+        let mut out = text
+            .replace("{player}", &self.state.player.name)
+            .replace("{gold}", &self.state.player.gold.to_string());
+        while let Some(i) = out.find("{var:") {
+            let Some(j) = out[i..].find('}') else { break };
+            let name = out[i + 5..i + j].to_string();
+            out.replace_range(i..i + j + 1, &self.var(&name).to_string());
+        }
+        out
     }
 
     /// 目前對話行的（說話者、文字）。
@@ -1497,6 +1528,14 @@ impl Engine {
     // ───────────────────────── 指令執行 ─────────────────────────
 
     /// 在探索模式下依序執行佇列，直到遇到會停下來的指令（對話、戰鬥）。
+    /// 執行一串指令（共用事件、測試與除錯用），跟 NPC 的腳本一樣排進佇列。
+    pub fn run_script(&mut self, steps: Vec<Step>) {
+        for st in steps {
+            self.queue.push_back(Action::Step(st));
+        }
+        self.pump();
+    }
+
     fn pump(&mut self) {
         while matches!(self.mode, Mode::Explore) {
             let Some(a) = self.queue.pop_front() else {
@@ -1679,6 +1718,29 @@ impl Engine {
             }
             Step::SetFlag { flag, value } => {
                 self.state.flags.insert(flag, value);
+            }
+            Step::SetVar { var, op, value } => {
+                let now = self.var(&var);
+                let v = match op {
+                    VarOp::Set => value,
+                    VarOp::Add => now.saturating_add(value),
+                    VarOp::Sub => now.saturating_sub(value),
+                };
+                self.state.flags.insert(var, FlagValue::Int(v));
+            }
+            Step::Random {
+                chance,
+                then,
+                otherwise,
+            } => {
+                let branch = if self.rng().chance(chance) {
+                    then
+                } else {
+                    otherwise
+                };
+                for st in branch.into_iter().rev() {
+                    self.queue.push_front(Action::Step(st));
+                }
             }
             Step::Teleport { map, spawn } => self.teleport(&map, &spawn),
             Step::Battle { encounter } => self.start_battle(&encounter),

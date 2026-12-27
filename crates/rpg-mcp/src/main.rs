@@ -37,6 +37,7 @@ pub const INSTRUCTIONS: &str = "\
 - 過場劇情：地圖檔的 cutscenes 陣列 [{id, when, once, steps}]，進入地圖時自動播放；指令 move {who, path: \"UUR\"}、face {who, dir}、camera {to: [x, y] 或 who}、fade {to: out／in}、wait {seconds}，加上 say 等一般指令。
 - 載具：legend 寫 {\"vehicle\": ID, \"name\", \"on\": [\"water\"], \"board_when\", \"blocked_text\", \"sprite\"}，玩家面向它按確認坐上去，只能在 on 列的圖塊上移動，往陸地走就下船、船留在原地；字元底下的圖塊預設是 on 的第一個（通常 water）。用來做只有坐船到得了的小島。
 - 戰術格子戰鬥（戰棋）：遇敵組合加 \"tactics\": true，可選 field（ASCII：. 平地、T 樹林減傷、# 岩石、~ 水、a 我方、e 敵方，4×3～16×10），不寫用內建戰場；怪物的 move（預設 3）、range（預設 1）與技能的 range（預設 2）決定走多遠、打多遠。可用 {\"cmd\": \"battle\", \"encounter\": ID} 做練習戰。
+- 數值變數：{\"cmd\": \"set_var\", \"var\": 名稱, \"op\": \"set／add／sub\", \"value\": 數字}；條件 {\"var\": 名稱, \"at_least\"／\"below\"／\"equals\": 數字}，另有 gold（金幣至少）、level（等級至少）；對話用 {var:名稱} 顯示；隨機分支 {\"cmd\": \"random\", \"chance\": 0.3, \"then\": [...], \"else\": [...]}。變數和旗標共用名稱。
 - 隊伍：project.json 的 companions 定義夥伴，指令 join_party／leave_party 加入或離開（最多 4 人）。
 - 同一批 changes 裡的順序不重要，引擎驗證的是合併後的結果。
 - 不確定欄位時用 get_schema 取得該種類的 JSON Schema。";
