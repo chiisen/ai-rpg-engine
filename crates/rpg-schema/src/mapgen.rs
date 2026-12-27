@@ -363,6 +363,7 @@ fn try_generate(o: &GenOptions, exits: &[Side], seed: u64) -> Option<Generated> 
             overlay: Vec::new(),
             regions: Vec::new(),
             region: Default::default(),
+            battle_background: None,
         },
         seed,
         exits: exit_cells,

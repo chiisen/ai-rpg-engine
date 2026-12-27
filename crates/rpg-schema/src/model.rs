@@ -75,6 +75,9 @@ pub struct ProjectConfig {
     /// 介面外觀（v0.8.8，issue #41）：顏色、字級、對話框與狀態框的位置。
     #[serde(default, skip_serializing_if = "UiConfig::is_default")]
     pub ui: UiConfig,
+    /// 戰鬥畫面視角（v0.10.0，issue #52）：front（預設）或 side。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battle_view: Option<BattleView>,
     /// 共用事件（v0.10.0，issue #46）：可重複呼叫的指令組，用 {"cmd": "call", "event": ID} 執行。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub common_events: BTreeMap<String, CommonEvent>,
@@ -997,6 +1000,9 @@ pub struct MapDef {
     /// 區域設定：鍵是 regions 裡的字母。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub region: BTreeMap<String, RegionDef>,
+    /// 在這張地圖遇敵時的戰鬥背景（見 encounters 的 background）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battle_background: Option<String>,
     /// 上層（v0.10.0，issue #50）：和 grid 一樣大小的 ASCII，畫在角色上面（屋頂、樹冠、橋）。
     /// 字母照用 legend（只能對到圖塊），「.」或空白是沒有東西；上層不影響通行。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1880,7 +1886,25 @@ pub struct Encounter {
     /// `#` 岩石、`~` 水（都不能走）、`a` 我方起始位置、`e` 敵方起始位置。不寫就用內建的 10×6 戰場。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub field: Vec<String>,
+    /// 戰鬥背景（v0.10.0，issue #52）：內建 grass、forest、cave、shore、town，或專案圖片 ID（assets/pictures）。
+    /// 不寫就用地圖的 battle_background，再沒有就依地圖地形自動挑。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
 }
+
+/// 戰鬥畫面的視角。
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BattleView {
+    /// 前視：只看到怪物（預設）。
+    #[default]
+    Front,
+    /// 側視：隊伍站在右邊，攻擊時往前衝，受傷、倒下都看得到。
+    Side,
+}
+
+/// 內建的戰鬥背景。
+pub const BATTLE_BACKGROUNDS: &[&str] = &["grass", "forest", "cave", "shore", "town"];
 
 impl Skill {
     /// 戰鬥特效的種類：有寫 effect 就用它，不然依名稱（火、冰、雷、毒）與種類（回復）判斷，其餘是斬擊。

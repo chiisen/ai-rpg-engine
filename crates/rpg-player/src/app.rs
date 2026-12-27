@@ -1368,6 +1368,11 @@ impl App {
         let dt = get_frame_time().min(0.1);
         self.time += dt;
         self.ui.time = self.time;
+        SIDE_VIEW.with(|c| {
+            c.set(self.engine.as_ref().is_some_and(|e| {
+                e.game.project.config.battle_view == Some(rpg_schema::model::BattleView::Side)
+            }))
+        });
         self.pad.update(&self.ui);
         self.enemy_flash = (self.enemy_flash - dt).max(0.0);
         self.player_flash = (self.player_flash - dt).max(0.0);
@@ -3956,6 +3961,190 @@ impl App {
         }
     }
 
+    /// 側視戰鬥的隊伍（issue #52）：站在右邊面向左；輪到的人往前一步，受傷會晃，倒下躺平變淡。
+    fn draw_side_party(&mut self, b: &rpg_core::battle::Battle) {
+        let Some(e) = &self.engine else {
+            return;
+        };
+        let members: Vec<(String, bool)> = std::iter::once(&e.state.player)
+            .chain(e.state.party.iter().map(|m| &m.stats))
+            .map(|p| (p.sprite.clone(), p.hp > 0))
+            .collect();
+        let choosing = matches!(
+            b.phase,
+            BattlePhase::Command | BattlePhase::Skills | BattlePhase::Items | BattlePhase::Target
+        );
+        for (i, (sprite, alive)) in members.iter().enumerate() {
+            let spr = self.assets.get(sprite);
+            let mut x = 500.0 + i as f32 * 26.0;
+            let foot = 196.0 + i as f32 * 22.0;
+            let acting = b.actor == i && (choosing || self.enemy_flash > 0.0);
+            if acting && *alive {
+                x -= 22.0;
+            }
+            if self.player_flash > 0.0 && self.hurt_row == i {
+                x += (self.time * 60.0).sin() * 4.0;
+            }
+            let u = &self.ui;
+            draw_ellipse(
+                u.sx(x + T / 2.0),
+                u.sy(foot - 2.0),
+                T * 0.4 * u.scale,
+                6.0 * u.scale,
+                0.0,
+                Color::new(0.0, 0.0, 0.0, 0.3),
+            );
+            let tint = if *alive {
+                WHITE
+            } else {
+                Color::new(0.6, 0.6, 0.7, 0.5)
+            };
+            match &spr {
+                Sprite::Sheet(tex, f) => {
+                    let (w, h, bottom) = if f.x <= 16.0 {
+                        (T, 2.0 * T, foot + 2.0)
+                    } else {
+                        let (w, h) = (*f / self.assets.tile_size() as f32 * T).into();
+                        (w, h, foot + h * 2.0 / 64.0 - 4.0)
+                    };
+                    // 倒下：面向下、往下沉一點
+                    let (row, sink) = if *alive {
+                        (facing_row(Facing::Left), 0.0)
+                    } else {
+                        (0, 8.0)
+                    };
+                    let col = if acting && *alive {
+                        ((self.time * 8.0) as usize) % 4
+                    } else {
+                        0
+                    };
+                    u.sheet_frame(
+                        tex,
+                        *f,
+                        row,
+                        col,
+                        x + (T - w) / 2.0,
+                        bottom + sink,
+                        w,
+                        h,
+                        tint,
+                        1.0,
+                    );
+                }
+                other => u.sprite(other, x, foot - T, T, T, tint),
+            }
+        }
+    }
+
+    /// 戰鬥背景：內建五種用圖塊拼出來，其他名稱當成專案圖片鋪滿畫面。
+    fn draw_battle_bg(&mut self, kind: &str) {
+        let (top, bottom, ground, horizon): (Color, Color, &str, Option<&str>) = match kind {
+            "forest" => (
+                Color::new(0.10, 0.22, 0.16, 1.0),
+                Color::new(0.20, 0.38, 0.26, 1.0),
+                "grass",
+                Some("tree"),
+            ),
+            "cave" => (
+                Color::new(0.05, 0.05, 0.08, 1.0),
+                Color::new(0.16, 0.14, 0.18, 1.0),
+                "floor_stone",
+                Some("wall"),
+            ),
+            "shore" => (
+                Color::new(0.35, 0.60, 0.85, 1.0),
+                Color::new(0.65, 0.82, 0.95, 1.0),
+                "sand",
+                Some("water"),
+            ),
+            "town" => (
+                Color::new(0.40, 0.62, 0.88, 1.0),
+                Color::new(0.75, 0.86, 0.95, 1.0),
+                "dirt",
+                Some("wall"),
+            ),
+            "grass" => (
+                Color::new(0.38, 0.62, 0.90, 1.0),
+                Color::new(0.72, 0.86, 0.96, 1.0),
+                "grass",
+                None,
+            ),
+            other => {
+                // 專案圖片：等比例鋪滿
+                let spr = self.assets.get(other);
+                if let Sprite::Texture(_, size) = &spr {
+                    let s = (VW / size.x).max(VH / size.y);
+                    let (w, h) = (size.x * s, size.y * s);
+                    self.ui
+                        .sprite(&spr, (VW - w) / 2.0, (VH - h) / 2.0, w, h, WHITE);
+                    return;
+                }
+                return self.draw_battle_bg("grass");
+            }
+        };
+        let u = &self.ui;
+        for i in 0..10 {
+            let f = i as f32 / 10.0;
+            let c = Color::new(
+                top.r + (bottom.r - top.r) * f,
+                top.g + (bottom.g - top.g) * f,
+                top.b + (bottom.b - top.b) * f,
+                1.0,
+            );
+            u.rect(0.0, i as f32 * 20.0, VW, 20.0, c);
+        }
+        let g = self.assets.get(ground);
+        let mut y = 200.0;
+        while y < VH {
+            let mut x = 0.0;
+            while x < VW {
+                self.ui.sprite(&g, x, y, T, T, WHITE);
+                x += T;
+            }
+            y += T;
+        }
+        if let Some(h) = horizon {
+            let spr = self.assets.get(h);
+            match h {
+                "tree" => {
+                    let (w, hh): (f32, f32) = match &spr {
+                        Sprite::Texture(_, size) => (*size / self.assets.tile_px(*size) * T).into(),
+                        _ => (T, T),
+                    };
+                    let mut x = -w * 0.3;
+                    let mut k = 0;
+                    while x < VW {
+                        let lift = if k % 2 == 0 { 0.0 } else { 14.0 };
+                        self.ui.sprite(&spr, x, 206.0 - hh - lift, w, hh, WHITE);
+                        x += w * 0.7;
+                        k += 1;
+                    }
+                }
+                "water" => {
+                    let mut x = 0.0;
+                    while x < VW {
+                        self.ui.sprite(&spr, x, 168.0, T, T, WHITE);
+                        x += T;
+                    }
+                }
+                _ => {
+                    // 牆：上半部疊滿（洞窟）或一排（城鎮）
+                    let rows = if kind == "cave" { 7 } else { 2 };
+                    for r in 0..rows {
+                        let mut x = 0.0;
+                        while x < VW {
+                            self.ui
+                                .sprite(&spr, x, 200.0 - T * (r + 1) as f32, T, T, WHITE);
+                            x += T;
+                        }
+                    }
+                }
+            }
+        }
+        self.ui
+            .rect(0.0, 200.0, VW, 160.0, Color::new(0.0, 0.0, 0.0, 0.18));
+    }
+
     fn draw_battle(&mut self) {
         let Some(e) = &self.engine else {
             return;
@@ -3965,19 +4154,16 @@ impl App {
         };
         let b = b.clone();
         let items = battle_items(e);
-        let u = &self.ui;
-        // 背景
-        for i in 0..18 {
-            let f = i as f32 / 18.0;
-            u.rect(
-                0.0,
-                i as f32 * 20.0,
-                VW,
-                20.0,
-                Color::new(0.08 + f * 0.10, 0.16 + f * 0.22, 0.12 + f * 0.08, 1.0),
-            );
+        // 背景（issue #52）
+        let bg = battle_background(e, &b.encounter);
+        self.draw_battle_bg(&bg);
+        if b.grid.is_none() && side_view() {
+            self.draw_side_party(&b);
         }
-        u.rect(0.0, 200.0, VW, 160.0, Color::new(0.20, 0.42, 0.20, 1.0));
+        let Some(e) = &self.engine else {
+            return;
+        };
+        let u = &self.ui;
         if let Some(g) = &b.grid {
             let flash = (
                 self.enemy_flash > 0.0,
@@ -5231,6 +5417,15 @@ fn draw_field(
     }
 }
 
+thread_local! {
+    /// 側視戰鬥（issue #52）：怪物站左邊、隊伍站右邊。每幀依專案設定更新。
+    static SIDE_VIEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn side_view() -> bool {
+    SIDE_VIEW.with(|c| c.get())
+}
+
 /// 第 k 隻怪（共 n 隻）在戰鬥畫面的中心 x 與圖的大小。
 fn foe_slot(n: usize, k: usize) -> (f32, f32) {
     let size = match n {
@@ -5240,17 +5435,63 @@ fn foe_slot(n: usize, k: usize) -> (f32, f32) {
         _ => 88.0,
     };
     let w = foe_slot_width(n);
-    let cx = VW / 2.0 + (k as f32 - (n.max(1) - 1) as f32 / 2.0) * w;
+    let center = if side_view() { VW * 0.34 } else { VW / 2.0 };
+    let size = if side_view() { size * 0.85 } else { size };
+    let cx = center + (k as f32 - (n.max(1) - 1) as f32 / 2.0) * w;
     (cx, size)
 }
 
 /// 每隻怪佔的寬度。
 fn foe_slot_width(n: usize) -> f32 {
-    match n {
+    let w: f32 = match n {
         0 | 1 => 240.0,
         2 => 230.0,
         3 => 170.0,
         _ => 134.0,
+    };
+    if side_view() {
+        (w * 0.62).max(96.0)
+    } else {
+        w
+    }
+}
+
+/// 戰鬥背景（issue #52）：遇敵組合 > 地圖 > 依地圖地形自動挑。
+fn battle_background(e: &Engine, encounter: &str) -> String {
+    let p = &e.game.project;
+    if let Some(b) = p
+        .encounters
+        .get(encounter)
+        .and_then(|x| x.background.clone())
+    {
+        return b;
+    }
+    if let Some(b) = p
+        .maps
+        .get(&e.state.map)
+        .and_then(|m| m.battle_background.clone())
+    {
+        return b;
+    }
+    let m = e.map();
+    let n = m.cells.len().max(1) as f32;
+    let share = |names: &[&str]| {
+        m.cells
+            .iter()
+            .filter(|c| names.contains(&c.as_str()))
+            .count() as f32
+            / n
+    };
+    if share(&["floor_stone", "floor_wood"]) > 0.25 {
+        "cave".into()
+    } else if share(&["water"]) > 0.2 {
+        "shore".into()
+    } else if share(&["tree"]) > 0.12 {
+        "forest".into()
+    } else if share(&["dirt", "sand"]) > 0.25 {
+        "town".into()
+    } else {
+        "grass".into()
     }
 }
 

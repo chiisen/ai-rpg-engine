@@ -47,6 +47,7 @@ pub const INSTRUCTIONS: &str = "\
 - 圖片與標題卡：{\"cmd\": \"show_picture\", \"id\": 欄位名稱, \"image\": 圖片ID（PNG 放 assets/pictures）或 \"text\": 標題卡文字, \"x\", \"y\"（中心，畫面 640×360）, \"scale\", \"opacity\", \"fit\": \"cover\"（CG 鋪滿）或 \"contain\", \"seconds\": 淡入秒數}；move_picture（id 加要改的 x、y、scale、opacity、seconds）；hide_picture（id，all 收全部）。圖片畫在淡出黑幕上面，fade out 後 show_picture text 就是黑底標題卡；圖片會留著直到 hide_picture。
 - 地圖上層：地圖檔加 \"overlay\"：和 grid 一樣大小的字串陣列，字母照用 legend（只能對到圖塊），. 或空白是沒有東西；上層畫在角色上面（屋頂、樹冠、拱門），不影響通行，通行由 grid 決定。render_preview 會一起畫出來。
 - 地形屬性：project.json 的 tiles 每個圖塊可以寫 \"ladder\": true（只能上下走）、\"bush\": true（站上去腳被蓋住；內建 grass_tall 就是）、\"damage\": N（每走一步全隊扣 N，最低剩 1）。區域：地圖檔加 \"regions\"（和 grid 同大小，字母是區域、. 沒有）與 \"region\": {字母: {\"encounters\": [...], \"rate\": 0.1, \"on_enter\": [指令...], \"once\": false}}；區域的遇敵會取代遇敵區，on_enter 從區域外走進來時執行。
+- 戰鬥畫面：project.json 寫 \"battle_view\": \"side\" 變側視戰鬥（隊伍站右邊，輪到的人往前一步、受傷會晃、倒下躺平）；遇敵組合的 \"background\" 或地圖的 \"battle_background\" 指定背景：內建 grass、forest、cave、shore、town，或專案圖片 ID（assets/pictures，鋪滿畫面）；都沒寫就依地圖地形自動挑。
 - 隊伍：project.json 的 companions 定義夥伴，指令 join_party／leave_party 加入或離開（最多 4 人）。
 - 同一批 changes 裡的順序不重要，引擎驗證的是合併後的結果。
 - 不確定欄位時用 get_schema 取得該種類的 JSON Schema。";
