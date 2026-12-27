@@ -36,3 +36,9 @@ https://github.com/ElizaWy/LPC
 - 授權：**OGA-BY 3.0**，作者 CraftPix.net 2D Game Assets（https://craftpix.net）。切圖方式：`python3 tools/import_craftpix.py <slime1 資料夾> <plant 資料夾>`。
 
 在你的遊戲裡用這些圖時，請在遊戲的製作名單或說明裡寫上上面的作者與 LPC Revised 的網址。
+
+## 程式繪製（本專案）
+
+| 圖片 | 從哪裡來 |
+|---|---|
+| sprites/sign、save_crystal、boat | `tools/gen_sprites32.py` 依 LPC 的描邊與陰影風格繪製（issue #71），跟引擎同授權（MIT／Apache-2.0），不需要標註 |

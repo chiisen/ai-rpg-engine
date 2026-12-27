@@ -89,6 +89,9 @@ pub const BUILTIN_IMAGES_32: &[(&str, &str)] = &[
     ("sprites", "chest_open"),
     ("sprites", "door"),
     ("sprites", "gate_closed"),
+    ("sprites", "sign"),
+    ("sprites", "save_crystal"),
+    ("sprites", "boat"),
     ("sprites", "enemy_slime"),
     ("sprites", "enemy_plant"),
 ];

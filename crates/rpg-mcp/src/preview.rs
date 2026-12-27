@@ -102,6 +102,9 @@ const BUILTIN32: &[(&str, &[u8])] = builtin32![
     "sprites" / "chest_open",
     "sprites" / "door",
     "sprites" / "gate_closed",
+    "sprites" / "sign",
+    "sprites" / "save_crystal",
+    "sprites" / "boat",
     "sprites" / "enemy_slime",
     "sprites" / "enemy_plant",
 ];
