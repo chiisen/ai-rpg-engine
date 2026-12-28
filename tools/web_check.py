@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
-"""網頁版瀏覽器檢查：用無頭 Chromium 開網頁版，量實際每秒畫幾張。
+"""網頁版瀏覽器檢查：用無頭 Chromium 開網頁版，量實際每秒畫幾張，也檢查 PWA。
 
-超過上限（預設每秒 30 張，容許 15%）就失敗：回合制 RPG 不需要高更新率，跑太快只會吃 CPU、讓電腦卡。
-也檢查網頁有沒有 JavaScript 錯誤。
+更新率超過上限（預設每秒 30 張，容許 15%）就失敗：回合制 RPG 不需要高更新率，跑太快只會吃 CPU、讓電腦卡。
+也檢查網頁有沒有 JavaScript 錯誤，以及：
+- manifest 可讀、圖示尺寸正確、路徑都是相對路徑
+- service worker 啟用並快取遊戲檔案（沒有 game.json 時 404 不影響安裝）
+- 第一次載入後斷網重新整理仍能開遊戲
+- 換一版檔案後會出現更新提示，玩家沒按之前不自動重整，按下後載入新版，存檔仍在
+- 更新提示按「稍後」會收起、不換版、不重整，下次重新整理再提示
+- 遊樂場與重播頁和它們直接載入的檔案是同一版（不新舊混用）
+- navigator.storage.persist() 被拒絕時照常遊玩、不跳錯誤
 
 用法：python3 tools/web_check.py <網頁資料夾>
 需要：pip install playwright && python3 -m playwright install --with-deps chromium
@@ -11,9 +18,15 @@
 import functools
 import http.server
 import os
+import re
+import shutil
+import struct
+import subprocess
 import sys
+import tempfile
 import threading
 import time
+import urllib.parse
 
 from playwright.sync_api import sync_playwright
 
@@ -27,6 +40,17 @@ ARGS = [
 ]
 CAP = 30
 MEASURE_SECONDS = 5
+TOOLS = os.path.dirname(os.path.abspath(__file__))
+CORE_FILES = [
+    "index.html",
+    "rpg-player.wasm",
+    "mq_js_bundle.js",
+    "rpg-files.js",
+    "manifest.webmanifest",
+    "icons/icon-192.png",
+    "icons/icon-512.png",
+    "icons/icon-maskable-512.png",
+]
 
 # 在網頁自己的程式之前裝上：數「真的有畫東西的那幾拍」，不靠 index.html 自己報的數字，
 # 這樣更新上限的程式被拿掉或改壞，也量得出來。
@@ -50,6 +74,11 @@ COUNT_FRAMES = """
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {
+        **getattr(http.server.SimpleHTTPRequestHandler, "extensions_map", {}),
+        ".webmanifest": "application/manifest+json",
+    }
+
     def log_message(self, *args):
         pass
 
@@ -61,51 +90,477 @@ def serve(root):
     return srv
 
 
+def png_size(path):
+    with open(path, "rb") as f:
+        head = f.read(24)
+    if head[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError(f"{path} 不是 PNG")
+    return struct.unpack(">II", head[16:24])
+
+
+def wait_drawn(page, minimum=30, timeout=60):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            if page.evaluate("window.__drawnFrames") >= minimum:
+                return True
+        except Exception:
+            pass
+        time.sleep(0.5)
+    return False
+
+
+def check_manifest(page, site, problems):
+    try:
+        data = page.evaluate(
+            """async () => {
+              const r = await fetch("manifest.webmanifest");
+              return { status: r.status, json: await r.json() };
+            }"""
+        )
+    except Exception as e:
+        problems.append(f"manifest 讀不到：{e}")
+        return
+    if data["status"] != 200:
+        problems.append(f"manifest 回應 {data['status']}，應該是 200")
+        return
+    manifest = data["json"]
+    for field in ["name", "start_url", "scope", "display", "background_color"]:
+        if not manifest.get(field):
+            problems.append(f"manifest 缺少 {field}")
+    if manifest.get("display") not in ("standalone", "fullscreen"):
+        problems.append(f"manifest 的 display 是 {manifest.get('display')!r}，應該是 standalone 或 fullscreen")
+    for field in ["start_url", "scope"]:
+        value = manifest.get(field, "")
+        if not isinstance(value, str) or value.startswith("/") or "://" in value:
+            problems.append(f"manifest 的 {field} 不是相對路徑：{value!r}")
+    seen = {}
+    for icon in manifest.get("icons", []):
+        src = icon.get("src", "")
+        if not src or src.startswith("/") or "://" in src:
+            problems.append(f"manifest 圖示不是相對路徑：{src!r}")
+            continue
+        rel = urllib.parse.urlparse(src).path
+        path = os.path.join(site, *rel.split("/"))
+        if not os.path.isfile(path):
+            problems.append(f"manifest 圖示不存在：{src}")
+            continue
+        width, height = png_size(path)
+        if icon.get("sizes") != f"{width}x{height}":
+            problems.append(f"圖示 {src} 實際是 {width}x{height}，manifest 寫 {icon.get('sizes')}")
+        for purpose in icon.get("purpose", "any").split():
+            seen.setdefault(purpose, set()).add(f"{width}x{height}")
+    for need in ("192x192", "512x512"):
+        if need not in seen.get("any", set()):
+            problems.append(f"manifest 缺少 {need} 的 any 圖示")
+    if "512x512" not in seen.get("maskable", set()):
+        problems.append("manifest 缺少 512x512 的 maskable 圖示")
+
+
+def cache_paths(page, cache_name):
+    return page.evaluate(
+        """async (name) => {
+          const cache = await caches.open(name);
+          return (await cache.keys()).map((r) => new URL(r.url).pathname);
+        }""",
+        cache_name,
+    )
+
+
+def run_gen_web_sw(site):
+    return subprocess.run(
+        [sys.executable, os.path.join(TOOLS, "gen_web_sw.py"), site],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def set_page_test_markers(site, version):
+    """在輸出複本裡的頁面與 JS/重播檔加上版本記號，用來檢查同一頁是否新舊混用。"""
+    for rel, meta in [
+        ("index.html", "rpg-test-index"),
+        ("playground.html", "rpg-test-playground"),
+        ("replay.html", "rpg-test-replay"),
+    ]:
+        path = os.path.join(site, rel)
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8") as f:
+            html = f.read()
+        html = re.sub(rf'<meta name="{meta}" content="[^"]*">\n?', "", html)
+        if "</head>" not in html:
+            continue
+        tag = f'<meta name="{meta}" content="{version}">'
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(html.replace("</head>", tag + "\n</head>", 1))
+    js = os.path.join(site, "rpg-files.js")
+    with open(js, encoding="utf-8") as f:
+        text = f.read()
+    text = re.sub(r'^window\.__rpgFilesTestVersion = "[^"]*";\n', "", text)
+    with open(js, "w", encoding="utf-8", newline="") as f:
+        f.write(f'window.__rpgFilesTestVersion = "{version}";\n' + text)
+    replay_data = os.path.join(site, "replays", "ring-quest.jsonl")
+    if os.path.isfile(replay_data):
+        with open(replay_data, encoding="utf-8") as f:
+            lines = [line for line in f.read().splitlines() if "rpg-test-replay-file:" not in line]
+        lines.append(f'{{"kind":"note","text":"rpg-test-replay-file:{version}"}}')
+        with open(replay_data, "w", encoding="utf-8", newline="") as f:
+            f.write("\n".join(lines) + "\n")
+
+
+def wait_iframe_index_marker(page, timeout=20):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            value = page.evaluate(
+                """() => {
+                  const f = document.getElementById("game");
+                  const d = f && f.contentDocument;
+                  const m = d && d.querySelector('meta[name="rpg-test-index"]');
+                  return m ? m.content : null;
+                }"""
+            )
+            if value:
+                return value
+        except Exception:
+            pass
+        time.sleep(0.2)
+    return None
+
+
+def check_pages_same_version(browser, origin, source, tmp, problems):
+    """遊樂場與重播頁重新整理後，頁面自己載入的檔案必須同一版（不能 HTML 新、JS 舊）。"""
+    site = os.path.join(tmp, "pages", "ai-rpg-engine")
+    shutil.copytree(source, site)
+    set_page_test_markers(site, "v1")
+    run_gen_web_sw(site)
+    base = origin + "/pages/ai-rpg-engine/"
+    context = browser.new_context(viewport={"width": 640, "height": 360})
+    page = context.new_page()
+    page_errors = []
+    page.on("pageerror", lambda e: page_errors.append(str(e)))
+    try:
+        page.goto(base + "playground.html")
+        try:
+            page.evaluate("async () => { await navigator.serviceWorker.ready; }")
+            page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=30000)
+        except Exception as e:
+            problems.append(f"遊樂場的 service worker 沒有啟用：{e}")
+            return
+        # 部署新版：playground.html 與 rpg-files.js（以及遊戲頁）都換版，重跑 gen_web_sw.py。
+        set_page_test_markers(site, "v2")
+        run_gen_web_sw(site)
+        page.reload()
+        try:
+            page.wait_for_function("window.__rpgFilesTestVersion !== undefined", timeout=15000)
+        except Exception:
+            pass
+        index_version = wait_iframe_index_marker(page, 20)
+        pg = page.evaluate(
+            """() => {
+              const meta = (sel) => { const el = document.querySelector(sel); return el ? el.content : null; };
+              return { playground: meta('meta[name="rpg-test-playground"]'), rpgFiles: window.__rpgFilesTestVersion || null };
+            }"""
+        )
+        if not (pg["playground"] and pg["rpgFiles"] and index_version):
+            problems.append(f"遊樂場缺少版本記號：{pg}，iframe index={index_version}")
+        elif not (pg["playground"] == pg["rpgFiles"] == index_version):
+            problems.append(
+                "遊樂場新舊檔混用：playground.html="
+                f"{pg['playground']}、rpg-files.js={pg['rpgFiles']}、iframe index.html={index_version}"
+            )
+        replay_path = os.path.join(site, "replay.html")
+        if not os.path.isfile(replay_path):
+            print("略過 replay.html 檢查：輸出資料夾沒有 replay.html")
+        else:
+            page.goto(base + "replay.html")
+            try:
+                page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=15000)
+            except Exception:
+                pass
+            index_version = wait_iframe_index_marker(page, 20)
+            rv = page.evaluate(
+                """async () => {
+                  const meta = (sel) => { const el = document.querySelector(sel); return el ? el.content : null; };
+                  let jsonl = null;
+                  try {
+                    const r = await fetch("replays/ring-quest.jsonl");
+                    if (r.ok) {
+                      const t = await r.text();
+                      jsonl = t.includes("rpg-test-replay-file:v2") ? "v2"
+                        : (t.includes("rpg-test-replay-file:v1") ? "v1" : null);
+                    }
+                  } catch (e) {}
+                  return { replay: meta('meta[name="rpg-test-replay"]'), jsonl };
+                }"""
+            )
+            if not (rv["replay"] and index_version):
+                problems.append(f"重播頁缺少版本記號：{rv}，iframe index={index_version}")
+            elif rv["replay"] != index_version:
+                problems.append(
+                    f"重播頁新舊檔混用：replay.html={rv['replay']}、iframe index.html={index_version}"
+                )
+            if rv["jsonl"] and rv["jsonl"] != rv["replay"]:
+                problems.append(
+                    f"重播頁新舊檔混用：replay.html={rv['replay']}、replays/ring-quest.jsonl={rv['jsonl']}"
+                )
+        if page_errors:
+            problems.append("遊樂場／重播頁出現網頁錯誤：" + "；".join(page_errors))
+    finally:
+        context.close()
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
-    srv = serve(sys.argv[1])
-    url = f"http://127.0.0.1:{srv.server_address[1]}/index.html"
+    source = os.path.abspath(sys.argv[1])
     problems = []
-    with sync_playwright() as p:
-        kw = {"args": ARGS, "headless": True}
-        if os.environ.get("CHROMIUM"):
-            kw["executable_path"] = os.environ["CHROMIUM"]
-        browser = p.chromium.launch(**kw)
-        # 小視窗：軟體繪圖也跑得到每秒 60 張，沒有上限時才量得出來
-        page = browser.new_page(viewport={"width": 640, "height": 360})
-        page.add_init_script(COUNT_FRAMES)
-        errors = []
-        page.on("pageerror", lambda e: errors.append(str(e)))
-        page.goto(url)
-        # 等遊戲開始畫（wasm 下載、字型快取）
-        deadline = time.time() + 60
-        while time.time() < deadline and page.evaluate("window.__drawnFrames") < 30:
+    with tempfile.TemporaryDirectory(prefix="rpg_web_check_") as tmp:
+        # 用暫存複本跑，更新測試會改裡面的 index.html 與 sw.js，不能動到原本的輸出資料夾。
+        # 放在 /ai-rpg-engine/ 子路徑下，跟 GitHub Pages 的網址一樣，才測得到相對路徑與 scope。
+        site = os.path.join(tmp, "ai-rpg-engine")
+        shutil.copytree(source, site)
+        srv = serve(tmp)
+        origin = f"http://127.0.0.1:{srv.server_address[1]}"
+        url = origin + "/ai-rpg-engine/index.html"
+        with sync_playwright() as p:
+            kw = {"args": ARGS, "headless": True}
+            if os.environ.get("CHROMIUM"):
+                kw["executable_path"] = os.environ["CHROMIUM"]
+            browser = p.chromium.launch(**kw)
+            # 小視窗：軟體繪圖也跑得到每秒 60 張，沒有上限時才量得出來
+            context = browser.new_context(viewport={"width": 640, "height": 360})
+            page = context.new_page()
+            page.add_init_script(COUNT_FRAMES)
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url)
+            # 等遊戲開始畫（wasm 下載、字型快取）
+            if not wait_drawn(page, 30, 60):
+                problems.append("遊戲沒有開始畫（60 秒內畫不滿 30 張）")
+            cap = page.evaluate("window.rpgFps")
+            if cap != CAP:
+                problems.append(f"更新上限是 {cap}，應該是 {CAP}（index.html 的更新上限沒載入？）")
+            f0 = page.evaluate("window.__drawnFrames")
+            time.sleep(MEASURE_SECONDS)
+            f1 = page.evaluate("window.__drawnFrames")
+            fps = (f1 - f0) / MEASURE_SECONDS
+            print(f"網頁版實際更新率：每秒 {fps:.1f} 張（上限 {CAP}）")
+            if fps > CAP * 1.15:
+                problems.append(f"每秒更新 {fps:.1f} 張，超過上限 {CAP}，會白白吃 CPU")
+            if fps < 3:
+                problems.append(f"每秒只更新 {fps:.1f} 張，遊戲可能沒有在跑")
+
+            # ───── PWA：manifest 與圖示 ─────
+            check_manifest(page, site, problems)
+
+            # ───── PWA：service worker 啟用與快取內容 ─────
+            sw_cache = None
+            try:
+                page.wait_for_function(
+                    "window.isSecureContext && 'serviceWorker' in navigator && navigator.serviceWorker.controller !== null",
+                    timeout=20000,
+                )
+            except Exception as e:
+                problems.append(f"service worker 沒有接管頁面：{e}")
+            try:
+                sw = page.evaluate(
+                    """async () => {
+                      const reg = await navigator.serviceWorker.ready;
+                      return {
+                        active: !!reg.active,
+                        scope: reg.scope,
+                        controller: !!navigator.serviceWorker.controller,
+                        caches: await caches.keys(),
+                      };
+                    }"""
+                )
+                expected_scope = origin + "/ai-rpg-engine/"
+                if sw["scope"] != expected_scope:
+                    problems.append(f"service worker 的 scope 是 {sw['scope']}，應該只到自己子路徑 {expected_scope}")
+                names = [k for k in sw["caches"] if k.startswith("ai-rpg-engine-")]
+                if not sw["active"] or not sw["controller"]:
+                    problems.append("service worker 沒有啟用或沒有接管頁面")
+                if len(names) != 1:
+                    problems.append(f"專案快取應該只有 1 個，實際：{names}")
+                elif sw["active"] and sw["controller"]:
+                    sw_cache = names[0]
+                    paths = cache_paths(page, sw_cache)
+                    for need in CORE_FILES:
+                        if not any(path.endswith("/" + need) for path in paths):
+                            problems.append(f"service worker 快取缺少 {need}")
+                    has_game = os.path.isfile(os.path.join(site, "game.json"))
+                    cached_game = any(path.endswith("/game.json") for path in paths)
+                    if has_game and not cached_game:
+                        problems.append("有 game.json 但 service worker 沒有快取")
+                    if not has_game and cached_game:
+                        problems.append("沒有 game.json 卻快取了 game.json")
+            except Exception as e:
+                problems.append(f"讀取 service worker 狀態失敗：{e}")
+
+            # 換成 ?fps=60 要能改
+            page.goto(url + "?fps=60")
+            time.sleep(2)
+            if page.evaluate("window.rpgFps") != 60:
+                problems.append("網址加 ?fps=60 沒有改到更新上限")
+
+            # ───── PWA：記一個存檔見證資料，第一次載入後斷網重新整理仍能玩 ─────
+            page.goto(url)
+            try:
+                page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=20000)
+            except Exception as e:
+                problems.append(f"切回遊戲頁後 service worker 沒有接管：{e}")
+            save_key = "ai-rpg-engine:web-check-save"
+            page.evaluate("([k, v]) => localStorage.setItem(k, v)", [save_key, "keep-me"])
+            context.set_offline(True)
+            try:
+                page.reload()
+                if not wait_drawn(page, 30, 30):
+                    problems.append("第一次載入後斷網重新整理，遊戲沒有開始畫")
+                if page.evaluate("(k) => localStorage.getItem(k)", save_key) != "keep-me":
+                    problems.append("斷網重新整理後存檔見證資料不見了")
+            except Exception as e:
+                problems.append(f"斷網重新整理失敗：{e}")
+            finally:
+                context.set_offline(False)
+
+            # ───── PWA：部署新版後顯示提示，按下才重新載入，且是同一個版本 ─────
+            index_path = os.path.join(site, "index.html")
+            with open(index_path, encoding="utf-8") as f:
+                html = f.read()
+            marker = '<meta name="rpg-test-version" content="updated">'
+            if "</head>" not in html or marker in html:
+                problems.append("測試用 index.html 找不到 </head>，無法模擬新版")
+            else:
+                with open(index_path, "w", encoding="utf-8", newline="") as f:
+                    f.write(html.replace("</head>", marker + "\n</head>", 1))
+                # 別的網站存在同一個來源的快取不能被清掉。
+                page.evaluate(
+                    """async () => {
+                      const cache = await caches.open("other-site-test");
+                      await cache.put("/ai-rpg-engine/other-site-test.txt", new Response("keep"));
+                    }"""
+                )
+                print("模擬新版：" + run_gen_web_sw(site))
+                page.reload()
+                if page.evaluate("() => !!document.querySelector('meta[name=\"rpg-test-version\"]')"):
+                    problems.append("重新整理後直接變成新版，沒有先給舊版與更新提示")
+                page.evaluate("() => { window.__stayOld = true; }")
+                prompted = True
+                try:
+                    page.wait_for_selector("#rpg-update.show", state="visible", timeout=30000)
+                except Exception as e:
+                    prompted = False
+                    problems.append(f"部署新版後重新整理沒有出現更新提示：{e}")
+                if prompted:
+                    banner_text = page.inner_text("#rpg-update")
+                    if "存檔" not in banner_text:
+                        problems.append("更新提示沒有提醒玩家先存檔再更新")
+                    viewport_h = page.viewport_size["height"]
+                    banner_box = page.locator("#rpg-update").bounding_box()
+                    if banner_box and banner_box["y"] + banner_box["height"] > viewport_h / 2:
+                        problems.append("更新提示在畫面下半部，會擋住對話框或觸控按鍵")
+                    for selector, label in [("#rpg-update-later", "稍後"), ("#rpg-update-btn", "重新載入")]:
+                        button = page.locator(selector)
+                        if button.count() == 0:
+                            problems.append(f"更新提示缺少「{label}」按鈕")
+                            continue
+                        box = button.bounding_box()
+                        if not box or box["width"] < 44 or box["height"] < 44:
+                            problems.append(f"更新提示的「{label}」按鈕太小，手機不好按：{box}")
+
+                    time.sleep(1.5)
+                    if page.evaluate("() => window.__stayOld") is not True:
+                        problems.append("出現更新提示後、玩家按下前就自動重新載入了")
+                    if page.evaluate("() => !!document.querySelector('meta[name=\"rpg-test-version\"]')"):
+                        problems.append("玩家按下重新載入前就換到新版頁面了")
+
+                    # 按「稍後」：收起、不換版、不重整，這次開啟期間不再出現。
+                    if page.locator("#rpg-update-later").count() > 0:
+                        try:
+                            page.click("#rpg-update-later", timeout=5000)
+                            page.wait_for_function(
+                                "() => !document.getElementById('rpg-update').classList.contains('show')",
+                                timeout=5000,
+                            )
+                        except Exception as e:
+                            problems.append(f"按更新提示的「稍後」失敗：{e}")
+                        time.sleep(1.0)
+                        if page.evaluate("() => window.__stayOld") is not True:
+                            problems.append("按下「稍後」後頁面自動重整了")
+                        if page.evaluate("() => !!document.querySelector('meta[name=\"rpg-test-version\"]')"):
+                            problems.append("按下「稍後」後仍換到了新版")
+                        if page.evaluate("() => document.getElementById('rpg-update').classList.contains('show')"):
+                            problems.append("按下「稍後」後更新提示沒有收起")
+
+                        # 下次重開（重新整理）要再提示，且還是舊版直到玩家按重新載入。
+                        page.reload()
+                        if page.evaluate("() => !!document.querySelector('meta[name=\"rpg-test-version\"]')"):
+                            problems.append("按「稍後」後重新整理直接變成新版，沒有再提示")
+                        page.evaluate("() => { window.__stayOld = true; }")
+                        try:
+                            page.wait_for_selector("#rpg-update.show", state="visible", timeout=15000)
+                        except Exception as e:
+                            problems.append(f"按「稍後」後下次重開沒有再顯示更新提示：{e}")
+
+                    try:
+                        page.click("#rpg-update-btn")
+                        page.wait_for_function(
+                            "() => !!document.querySelector('meta[name=\"rpg-test-version\"]')",
+                            timeout=30000,
+                        )
+                    except Exception as e:
+                        problems.append(f"按下更新提示後沒有載入新版：{e}")
+                    if wait_drawn(page, 30, 30):
+                        pass
+                    else:
+                        problems.append("更新後遊戲沒有開始畫")
+                    if page.evaluate("(k) => localStorage.getItem(k)", save_key) != "keep-me":
+                        problems.append("更新後原有存檔見證資料不見了")
+                    caches_now = page.evaluate("async () => await caches.keys()")
+                    mine = [k for k in caches_now if k.startswith("ai-rpg-engine-")]
+                    if len(mine) != 1 or (sw_cache and mine[0] == sw_cache):
+                        problems.append(f"更新後專案快取沒有換成唯一的新版：{mine}（舊版 {sw_cache}）")
+                    if "other-site-test" not in caches_now:
+                        problems.append("更新時清掉了不是自己前綴的快取")
+
+            # ───── PWA：persist() 被拒絕時照常遊玩、不跳錯誤 ─────
+            fallback = browser.new_context(viewport={"width": 320, "height": 200})
+            fpage = fallback.new_page()
+            fpage.add_init_script(
+                """(() => {
+                  window.__persistCalls = 0;
+                  try {
+                    Object.defineProperty(navigator.storage, "persist", {
+                      configurable: true,
+                      value: () => { window.__persistCalls++; return Promise.reject(new Error("denied")); },
+                    });
+                  } catch (e) {}
+                })();"""
+            )
+            ferrors = []
+            fpage.on("pageerror", lambda e: ferrors.append(str(e)))
+            fpage.goto(url, wait_until="domcontentloaded")
+            try:
+                fpage.wait_for_function("window.__persistCalls > 0", timeout=5000)
+            except Exception:
+                problems.append("index.html 沒有呼叫 navigator.storage.persist()")
             time.sleep(0.5)
-        cap = page.evaluate("window.rpgFps")
-        if cap != CAP:
-            problems.append(f"更新上限是 {cap}，應該是 {CAP}（index.html 的更新上限沒載入？）")
-        f0 = page.evaluate("window.__drawnFrames")
-        time.sleep(MEASURE_SECONDS)
-        f1 = page.evaluate("window.__drawnFrames")
-        fps = (f1 - f0) / MEASURE_SECONDS
-        print(f"網頁版實際更新率：每秒 {fps:.1f} 張（上限 {CAP}）")
-        if fps > CAP * 1.15:
-            problems.append(f"每秒更新 {fps:.1f} 張，超過上限 {CAP}，會白白吃 CPU")
-        if fps < 3:
-            problems.append(f"每秒只更新 {fps:.1f} 張，遊戲可能沒有在跑")
-        # 換成 ?fps=60 要能改
-        page.goto(url + "?fps=60")
-        time.sleep(2)
-        if page.evaluate("window.rpgFps") != 60:
-            problems.append("網址加 ?fps=60 沒有改到更新上限")
-        problems += [f"網頁錯誤：{e}" for e in errors]
-        browser.close()
-    srv.shutdown()
+            if ferrors:
+                problems.append("persist() 被拒絕時出現網頁錯誤：" + "；".join(ferrors))
+            fallback.close()
+
+            # ───── PWA：遊樂場與重播頁不能新舊檔混用 ─────
+            check_pages_same_version(browser, origin, source, tmp, problems)
+
+            problems += [f"網頁錯誤：{e}" for e in errors]
+            browser.close()
+        srv.shutdown()
     if problems:
         print("\n".join("✗ " + p for p in problems))
         sys.exit(1)
-    print("✓ 網頁版檢查通過")
+    print("✓ 網頁版檢查通過（更新率、PWA manifest、離線、版本更新、存檔保留、遊樂場與重播頁同版）")
 
 
 if __name__ == "__main__":

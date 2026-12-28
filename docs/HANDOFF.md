@@ -55,7 +55,7 @@ cargo build --release -p rpg-player
 - `rpg-player golden` 會**重錄** `tests/golden/sample.json`，只有改了範例流程才需要跑，跑完看 git diff。
 - 網頁版：`tools/build_web.sh` 編譯到 `dist/web`；`python3 tools/web_check.py <網頁資料夾>` 用無頭 Chromium 量每秒畫幾張（上限 30，超過就失敗），需要 `pip install playwright` 和 `python3 -m playwright install chromium`。
 - 沒有顯示卡的環境（雲端、CI）要用軟體 WebGL：Chromium 參數 `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`，否則畫面全黑。
-- CI（`.github/workflows/ci.yml`）會跑上面全部，加上效能與記憶體自動遊玩（只在程式有改時跑）、macOS 試跑、部署 Pages；失敗會自動開 issue，恢復時自動關。
+- CI（`.github/workflows/ci.yml`）會跑上面全部，加上效能與記憶體自動遊玩（只在程式有改時跑）、macOS 試跑（只有手動觸發 workflow_dispatch 時才跑）、部署 Pages；失敗會自動開 issue，恢復時自動關。
 
 ## 發版
 

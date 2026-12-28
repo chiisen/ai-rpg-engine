@@ -74,8 +74,9 @@ jobs:
       - name: 整理要上傳的網頁檔（內建範例：引擎導覽）
         run: |
           mkdir -p site
-          cp target/wasm32-unknown-unknown/release/rpg-player.wasm web/index.html web/playground.html web/replay.html web/rpg-files.js web/mq_js_bundle.js site/
-          cp -r web/replays site/
+          cp target/wasm32-unknown-unknown/release/rpg-player.wasm web/index.html web/playground.html web/replay.html web/rpg-files.js web/mq_js_bundle.js web/manifest.webmanifest site/
+          cp -r web/replays web/icons site/
+          python3 tools/gen_web_sw.py site
           # 找不到 game.json 時回 404，播放器就改玩內建範例
           printf '<!DOCTYPE html><meta charset="utf-8"><title>404</title><p>找不到這個頁面。<a href="./">回到遊戲</a></p>\n' > site/404.html
           ls -la site
@@ -93,7 +94,9 @@ jobs:
   macos:
     name: macOS 版編譯與試跑
     needs: changes
-    if: needs.changes.outputs.engine == 'true'
+    # GitHub 的 macOS 機器常排不到，會卡住 PR；要驗 macOS 時手動觸發 workflow_dispatch；
+    # 做法與 release.yml 預設不打包 macOS 一致，push 和 PR 都略過。
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

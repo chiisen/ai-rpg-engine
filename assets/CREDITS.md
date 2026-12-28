@@ -9,5 +9,6 @@
 | tiles/water、bridge、rock；sprites/save_crystal、boat | `tools/gen_sprites.py` 程式繪製 | 本專案 |
 | ui/panel、cursor、cursor_left、bar_*、bar_back_*（對話框、選單外框、游標、血條） | Kenney「UI Pack: RPG Expansion」（panel_blue、arrowSilver_right／left、barGreen／Red／Yellow／Blue、barBack） | CC0（見 ui/LICENSE-Kenney-UI-RPG.txt） |
 | fonts/NotoSansTC-subset.ttf | Noto Sans TC 子集 | SIL OFL 1.1（見 fonts/OFL.txt） |
+| web/icons/icon-192.png、icon-512.png、icon-maskable-512.png | 由 sprites/save_crystal.png 放大並加上深色底，`tools/gen_web_icons.py` 產生 | 本專案 |
 
 Kenney 素材作者：Kenney（www.kenney.nl），下載自 OpenGameArt 的 Kenney 頁面。CC0 不要求署名，這裡仍然註明來源。
