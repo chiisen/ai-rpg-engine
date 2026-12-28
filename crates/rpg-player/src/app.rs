@@ -654,6 +654,181 @@ enum DrawKind {
     Hopping { hop: f32, squash: f32, flip: bool },
 }
 
+/// 畫面外判定用的邊距（邏輯像素）：畫圖時會 floor／ceil 取整，留一點避免邊緣少畫。
+const CULL_MARGIN: f32 = 2.0;
+
+/// 畫圖範圍（邏輯座標）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ScreenBox {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+}
+
+impl ScreenBox {
+    fn new(left: f32, top: f32, right: f32, bottom: f32) -> Self {
+        ScreenBox {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+    fn around(cx: f32, cy: f32, rx: f32, ry: f32) -> Self {
+        ScreenBox::new(cx - rx, cy - ry, cx + rx, cy + ry)
+    }
+    fn union(self, other: ScreenBox) -> ScreenBox {
+        ScreenBox {
+            left: self.left.min(other.left),
+            top: self.top.min(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }
+    }
+    /// 有一部分碰到畫面就回傳 true；完全在畫面外才不畫。
+    fn on_screen(self) -> bool {
+        self.right > -CULL_MARGIN
+            && self.left < VW + CULL_MARGIN
+            && self.bottom > -CULL_MARGIN
+            && self.top < VH + CULL_MARGIN
+    }
+}
+
+/// 一般畫圖（UI::sprite）的範圍。square_sheet：64×64 走路圖會放大兩倍。
+fn plain_sprite_box(x: f32, y: f32, w: f32, h: f32, square_sheet: bool) -> ScreenBox {
+    if square_sheet {
+        ScreenBox::new(x - w / 2.0, y - h, x + w * 1.5, y + h)
+    } else {
+        ScreenBox::new(x, y, x + w, y + h)
+    }
+}
+
+/// 可伸縮畫圖（UI::sprite_ex）的範圍：bottom 是腳底，sy 是垂直伸縮倍率。
+fn scaled_sprite_box(
+    x: f32,
+    bottom: f32,
+    w: f32,
+    h: f32,
+    sheet: bool,
+    square_sheet: bool,
+    sy: f32,
+) -> ScreenBox {
+    let width = if square_sheet { w * 2.0 } else { w };
+    let height = if sheet { h * 2.0 * sy } else { h * sy };
+    let left = if square_sheet { x - w / 2.0 } else { x };
+    ScreenBox::new(left, bottom - height, left + width, bottom)
+}
+
+/// 走路圖一格的實際範圍；frame 是每格原始像素大小，ts 是專案格子大小。
+fn walker_box(x: f32, bottom: f32, frame: Vec2, ts: f32, breath: f32) -> ScreenBox {
+    if frame.x <= 16.0 {
+        // 16×32 的圖填滿一格寬、兩格高，腳底比格子下緣低 2
+        let b = bottom + 2.0;
+        ScreenBox::new(x, b - 2.0 * T * breath, x + T, b)
+    } else {
+        let (w, h): (f32, f32) = (frame / ts * T).into();
+        let b = bottom + h * 2.0 / 64.0 - 4.0;
+        let left = x + (T - w) / 2.0;
+        ScreenBox::new(left, b - h * breath, left + w, b)
+    }
+}
+
+/// 頭上記號（圓底加文字）的範圍：中心 x、圖的上緣 top。
+fn head_mark_box(cx: f32, top: f32) -> ScreenBox {
+    ScreenBox::new(cx - 12.0, top - 24.0, cx + 12.0, top + 4.0)
+}
+
+impl Drawable {
+    /// 影子：(中心 x、中心 y、半寬)。Plain 不畫影子。
+    fn shadow(&self) -> Option<(f32, f32, f32)> {
+        match self.kind {
+            DrawKind::Plain => None,
+            DrawKind::Breathing { .. } | DrawKind::Hopping { .. } => {
+                Some((self.x + T / 2.0, self.bottom - 3.0, T * 0.34))
+            }
+            DrawKind::Walker { .. } => Some((self.x + T / 2.0, self.bottom - 4.0, T * 0.36)),
+        }
+    }
+
+    /// 實際會畫到的範圍（含放大、呼吸、跳動、影子）。
+    fn bounds(&self, ts: f32) -> ScreenBox {
+        let mut b = match (self.kind, &self.sprite) {
+            (DrawKind::Plain, Sprite::Sheet(_, f)) => {
+                plain_sprite_box(self.x, self.bottom - self.h, self.w, self.h, f.x == f.y)
+            }
+            (DrawKind::Plain, _) => {
+                ScreenBox::new(self.x, self.bottom - self.h, self.x + self.w, self.bottom)
+            }
+            (DrawKind::Breathing { .. }, Sprite::Placeholder(..)) => {
+                plain_sprite_box(self.x, self.bottom - self.h, self.w, self.h, false)
+            }
+            (DrawKind::Breathing { breath }, Sprite::Sheet(_, f)) => scaled_sprite_box(
+                self.x,
+                self.bottom,
+                self.w,
+                self.h,
+                true,
+                f.x == f.y,
+                breath,
+            ),
+            (DrawKind::Breathing { breath }, _) => {
+                scaled_sprite_box(self.x, self.bottom, self.w, self.h, false, false, breath)
+            }
+            (DrawKind::Hopping { hop, .. }, Sprite::Placeholder(..)) => ScreenBox::new(
+                self.x,
+                self.bottom + hop - self.h,
+                self.x + self.w,
+                self.bottom + hop,
+            ),
+            (DrawKind::Hopping { hop, squash, .. }, Sprite::Sheet(_, f)) => scaled_sprite_box(
+                self.x,
+                self.bottom + hop,
+                self.w,
+                self.h,
+                true,
+                f.x == f.y,
+                squash,
+            ),
+            (DrawKind::Hopping { hop, squash, .. }, _) => scaled_sprite_box(
+                self.x,
+                self.bottom + hop,
+                self.w,
+                self.h,
+                false,
+                false,
+                squash,
+            ),
+            (DrawKind::Walker { breath, .. }, Sprite::Sheet(_, f)) => {
+                walker_box(self.x, self.bottom, *f, ts, breath)
+            }
+            (DrawKind::Walker { .. }, _) => {
+                ScreenBox::new(self.x, self.bottom - self.h, self.x + self.w, self.bottom)
+            }
+        };
+        if let Some((cx, cy, rx)) = self.shadow() {
+            b = b.union(ScreenBox::around(cx, cy, rx, rx * 0.38));
+        }
+        b
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DrawPass {
+    Shadow,
+    Body,
+}
+
+/// 先畫所有影子，再照原本的前後順序畫本體。
+fn draw_passes(tall: &[Drawable]) -> impl Iterator<Item = (DrawPass, &Drawable)> + '_ {
+    let shadows = tall
+        .iter()
+        .filter(|d| d.shadow().is_some())
+        .map(|d| (DrawPass::Shadow, d));
+    let bodies = tall.iter().map(|d| (DrawPass::Body, d));
+    shadows.chain(bodies)
+}
+
 /// 自動遊玩：方向鍵按住一段時間，偶爾按確認或取消。
 struct Autoplay {
     rng: rpg_core::Rng,
@@ -3489,7 +3664,10 @@ impl App {
                 } else {
                     h
                 };
-                marks.push((px + T / 2.0, py + T - body, mark));
+                let (cx, top) = (px + T / 2.0, py + T - body);
+                if head_mark_box(cx, top).on_screen() {
+                    marks.push((cx, top, mark));
+                }
             }
             tall.push(Drawable {
                 // 坐著的載具畫在主角前面，蓋住腳，看起來像坐在船裡
@@ -3620,6 +3798,8 @@ impl App {
             });
         }
 
+        // 完全在畫面外的角色與物件不畫（外框含大圖、走路圖放大、呼吸、影子與頭上記號）
+        tall.retain(|d| d.bounds(ts as f32).on_screen());
         for (x, y, s) in ground {
             let sp = assets.get(s);
             self.ui.sprite(&sp, x, y, T, T, WHITE);
@@ -3650,18 +3830,22 @@ impl App {
             self.ui.rect(x, y, w, h, c);
         }
         tall.sort_by(|a, b| a.bottom.total_cmp(&b.bottom));
-        for d in &tall {
+        for (pass, d) in draw_passes(&tall) {
+            if pass == DrawPass::Shadow {
+                if let Some((cx, cy, rx)) = d.shadow() {
+                    // 腳下的影子：站在哪一格一眼就看得出來；全部集中先畫，不蓋住別的角色
+                    self.ui.shadow(cx, cy, rx);
+                }
+                continue;
+            }
             let y = d.bottom - d.h;
             match d.kind {
                 DrawKind::Plain => self.ui.sprite(&d.sprite, d.x, y, d.w, d.h, WHITE),
                 DrawKind::Breathing { breath } => {
-                    self.ui.shadow(d.x + T / 2.0, d.bottom - 3.0, T * 0.34);
                     self.ui
                         .sprite_ex(&d.sprite, d.x, y, d.w, d.h, WHITE, false, breath);
                 }
                 DrawKind::Walker { row, col, breath } => {
-                    // 腳下的影子：站在哪一格一眼就看得出來
-                    self.ui.shadow(d.x + T / 2.0, d.bottom - 4.0, T * 0.36);
                     if let Sprite::Sheet(tex, f) = &d.sprite {
                         // 16×32 的走路圖填滿一格寬；64×64 的照專案格子大小換算（32 格子是兩格見方）
                         let (w, h, bottom) = if f.x <= 16.0 {
@@ -3687,7 +3871,6 @@ impl App {
                     }
                 }
                 DrawKind::Hopping { hop, squash, flip } => {
-                    self.ui.shadow(d.x + T / 2.0, d.bottom - 3.0, T * 0.34);
                     self.ui
                         .sprite_ex(&d.sprite, d.x, y + hop, d.w, d.h, WHITE, flip, squash);
                 }
@@ -7263,5 +7446,144 @@ pub async fn run(source: Source) {
         {
             frame_clock = std::time::Instant::now();
         }
+    }
+}
+
+#[cfg(test)]
+mod cull_and_order_tests {
+    use super::*;
+
+    fn placeholder_drawable(x: f32, bottom: f32, kind: DrawKind) -> Drawable {
+        Drawable {
+            bottom,
+            sprite: Sprite::Placeholder(Color::new(1.0, 1.0, 1.0, 1.0), String::new()),
+            x,
+            w: T,
+            h: T,
+            kind,
+        }
+    }
+
+    #[test]
+    fn screen_box_only_rejects_fully_outside() {
+        assert!(ScreenBox::new(0.0, 0.0, VW, VH).on_screen());
+        assert!(ScreenBox::new(-10.0, 100.0, 1.0, 120.0).on_screen());
+        assert!(ScreenBox::new(VW - 1.0, 100.0, VW + 10.0, 120.0).on_screen());
+        assert!(ScreenBox::new(100.0, VH - 1.0, 120.0, VH + 10.0).on_screen());
+        assert!(!ScreenBox::new(-100.0, 100.0, -CULL_MARGIN - 0.1, 120.0).on_screen());
+        assert!(!ScreenBox::new(VW + CULL_MARGIN + 0.1, 100.0, VW + 100.0, 120.0).on_screen());
+        assert!(!ScreenBox::new(100.0, -100.0, 120.0, -CULL_MARGIN - 0.1).on_screen());
+        assert!(!ScreenBox::new(100.0, VH + CULL_MARGIN + 0.1, 120.0, VH + 100.0).on_screen());
+    }
+
+    #[test]
+    fn large_sprite_stays_visible_while_its_corner_is_on_screen() {
+        // 比一格大的圖：左上角在畫面外，但右下角還看得到就要畫
+        assert!(plain_sprite_box(-80.0, -100.0, 100.0, 120.0, false).on_screen());
+        assert!(!plain_sprite_box(-120.0, -100.0, 100.0, 120.0, false).on_screen());
+        // 方形的走路圖會放大兩倍，外框也要跟著變大
+        let b = plain_sprite_box(0.0, 100.0, T, T, true);
+        assert_eq!(b, ScreenBox::new(-T / 2.0, 100.0 - T, T * 1.5, 100.0 + T));
+    }
+
+    #[test]
+    fn walker_bounds_cover_two_tile_character_and_breathing() {
+        let frame16 = vec2(16.0, 32.0);
+        let b = walker_box(0.0, 0.0, frame16, 32.0, 1.0);
+        assert_eq!(b, ScreenBox::new(0.0, 2.0 - 2.0 * T, T, 2.0));
+        // 呼吸放大時上面多出一點，不可在邊緣突然被裁掉
+        let breath = walker_box(0.0, 0.0, frame16, 32.0, 1.03);
+        assert!(breath.top < b.top);
+        assert_eq!(breath.bottom, b.bottom);
+        // 64×64 的 LPC 走路圖左右各比格子寬，依專案格子大小換算
+        let lpc = walker_box(100.0, 200.0, vec2(64.0, 64.0), 32.0, 1.0);
+        assert_eq!(lpc.left, 100.0 - T / 2.0);
+        assert_eq!(lpc.right, 100.0 + T * 1.5);
+        assert_eq!(lpc.bottom, 200.0 - 2.0);
+        assert_eq!(lpc.top, lpc.bottom - 2.0 * T);
+    }
+
+    #[test]
+    fn breathing_and_hopping_bounds_follow_scale_and_hop() {
+        let still = scaled_sprite_box(10.0, 100.0, T, T, true, false, 1.0);
+        let breath = scaled_sprite_box(10.0, 100.0, T, T, true, false, 1.03);
+        assert!(breath.top < still.top);
+        assert_eq!(breath.left, still.left);
+        assert_eq!(breath.right, still.right);
+
+        let normal = placeholder_drawable(
+            10.0,
+            200.0,
+            DrawKind::Hopping {
+                hop: 0.0,
+                squash: 1.0,
+                flip: false,
+            },
+        );
+        let hop = placeholder_drawable(
+            10.0,
+            200.0,
+            DrawKind::Hopping {
+                hop: -3.0,
+                squash: 1.0,
+                flip: false,
+            },
+        );
+        assert_eq!(hop.bounds(32.0).top, normal.bounds(32.0).top - 3.0);
+    }
+
+    #[test]
+    fn offscreen_drawable_and_head_mark_culling() {
+        let near = placeholder_drawable(100.0, 10.0, DrawKind::Plain);
+        assert!(near.bounds(32.0).on_screen());
+        let far = placeholder_drawable(100.0, -T - CULL_MARGIN - 1.0, DrawKind::Plain);
+        assert!(!far.bounds(32.0).on_screen());
+        let right = placeholder_drawable(VW + T + CULL_MARGIN + 1.0, 100.0, DrawKind::Plain);
+        assert!(!right.bounds(32.0).on_screen());
+
+        // 身體在畫面下方外面，頭上記號仍可能露在畫面裡，要單獨判斷
+        let mark_top = VH + 3.0;
+        assert!(head_mark_box(100.0, mark_top).on_screen());
+        assert!(!head_mark_box(100.0, VH + 30.0).on_screen());
+        assert!(!head_mark_box(100.0, -30.0).on_screen());
+    }
+
+    #[test]
+    fn shadows_are_drawn_before_all_bodies_in_original_order() {
+        let tall = vec![
+            placeholder_drawable(100.0, 5.0 * T, DrawKind::Plain),
+            placeholder_drawable(
+                100.0,
+                6.0 * T,
+                DrawKind::Walker {
+                    row: 0,
+                    col: 0,
+                    breath: 1.0,
+                },
+            ),
+            placeholder_drawable(100.0, 4.0 * T, DrawKind::Breathing { breath: 1.02 }),
+            placeholder_drawable(
+                100.0,
+                7.0 * T,
+                DrawKind::Hopping {
+                    hop: 0.0,
+                    squash: 1.0,
+                    flip: false,
+                },
+            ),
+        ];
+        let order: Vec<(DrawPass, f32)> = draw_passes(&tall).map(|(p, d)| (p, d.bottom)).collect();
+        assert_eq!(
+            order,
+            vec![
+                (DrawPass::Shadow, 6.0 * T),
+                (DrawPass::Shadow, 4.0 * T),
+                (DrawPass::Shadow, 7.0 * T),
+                (DrawPass::Body, 5.0 * T),
+                (DrawPass::Body, 6.0 * T),
+                (DrawPass::Body, 4.0 * T),
+                (DrawPass::Body, 7.0 * T),
+            ]
+        );
     }
 }
