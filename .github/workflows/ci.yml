@@ -94,7 +94,9 @@ jobs:
   macos:
     name: macOS 版編譯與試跑
     needs: changes
-    if: needs.changes.outputs.engine == 'true'
+    # GitHub 的 macOS 機器常排不到，會卡住 PR；要驗 macOS 時手動觸發 workflow_dispatch；
+    # 做法與 release.yml 預設不打包 macOS 一致，push 和 PR 都略過。
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
