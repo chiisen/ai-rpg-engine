@@ -1007,7 +1007,7 @@ dependencies = [
 
 [[package]]
 name = "rpg-core"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "rpg-schema",
  "serde",
@@ -1016,7 +1016,7 @@ dependencies = [
 
 [[package]]
 name = "rpg-mcp"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "getrandom 0.3.4",
  "image",
@@ -1031,7 +1031,7 @@ dependencies = [
 
 [[package]]
 name = "rpg-player"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "fontdue",
  "gilrs",
@@ -1047,7 +1047,7 @@ dependencies = [
 
 [[package]]
 name = "rpg-schema"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "rhai",
  "schemars",

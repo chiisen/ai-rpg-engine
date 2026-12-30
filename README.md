@@ -12,7 +12,7 @@
 
 **⏵ Replay: https://chiisen.github.io/ai-rpg-engine/replay.html** watch a recorded session of Claude adding a quest through rpg-mcp, tool call by tool call, while the game on the right follows along. No API key needed.
 
-**⬇ Download the Windows, Linux, macOS and web builds: [Releases](https://github.com/chiisen/ai-rpg-engine/releases/latest)** (the quick-start guide inside is in Traditional Chinese).
+**⬇ Download the Windows, Linux and web builds: [Releases](https://github.com/chiisen/ai-rpg-engine/releases/latest)** (the quick-start guide inside is in Traditional Chinese).
 
 An **AI-first** 2D RPG engine and MCP server, written in Rust.
 

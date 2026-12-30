@@ -62,9 +62,11 @@
     #showlist label { color: var(--text); cursor: pointer; padding: 3px 4px; font-size: 13px; white-space: nowrap; }
     #showlist label:hover { background: #222838; border-radius: 4px; }
     #record.recording { background: #7a3038; border-color: #b4515c; }
-    #ai-update { position: fixed; right: 16px; bottom: 16px; z-index: 12; max-width: min(70vw, 440px);
-      padding: 8px 12px; pointer-events: none; background: rgba(20, 24, 34, 0.95); color: var(--text);
-      border: 1px solid #556; border-radius: 8px; font-size: 14px; line-height: 1.4;
+    #ai-update { position: fixed; right: max(12px, 2vw); top: 30%; z-index: 12;
+      max-width: min(calc(100vw - 24px), 900px);
+      padding: 10px 18px; pointer-events: none; background: rgba(16, 20, 30, 0.96); color: #f4f7fc;
+      border: 1px solid #8a94aa; border-radius: 10px; font-size: clamp(14px, 1.7vw, 32px); line-height: 1.35;
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.55);
       opacity: 0; transform: translateY(6px); transition: opacity 0.5s ease, transform 0.5s ease; }
     #ai-update.show { opacity: 1; transform: none; }
     #console .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -104,7 +106,6 @@
         <label><input type="checkbox" id="show-edit" checked> JSON 編輯區</label>
         <label><input type="checkbox" id="show-issues" checked> 下方訊息／檢查結果</label>
         <label><input type="checkbox" id="show-mcp"> MCP 工具台</label>
-        <label><input type="checkbox" id="show-dpad" checked> 手機方向鍵</label>
         <label><input type="checkbox" id="show-ai" checked> AI 更新提示</label>
         <label><input type="checkbox" id="show-bar" checked> 工具列</label>
       </div>
@@ -151,9 +152,9 @@
 
   // ───── 顯示區塊開關與錄影模式 ─────
   var PANEL_KEY = "ai-rpg-engine:playground-panels";
-  var PANEL_DEFAULTS = { files: true, edit: true, issues: true, mcp: false, dpad: true, ai: true, bar: true };
-  var RECORD_PANELS = { files: false, edit: false, issues: false, mcp: false, dpad: false, ai: true, bar: false };
-  var PANEL_NAMES = ["files", "edit", "issues", "mcp", "dpad", "ai", "bar"];
+  var PANEL_DEFAULTS = { files: true, edit: true, issues: true, mcp: false, ai: true, bar: true };
+  var RECORD_PANELS = { files: false, edit: false, issues: false, mcp: false, ai: true, bar: false };
+  var PANEL_NAMES = ["files", "edit", "issues", "mcp", "ai", "bar"];
   var show = Object.assign({}, PANEL_DEFAULTS);
   var recording = false, beforeRecord = null;
   var peekTimer = null;
@@ -192,16 +193,6 @@
   function savePanels() {
     try { localStorage.setItem(PANEL_KEY, JSON.stringify({ show: show, recording: recording, before: beforeRecord })); }
     catch (e) {}
-  }
-
-  // 目前 main 的手機虛擬方向鍵已拿掉（改為全點擊操作）；若嵌入的頁面有方向鍵區塊才需要隱藏。
-  function applyDpad() {
-    try {
-      var d = game.contentDocument;
-      if (!d) return;
-      var nodes = d.querySelectorAll("#rpg-dpad, .rpg-dpad, [data-rpg-dpad]");
-      for (var i = 0; i < nodes.length; i++) nodes[i].style.display = show.dpad ? "" : "none";
-    } catch (e) {}
   }
 
   function applyGrid() {
@@ -300,7 +291,6 @@
     $("record").textContent = recording ? "結束錄影模式" : "錄影模式";
     $("record").classList.toggle("recording", recording);
     if (!show.ai) $("ai-update").classList.remove("show");
-    applyDpad();
     applyGrid();
   }
   function setPanel(key, on) {
@@ -344,7 +334,6 @@
         });
       }
     } catch (e) {}
-    applyDpad();
   }
 
   // ───── AI 更新提示：只差異內容真的有變才顯示，且一律用 textContent ─────
@@ -355,7 +344,7 @@
     el.textContent = text;
     el.classList.add("show");
     clearTimeout(aiToastTimer);
-    aiToastTimer = setTimeout(function () { el.classList.remove("show"); }, 3000);
+    aiToastTimer = setTimeout(function () { el.classList.remove("show"); }, 4000);
   }
   function parseJsonText(text) {
     try { return JSON.parse(text); } catch (e) { return null; }
