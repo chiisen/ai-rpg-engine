@@ -313,8 +313,8 @@ def check_pages_same_version(browser, origin, source, tmp, problems):
 
 
 PANEL_KEY = "ai-rpg-engine:playground-panels"
-PANEL_DEFAULTS = {"files": True, "edit": True, "issues": True, "mcp": False, "dpad": True, "ai": True, "bar": True}
-RECORD_PANELS = {"files": False, "edit": False, "issues": False, "mcp": False, "dpad": False, "ai": True, "bar": False}
+PANEL_DEFAULTS = {"files": True, "edit": True, "issues": True, "mcp": False, "ai": True, "bar": True}
+RECORD_PANELS = {"files": False, "edit": False, "issues": False, "mcp": False, "ai": True, "bar": False}
 PANEL_STATE = """() => {
   const vis = (id) => {
     const e = document.getElementById(id);
@@ -411,7 +411,7 @@ def check_playground_panels(browser, origin, problems):
             problems.append(f"預設錄影模式按鈕文字不對：{s['recordLabel']}")
 
         # 逐一測試每個開關的開／關與重新整理後保留
-        for key in ["files", "edit", "issues", "mcp", "dpad", "ai", "bar"]:
+        for key in ["files", "edit", "issues", "mcp", "ai", "bar"]:
             default = PANEL_DEFAULTS[key]
             target = not default
             with_target = dict(PANEL_DEFAULTS)
@@ -499,11 +499,22 @@ def check_playground_panels(browser, origin, problems):
         mixed["bar"] = False
         expect_checks(s, mixed, "設定部分壞掉")
         expect_layout(s, mixed, "設定部分壞掉")
+        # 舊版存過手機方向鍵開關的設定：忽略 dpad，其他選擇保留，不可報錯
+        page.evaluate(
+            "(k) => localStorage.setItem(k, JSON.stringify({show: {files: false, edit: true, issues: true, mcp: false, dpad: false, ai: true, bar: true}}))",
+            PANEL_KEY,
+        )
+        reload_panels()
+        s = panel_state(page)
+        old_with_dpad = dict(PANEL_DEFAULTS)
+        old_with_dpad["files"] = False
+        expect_checks(s, old_with_dpad, "舊設定含 dpad")
+        expect_layout(s, old_with_dpad, "舊設定含 dpad")
         page.evaluate("(k) => localStorage.removeItem(k)", PANEL_KEY)
         reload_panels()
 
         # 錄影模式：套用錄影欄位、重新整理保留、快捷鍵／上緣叫出工具列、離開回到進入前設定
-        before_state = {"files": True, "edit": False, "issues": True, "mcp": False, "dpad": False, "ai": True, "bar": True}
+        before_state = {"files": True, "edit": False, "issues": True, "mcp": False, "ai": True, "bar": True}
         page.evaluate(
             "([k, s]) => localStorage.setItem(k, JSON.stringify({show: s, recording: false, before: null}))",
             [PANEL_KEY, before_state],

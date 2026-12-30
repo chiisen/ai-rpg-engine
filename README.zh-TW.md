@@ -12,7 +12,7 @@
 
 **⏵ 重播：https://chiisen.github.io/ai-rpg-engine/replay.html** 看一段實際錄下的過程：Claude 透過 rpg-mcp 一步步加一個新任務，右邊的遊戲畫面跟著變。不需要 API 金鑰。
 
-**⬇ 下載 Windows、Linux、macOS 與網頁版：[Releases](https://github.com/chiisen/ai-rpg-engine/releases/latest)**（解壓縮後看「快速開始.txt」）
+**⬇ 下載 Windows、Linux 與網頁版：[Releases](https://github.com/chiisen/ai-rpg-engine/releases/latest)**（解壓縮後看「快速開始.txt」）
 
 AI 優先（AI-first）的 2D RPG 製作引擎與 MCP Server，以 Rust 撰寫。
 
