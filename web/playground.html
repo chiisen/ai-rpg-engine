@@ -47,6 +47,26 @@
     #console { grid-area: edit; display: none; flex-direction: column; gap: 6px; padding: 8px 10px; overflow: hidden; }
     body.mcp #console { display: flex; }
     body.mcp #edit { display: none; }
+    body.panel-files-off #files,
+    body.panel-edit-off #edit,
+    body.panel-issues-off #issues { display: none; }
+    body.panel-bar-off:not(.peek-bar) header { display: none; }
+    body.panel-bar-off.peek-bar header { display: flex; position: fixed; top: 0; left: 0; right: 0; z-index: 8;
+      box-shadow: 0 2px 14px rgba(0, 0, 0, 0.5); }
+    body.issues-alone #issues { max-height: none; height: 100%; border-top: 0; }
+    #showmenu { position: relative; }
+    #showlist { position: absolute; top: 100%; left: 0; margin-top: 4px; z-index: 20; display: flex;
+      flex-direction: column; gap: 2px; min-width: 190px; padding: 6px 8px; background: var(--panel);
+      border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45); }
+    #showlist[hidden] { display: none; }
+    #showlist label { color: var(--text); cursor: pointer; padding: 3px 4px; font-size: 13px; white-space: nowrap; }
+    #showlist label:hover { background: #222838; border-radius: 4px; }
+    #record.recording { background: #7a3038; border-color: #b4515c; }
+    #ai-update { position: fixed; right: 16px; bottom: 16px; z-index: 12; max-width: min(70vw, 440px);
+      padding: 8px 12px; pointer-events: none; background: rgba(20, 24, 34, 0.95); color: var(--text);
+      border: 1px solid #556; border-radius: 8px; font-size: 14px; line-height: 1.4;
+      opacity: 0; transform: translateY(6px); transition: opacity 0.5s ease, transform 0.5s ease; }
+    #ai-update.show { opacity: 1; transform: none; }
     #console .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
     #console select { background: #2d3546; color: var(--text); border: 1px solid #3c4558; border-radius: 5px; padding: 4px; font: inherit; }
     #tdesc { color: var(--muted); font-size: 13px; }
@@ -63,6 +83,7 @@
       #app { grid-template-columns: 1fr; grid-template-rows: auto 38vh auto 34vh auto;
         grid-template-areas: "bar" "game" "files" "edit" "issues"; }
       #files { display: flex; flex-wrap: wrap; max-height: 20vh; border-right: 0; border-bottom: 1px solid var(--line); }
+      body.issues-alone #issues { height: auto; max-height: 30vh; }
     }
   </style>
 </head>
@@ -76,6 +97,19 @@
     <button id="zip">下載 zip</button>
     <button id="open">載入本機專案</button>
     <button id="mcp" title="在瀏覽器裡跑 rpg-mcp 的工具">MCP 工具台</button>
+    <div id="showmenu">
+      <button id="showbtn" aria-haspopup="true" aria-expanded="false" title="選擇要顯示的區塊">顯示 ▾</button>
+      <div id="showlist" hidden>
+        <label><input type="checkbox" id="show-files" checked> 檔案清單</label>
+        <label><input type="checkbox" id="show-edit" checked> JSON 編輯區</label>
+        <label><input type="checkbox" id="show-issues" checked> 下方訊息／檢查結果</label>
+        <label><input type="checkbox" id="show-mcp"> MCP 工具台</label>
+        <label><input type="checkbox" id="show-dpad" checked> 手機方向鍵</label>
+        <label><input type="checkbox" id="show-ai" checked> AI 更新提示</label>
+        <label><input type="checkbox" id="show-bar" checked> 工具列</label>
+      </div>
+    </div>
+    <button id="record" title="隱藏編輯區等區塊，讓遊戲畫面變大；再按一次回到原本的設定">錄影模式</button>
     <button id="link" title="連到這台電腦上用 --web 啟動的 rpg-mcp">連本機 rpg-mcp</button>
     <span id="linkst" style="color: var(--muted); font-size: 13px"></span>
     <input type="file" id="pick" accept=".zip,.json" hidden>
@@ -98,6 +132,7 @@
   <iframe id="game" src="index.html?embed=1" title="遊戲畫面"></iframe>
 </div>
 <div id="drop">放開就載入這個專案（只在這個瀏覽器裡讀，不會上傳）</div>
+<div id="ai-update" role="status" aria-live="polite"></div>
 <script src="rpg-files.js"></script>
 <script>
 (function () {
@@ -107,11 +142,314 @@
   var KEY = "ai-rpg-engine:playground";
   var $ = function (id) { return document.getElementById(id); };
   var game = $("game"), src = $("src"), hl = $("hl"), gutter = $("gutter"), issuesEl = $("issues");
+  var app = $("app"), header = document.querySelector("header");
   var base = null;      // 原本的檔案（遊戲一開始回報的）
   var files = null;     // 目前編輯中的檔案
   var current = null;   // 正在看的檔案
   var bad = {};         // 檔案 → 有問題的行號
   var timer = null;
+
+  // ───── 顯示區塊開關與錄影模式 ─────
+  var PANEL_KEY = "ai-rpg-engine:playground-panels";
+  var PANEL_DEFAULTS = { files: true, edit: true, issues: true, mcp: false, dpad: true, ai: true, bar: true };
+  var RECORD_PANELS = { files: false, edit: false, issues: false, mcp: false, dpad: false, ai: true, bar: false };
+  var PANEL_NAMES = ["files", "edit", "issues", "mcp", "dpad", "ai", "bar"];
+  var show = Object.assign({}, PANEL_DEFAULTS);
+  var recording = false, beforeRecord = null;
+  var peekTimer = null;
+
+  function cleanPanels(obj, fallback) {
+    var out = Object.assign({}, fallback);
+    if (obj && typeof obj === "object") {
+      PANEL_NAMES.forEach(function (k) {
+        if (typeof obj[k] === "boolean") out[k] = obj[k];
+      });
+    }
+    return out;
+  }
+  function loadPanels() {
+    show = Object.assign({}, PANEL_DEFAULTS);
+    recording = false;
+    beforeRecord = null;
+    try {
+      var raw = localStorage.getItem(PANEL_KEY);
+      if (!raw) return;
+      var saved = JSON.parse(raw);
+      if (!saved || typeof saved !== "object") return;
+      if (saved.recording === true) {
+        recording = true;
+        show = Object.assign({}, RECORD_PANELS);
+        beforeRecord = cleanPanels(saved.before, PANEL_DEFAULTS);
+      } else {
+        show = cleanPanels(saved.show, PANEL_DEFAULTS);
+      }
+    } catch (e) {
+      show = Object.assign({}, PANEL_DEFAULTS);
+      recording = false;
+      beforeRecord = null;
+    }
+  }
+  function savePanels() {
+    try { localStorage.setItem(PANEL_KEY, JSON.stringify({ show: show, recording: recording, before: beforeRecord })); }
+    catch (e) {}
+  }
+
+  // 目前 main 的手機虛擬方向鍵已拿掉（改為全點擊操作）；若嵌入的頁面有方向鍵區塊才需要隱藏。
+  function applyDpad() {
+    try {
+      var d = game.contentDocument;
+      if (!d) return;
+      var nodes = d.querySelectorAll("#rpg-dpad, .rpg-dpad, [data-rpg-dpad]");
+      for (var i = 0; i < nodes.length; i++) nodes[i].style.display = show.dpad ? "" : "none";
+    } catch (e) {}
+  }
+
+  function applyGrid() {
+    var mobile = window.innerWidth <= 900;
+    var hasEditor = show.mcp || show.edit;
+    var hasMid = hasEditor || show.issues;
+    if (mobile) {
+      var mrows = [], mareas = [];
+      if (show.bar) { mrows.push("auto"); mareas.push("bar"); }
+      var below = show.files || hasEditor || show.issues;
+      mrows.push(below ? "38vh" : "1fr");
+      mareas.push("game");
+      if (show.files) { mrows.push("auto"); mareas.push("files"); }
+      if (hasEditor) { mrows.push("34vh"); mareas.push("edit"); }
+      if (show.issues) { mrows.push("auto"); mareas.push("issues"); }
+      app.style.gridTemplateColumns = "1fr";
+      app.style.gridTemplateRows = mrows.join(" ");
+      app.style.gridTemplateAreas = mareas.map(function (a) { return '"' + a + '"'; }).join(" ");
+      return;
+    }
+    var cols = [], templates = [], main = [];
+    if (show.files) {
+      cols.push("files");
+      templates.push("180px");
+      main.push("files");
+    }
+    if (hasMid) {
+      cols.push("edit");
+      templates.push("minmax(280px, 1fr)");
+      main.push(hasEditor ? "edit" : "issues");
+    }
+    cols.push("game");
+    if (!show.files && !hasMid) {
+      templates.push("minmax(0, 1fr)");
+    } else if (show.files) {
+      templates.push(show.files && !hasMid ? "minmax(320px, 1fr)" : "minmax(320px, 1.1fr)");
+    } else {
+      // 只開編輯區加遊戲時，讓遊戲至少占約六成寬度。
+      templates.push("minmax(320px, 1.5fr)");
+    }
+    main.push("game");
+    var rows = [], areaRows = [];
+    if (show.bar) {
+      rows.push("auto");
+      areaRows.push(cols.map(function () { return "bar"; }));
+    }
+    rows.push("1fr");
+    areaRows.push(main.slice());
+    if (show.issues && hasEditor) {
+      rows.push("auto");
+      areaRows.push(cols.map(function (c) { return c === "edit" ? "issues" : c; }));
+    }
+    app.style.gridTemplateColumns = templates.join(" ");
+    app.style.gridTemplateRows = rows.join(" ");
+    app.style.gridTemplateAreas = areaRows.map(function (r) { return '"' + r.join(" ") + '"'; }).join(" ");
+  }
+
+  function closeMenu() {
+    $("showlist").hidden = true;
+    $("showbtn").setAttribute("aria-expanded", "false");
+  }
+  function peekBar(on) {
+    if (show.bar) return;
+    if (on) cancelPeekHide();
+    document.body.classList.toggle("peek-bar", !!on);
+    if (!on) closeMenu();
+  }
+  function cancelPeekHide() { clearTimeout(peekTimer); }
+  function schedulePeekHide() {
+    cancelPeekHide();
+    peekTimer = setTimeout(function () { peekBar(false); }, 350);
+  }
+  function focusGame() {
+    try {
+      var d = game.contentDocument;
+      var c = d && d.getElementById("glcanvas");
+      if (c) c.focus();
+      else if (game.focus) game.focus();
+    } catch (e) {}
+  }
+  function syncPanels() {
+    PANEL_NAMES.forEach(function (k) {
+      var cb = $("show-" + k);
+      if (cb) cb.checked = !!show[k];
+    });
+    var hasEditor = show.mcp || show.edit;
+    document.body.classList.toggle("mcp", !!show.mcp);
+    document.body.classList.toggle("panel-files-off", !show.files);
+    document.body.classList.toggle("panel-edit-off", !show.edit);
+    document.body.classList.toggle("panel-issues-off", !show.issues);
+    document.body.classList.toggle("panel-bar-off", !show.bar);
+    document.body.classList.toggle("issues-alone", !!show.issues && !hasEditor);
+    if (show.bar) { document.body.classList.remove("peek-bar"); cancelPeekHide(); }
+    else closeMenu();
+    $("mcp").textContent = show.mcp ? "回到編輯器" : "MCP 工具台";
+    $("record").textContent = recording ? "結束錄影模式" : "錄影模式";
+    $("record").classList.toggle("recording", recording);
+    if (!show.ai) $("ai-update").classList.remove("show");
+    applyDpad();
+    applyGrid();
+  }
+  function setPanel(key, on) {
+    show[key] = !!on;
+    savePanels();
+    syncPanels();
+    focusGame();
+  }
+  function toggleRecord() {
+    if (recording) {
+      recording = false;
+      if (beforeRecord) show = Object.assign({}, beforeRecord);
+      beforeRecord = null;
+    } else {
+      beforeRecord = Object.assign({}, show);
+      recording = true;
+      show = Object.assign({}, RECORD_PANELS);
+    }
+    savePanels();
+    syncPanels();
+    focusGame();
+  }
+  function handleHotkey(e) {
+    if (e.ctrlKey && e.shiftKey && !e.altKey && (e.code === "Backquote" || e.key === "`" || e.key === "~")) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!show.bar) peekBar(!document.body.classList.contains("peek-bar"));
+    }
+  }
+  function hookFrame() {
+    try {
+      var d = game.contentDocument;
+      if (d && !d.__rpgPlaygroundHooked) {
+        d.__rpgPlaygroundHooked = true;
+        d.addEventListener("keydown", handleHotkey, true);
+        d.addEventListener("mousemove", function (e) {
+          if (show.bar) return;
+          var y = game.getBoundingClientRect().top + e.clientY;
+          if (y <= 8) { cancelPeekHide(); peekBar(true); }
+          else if (document.body.classList.contains("peek-bar") && y > 80) peekBar(false);
+        });
+      }
+    } catch (e) {}
+    applyDpad();
+  }
+
+  // ───── AI 更新提示：只差異內容真的有變才顯示，且一律用 textContent ─────
+  var aiToastTimer = null;
+  function showAiUpdate(text) {
+    if (!show.ai) return;
+    var el = $("ai-update");
+    el.textContent = text;
+    el.classList.add("show");
+    clearTimeout(aiToastTimer);
+    aiToastTimer = setTimeout(function () { el.classList.remove("show"); }, 3000);
+  }
+  function parseJsonText(text) {
+    try { return JSON.parse(text); } catch (e) { return null; }
+  }
+  function tableLabels(cur, old) {
+    if (!cur || !Array.isArray(cur.cols) || !Array.isArray(cur.rows)) return [];
+    var idCol = cur.cols.indexOf("id"), nameCol = cur.cols.indexOf("name");
+    if (idCol < 0 || nameCol < 0) return [];
+    var oldRows = {};
+    if (old && Array.isArray(old.rows)) {
+      old.rows.forEach(function (r) { if (r && r[idCol] !== undefined) oldRows[r[idCol]] = JSON.stringify(r); });
+    }
+    var out = [];
+    cur.rows.forEach(function (r) {
+      if (!r) return;
+      var id = r[idCol];
+      if (oldRows[id] !== JSON.stringify(r)) out.push(r[nameCol] || id);
+    });
+    return out;
+  }
+  function changedLabels(prev, next) {
+    if (!prev || !next) return [];
+    var labels = [], seen = {};
+    function add(s) {
+      s = String(s == null ? "" : s).trim();
+      if (!s || seen[s]) return;
+      seen[s] = true;
+      labels.push(s);
+    }
+    Object.keys(next).filter(editable).sort().forEach(function (n) {
+      if (prev[n] === next[n]) return;
+      if (!/\.json$/.test(n)) {
+        if (/\.rhai$/.test(n)) add(n.replace(/^plugins\//, "").replace(/\.rhai$/, ""));
+        return;
+      }
+      var cur = parseJsonText(next[n]), old = parseJsonText(prev[n]);
+      if (/^maps\//.test(n)) {
+        add(cur && (cur.name || cur.id) || n.replace(/^maps\//, "").replace(/\.json$/, ""));
+      } else if (/^quests\.json$/.test(n)) {
+        if (cur && typeof cur === "object") Object.keys(cur).forEach(function (id) {
+          if (!old || JSON.stringify(old[id]) !== JSON.stringify(cur[id])) add(cur[id] && cur[id].name || id);
+        });
+      } else if (/^dialogues\.json$/.test(n)) {
+        if (cur && typeof cur === "object") Object.keys(cur).forEach(function (id) {
+          if (!old || JSON.stringify(old[id]) !== JSON.stringify(cur[id])) add(cur[id] && cur[id].speaker || id);
+        });
+      } else if (/^data\/(items|enemies|skills)\.json$/.test(n)) {
+        var table = tableLabels(cur, old);
+        if (table.length) table.forEach(add);
+        else add(n.replace(/^data\//, "").replace(/\.json$/, ""));
+      } else if (/^project\.json$/.test(n)) {
+        if (cur && old && old.title && cur.title && old.title !== cur.title) add(cur.title);
+        else if (cur && old && JSON.stringify(old.characters) !== JSON.stringify(cur.characters)) add("角色外觀");
+        else if (cur && old && JSON.stringify(old.player) !== JSON.stringify(cur.player)) add("主角設定");
+        else add("專案設定");
+      } else if (/^locales\//.test(n)) {
+        add(n.replace(/^locales\//, "").replace(/\.json$/, ""));
+      } else {
+        add(n.replace(/\.json$/, ""));
+      }
+    });
+    Object.keys(prev).filter(editable).forEach(function (n) {
+      if (n in next) return;
+      if (/^maps\//.test(n)) {
+        var old = parseJsonText(prev[n]);
+        add(old && (old.name || old.id) || n.replace(/^maps\//, "").replace(/\.json$/, ""));
+      }
+    });
+    return labels;
+  }
+
+  loadPanels();
+  PANEL_NAMES.forEach(function (k) {
+    $("show-" + k).onchange = function () { setPanel(k, this.checked); };
+  });
+  $("showbtn").onclick = function () {
+    var open = $("showlist").hidden;
+    $("showlist").hidden = !open;
+    $("showbtn").setAttribute("aria-expanded", String(open));
+  };
+  document.addEventListener("click", function (e) {
+    if (!$("showmenu").contains(e.target)) closeMenu();
+  });
+  $("record").onclick = toggleRecord;
+  document.addEventListener("keydown", handleHotkey, true);
+  window.addEventListener("mousemove", function (e) {
+    if (show.bar) return;
+    if (e.clientY <= 8) { cancelPeekHide(); peekBar(true); }
+    else if (document.body.classList.contains("peek-bar") && e.clientY > 80 && !header.contains(e.target)) peekBar(false);
+  });
+  header.addEventListener("mouseenter", cancelPeekHide);
+  header.addEventListener("mouseleave", function () { if (!show.bar) schedulePeekHide(); });
+  window.addEventListener("resize", applyGrid);
+  syncPanels();
 
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify({ files: files, base: base })); }
@@ -267,10 +605,7 @@
     $("tlog").appendChild(d);
     $("tlog").scrollTop = $("tlog").scrollHeight;
   }
-  $("mcp").onclick = function () {
-    document.body.classList.toggle("mcp");
-    $("mcp").textContent = document.body.classList.contains("mcp") ? "回到編輯器" : "MCP 工具台";
-  };
+  $("mcp").onclick = function () { setPanel("mcp", !show.mcp); };
   $("tclear").onclick = function () { $("tlog").innerHTML = ""; };
   $("run").onclick = function () {
     var args;
@@ -314,6 +649,7 @@
         linkStatus("✗ " + m.message, true);
       } else if (m.type === "files") {
         // 以電腦上的檔案為準（圖片保留）
+        var wasLoaded = linkLoaded, prevFiles = files;
         var next = {};
         Object.keys(files || {}).forEach(function (n) { if (!editable(n)) next[n] = files[n]; });
         Object.keys(m.files).forEach(function (n) { next[n] = m.files[n]; });
@@ -324,6 +660,13 @@
         send(linkLoaded ? "edit" : "load", files);
         linkLoaded = true;
         setIssues([{ cls: "ok", text: "✓ 收到電腦上的專案（" + new Date().toLocaleTimeString() + "）。連著的時候以電腦上的檔案為準，這裡的修改不會寫回去。" }]);
+        // 第一次連線收到整份專案不算更新；之後內容真的有變才提示。
+        if (wasLoaded) {
+          var labels = changedLabels(prevFiles, m.files);
+          if (labels.length) {
+            showAiUpdate("AI 更新了：" + (labels.length > 3 ? labels.slice(0, 3).join("、") + " 等" : labels.join("、")));
+          }
+        }
       } else if (m.type === "tool_result") {
         logLine(m.ok ? "res" : "bad", "← " + (m.ok ? "" : "isError ") + JSON.stringify(m.result, null, 2));
       }
@@ -406,6 +749,8 @@
   };
 
   // 遊戲（wasm）準備好之前送的東西會被收走但沒人處理；一直問到回報為止
+  game.addEventListener("load", hookFrame);
+  hookFrame();
   var ask = setInterval(function () {
     if (base) { clearInterval(ask); return; }
     try { if (game.contentWindow && game.contentWindow.rpgInbox === null) send("dump", {}); } catch (e) {}
