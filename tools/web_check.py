@@ -9,6 +9,7 @@
 - 換一版檔案後會出現更新提示，玩家沒按之前不自動重整，按下後載入新版，存檔仍在
 - 更新提示按「稍後」會收起、不換版、不重整，下次重新整理再提示
 - 遊樂場與重播頁和它們直接載入的檔案是同一版（不新舊混用）
+- 遊樂場「顯示」各區塊開關、錄影模式進出與設定保留、快捷鍵與窄畫面
 - navigator.storage.persist() 被拒絕時照常遊玩、不跳錯誤
 
 用法：python3 tools/web_check.py <網頁資料夾>
@@ -311,6 +312,290 @@ def check_pages_same_version(browser, origin, source, tmp, problems):
         context.close()
 
 
+PANEL_KEY = "ai-rpg-engine:playground-panels"
+PANEL_DEFAULTS = {"files": True, "edit": True, "issues": True, "mcp": False, "dpad": True, "ai": True, "bar": True}
+RECORD_PANELS = {"files": False, "edit": False, "issues": False, "mcp": False, "dpad": False, "ai": True, "bar": False}
+PANEL_STATE = """() => {
+  const vis = (id) => {
+    const e = document.getElementById(id);
+    if (!e) return false;
+    const s = getComputedStyle(e);
+    const r = e.getBoundingClientRect();
+    return s.display !== "none" && s.visibility !== "hidden" && r.width > 0 && r.height > 0;
+  };
+  const header = document.querySelector("header");
+  const hr = header.getBoundingClientRect();
+  const checks = {};
+  document.querySelectorAll("#showlist input[type=checkbox]").forEach((cb) => {
+    checks[cb.id.slice(5)] = cb.checked;
+  });
+  const gr = document.getElementById("game").getBoundingClientRect();
+  const game = document.getElementById("game");
+  let innerFocus = null;
+  try { innerFocus = game.contentDocument && game.contentDocument.activeElement && game.contentDocument.activeElement.id; } catch (e) {}
+  return {
+    checks,
+    header: getComputedStyle(header).display !== "none" && hr.height > 0,
+    headerFixed: getComputedStyle(header).position === "fixed",
+    files: vis("files"), edit: vis("edit"), issues: vis("issues"), console: vis("console"), game: vis("game"),
+    gameW: gr.width, gameH: gr.height, viewportW: innerWidth, viewportH: innerHeight,
+    recordLabel: document.getElementById("record").textContent,
+    mcpLabel: document.getElementById("mcp").textContent,
+    peek: document.body.classList.contains("peek-bar"),
+    outerFocus: document.activeElement === game,
+    innerFocus,
+    scrollW: document.documentElement.scrollWidth,
+    stored: localStorage.getItem("ai-rpg-engine:playground-panels"),
+  };
+}"""
+
+
+def panel_state(page):
+    return page.evaluate(PANEL_STATE)
+
+
+def check_playground_panels(browser, origin, problems):
+    """遊樂場區塊開關、錄影模式進出、設定保留、快捷鍵與窄畫面。"""
+    context = browser.new_context(viewport={"width": 1280, "height": 720})
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    url = origin + "/ai-rpg-engine/playground.html"
+
+    def wait_panels():
+        page.wait_for_function("document.getElementById('show-files') !== null", timeout=15000)
+
+    def reload_panels():
+        page.reload(wait_until="domcontentloaded")
+        wait_panels()
+
+    def open_menu():
+        if page.evaluate("() => document.getElementById('showlist').hidden"):
+            page.click("#showbtn")
+
+    def set_switch(key, on):
+        open_menu()
+        cb = page.locator(f"#show-{key}")
+        if cb.is_checked() != on:
+            cb.click()
+        page.wait_for_function(f"() => document.getElementById('show-{key}').checked === {str(on).lower()}", timeout=5000)
+
+    def expect_checks(state, expected, where):
+        got = {k: state["checks"].get(k) for k in PANEL_DEFAULTS}
+        if got != expected:
+            problems.append(f"遊樂場開關狀態不對（{where}）：{got}，應該是 {expected}")
+
+    def expect_layout(state, expected, where):
+        want_edit = expected["mcp"] or expected["edit"]
+        if state["files"] != expected["files"]:
+            problems.append(f"檔案清單顯示狀態不對（{where}）：{state['files']}")
+        if (state["edit"] or state["console"]) != want_edit:
+            problems.append(f"編輯區／工具台顯示狀態不對（{where}）：edit={state['edit']} console={state['console']}，應該是 {want_edit}")
+        if state["issues"] != expected["issues"]:
+            problems.append(f"檢查結果顯示狀態不對（{where}）：{state['issues']}")
+        if state["header"] != expected["bar"]:
+            problems.append(f"工具列顯示狀態不對（{where}）：{state['header']}，應該是 {expected['bar']}")
+        if expected["mcp"] and state["mcpLabel"] != "回到編輯器":
+            problems.append(f"MCP 工具台開著時按鈕文字不對（{where}）：{state['mcpLabel']}")
+        if not expected["mcp"] and state["mcpLabel"] != "MCP 工具台":
+            problems.append(f"MCP 工具台關著時按鈕文字不對（{where}）：{state['mcpLabel']}")
+
+    try:
+        page.goto(url, wait_until="domcontentloaded")
+        wait_panels()
+        page.wait_for_function("document.querySelector('#files div') !== null", timeout=60000)
+        s = panel_state(page)
+        expect_checks(s, PANEL_DEFAULTS, "預設")
+        expect_layout(s, PANEL_DEFAULTS, "預設")
+        if s["recordLabel"] != "錄影模式":
+            problems.append(f"預設錄影模式按鈕文字不對：{s['recordLabel']}")
+
+        # 逐一測試每個開關的開／關與重新整理後保留
+        for key in ["files", "edit", "issues", "mcp", "dpad", "ai", "bar"]:
+            default = PANEL_DEFAULTS[key]
+            target = not default
+            with_target = dict(PANEL_DEFAULTS)
+            with_target[key] = target
+            set_switch(key, target)
+            s = panel_state(page)
+            expect_checks(s, with_target, f"{key} 關卡")
+            expect_layout(s, with_target, f"{key} 關卡")
+            stored = s["stored"] or ""
+            if f'"{key}":{str(target).lower()}' not in stored:
+                problems.append(f"開關 {key} 沒有寫進 localStorage：{stored}")
+            reload_panels()
+            s = panel_state(page)
+            expect_checks(s, with_target, f"{key} 重新整理後")
+            expect_layout(s, with_target, f"{key} 重新整理後")
+            if key == "bar":
+                # 工具列隱藏時可用快捷鍵叫出來，再從「顯示」選單把工具列打開
+                page.keyboard.press("Control+Shift+Backquote")
+                page.wait_for_function("() => document.body.classList.contains('peek-bar')", timeout=3000)
+                page.keyboard.press("Control+Shift+Backquote")
+                page.wait_for_function("() => !document.body.classList.contains('peek-bar')", timeout=3000)
+                page.keyboard.press("Control+Shift+Backquote")
+                page.wait_for_function("() => document.body.classList.contains('peek-bar')", timeout=3000)
+            set_switch(key, default)
+            s = panel_state(page)
+            expect_checks(s, PANEL_DEFAULTS, f"{key} 還原")
+            expect_layout(s, PANEL_DEFAULTS, f"{key} 還原")
+
+        # 既有的「MCP 工具台」按鈕要和選單開關同步
+        page.click("#mcp")
+        s = panel_state(page)
+        if not s["checks"]["mcp"] or not s["console"] or s["mcpLabel"] != "回到編輯器":
+            problems.append(f"按「MCP 工具台」按鈕沒有和選單開關同步：{s}")
+        page.click("#mcp")
+        s = panel_state(page)
+        if s["checks"]["mcp"] or s["console"] or s["mcpLabel"] != "MCP 工具台":
+            problems.append(f"再按「MCP 工具台」按鈕沒有關掉工具台：{s}")
+        # 切換後鍵盤焦點回到遊戲 iframe 裡的畫布
+        set_switch("ai", False)
+        s = panel_state(page)
+        if not s["outerFocus"] or s["innerFocus"] != "glcanvas":
+            problems.append(f"切換開關後鍵盤焦點沒有回到遊戲畫面：outer={s['outerFocus']} inner={s['innerFocus']}")
+        set_switch("ai", True)
+
+        # 只開編輯區加遊戲：遊戲至少占寬度約六成
+        set_switch("files", False)
+        set_switch("issues", False)
+        set_switch("bar", False)
+        s = panel_state(page)
+        if s["gameW"] < s["viewportW"] * 0.6 - 1:
+            problems.append(f"只開編輯區加遊戲時遊戲寬度只有 {s['gameW']:.0f}／{s['viewportW']}，不到六成")
+        if s["gameH"] < s["viewportH"] - 1:
+            problems.append(f"工具列藏起來後遊戲沒有用滿高度：{s['gameH']:.0f}／{s['viewportH']}")
+        if s["files"] or s["issues"] or s["header"]:
+            problems.append(f"關掉的區塊還占著位置：{s}")
+        # 全部關掉只剩遊戲時，遊戲填滿整個畫面
+        page.keyboard.press("Control+Shift+Backquote")
+        page.wait_for_function("() => document.body.classList.contains('peek-bar')", timeout=3000)
+        set_switch("edit", False)
+        page.keyboard.press("Control+Shift+Backquote")
+        page.wait_for_function("() => !document.body.classList.contains('peek-bar')", timeout=3000)
+        s = panel_state(page)
+        if abs(s["gameW"] - s["viewportW"]) > 1 or abs(s["gameH"] - s["viewportH"]) > 1:
+            problems.append(f"只剩遊戲時沒有填滿畫面：{s['gameW']:.0f}x{s['gameH']:.0f}")
+        page.keyboard.press("Control+Shift+Backquote")
+        page.wait_for_function("() => document.body.classList.contains('peek-bar')", timeout=3000)
+        set_switch("bar", True)
+        set_switch("edit", True)
+        set_switch("files", True)
+        set_switch("issues", True)
+
+        # 設定內容壞掉時用預設值，不可報錯
+        page.evaluate("(k) => localStorage.setItem(k, '{not json')", PANEL_KEY)
+        reload_panels()
+        s = panel_state(page)
+        expect_checks(s, PANEL_DEFAULTS, "設定壞掉")
+        expect_layout(s, PANEL_DEFAULTS, "設定壞掉")
+        page.evaluate(
+            "(k) => localStorage.setItem(k, JSON.stringify({show: {files: 'bad', edit: 0, issues: null, mcp: 1, bar: false, ai: true}}))",
+            PANEL_KEY,
+        )
+        reload_panels()
+        s = panel_state(page)
+        mixed = dict(PANEL_DEFAULTS)
+        mixed["bar"] = False
+        expect_checks(s, mixed, "設定部分壞掉")
+        expect_layout(s, mixed, "設定部分壞掉")
+        page.evaluate("(k) => localStorage.removeItem(k)", PANEL_KEY)
+        reload_panels()
+
+        # 錄影模式：套用錄影欄位、重新整理保留、快捷鍵／上緣叫出工具列、離開回到進入前設定
+        before_state = {"files": True, "edit": False, "issues": True, "mcp": False, "dpad": False, "ai": True, "bar": True}
+        page.evaluate(
+            "([k, s]) => localStorage.setItem(k, JSON.stringify({show: s, recording: false, before: null}))",
+            [PANEL_KEY, before_state],
+        )
+        reload_panels()
+        s = panel_state(page)
+        expect_checks(s, before_state, "錄影前設定")
+        page.wait_for_function(
+            "(() => { const d = document.getElementById('game').contentDocument; return d && d.getElementById('glcanvas') && /embed=1/.test(d.location.search); })()",
+            timeout=30000,
+        )
+        page.evaluate("() => { document.getElementById('game').contentWindow.__panelStay = 'stay'; }")
+        page.click("#record")
+        s = panel_state(page)
+        expect_checks(s, RECORD_PANELS, "進入錄影模式")
+        expect_layout(s, RECORD_PANELS, "進入錄影模式")
+        if s["recordLabel"] != "結束錄影模式":
+            problems.append(f"錄影模式按鈕文字不對：{s['recordLabel']}")
+        if abs(s["gameW"] - s["viewportW"]) > 1 or abs(s["gameH"] - s["viewportH"]) > 1:
+            problems.append(f"錄影模式沒有讓遊戲填滿畫面：{s['gameW']:.0f}x{s['gameH']:.0f}")
+        if s["peek"] or s["header"]:
+            problems.append("進入錄影模式後工具列沒有隱藏")
+        if page.evaluate("() => document.getElementById('game').contentWindow.__panelStay") != "stay":
+            problems.append("切換錄影模式時 iframe 被重新載入了")
+
+        reload_panels()
+        s = panel_state(page)
+        expect_checks(s, RECORD_PANELS, "錄影模式重新整理後")
+        expect_layout(s, RECORD_PANELS, "錄影模式重新整理後")
+        if s["recordLabel"] != "結束錄影模式":
+            problems.append(f"重新整理後錄影模式狀態沒保留：{s['recordLabel']}")
+        page.wait_for_function(
+            "(() => { const d = document.getElementById('game').contentDocument; return d && d.getElementById('glcanvas') && /embed=1/.test(d.location.search); })()",
+            timeout=30000,
+        )
+        page.evaluate("() => { document.getElementById('game').contentWindow.__panelStay = 'stay2'; }")
+        page.evaluate("() => { document.getElementById('game').contentDocument.getElementById('glcanvas').focus(); }")
+        page.keyboard.press("Escape")
+        time.sleep(0.2)
+        s = panel_state(page)
+        if s["peek"] or s["header"]:
+            problems.append("按 Esc 不應該叫出工具列（那是遊戲的選單鍵）")
+        page.keyboard.press("Control+Shift+Backquote")
+        page.wait_for_function("() => document.body.classList.contains('peek-bar')", timeout=3000)
+        s = panel_state(page)
+        if not s["header"] or not s["headerFixed"]:
+            problems.append(f"錄影模式下在 iframe 裡按快捷鍵沒有叫出工具列：{s}")
+        if page.evaluate("() => document.getElementById('game').contentWindow.__panelStay") != "stay2":
+            problems.append("叫出工具列時 iframe 被重新載入了")
+        page.keyboard.press("Control+Shift+Backquote")
+        page.wait_for_function("() => !document.body.classList.contains('peek-bar')", timeout=3000)
+        page.mouse.move(2, 2)
+        page.wait_for_function("() => document.body.classList.contains('peek-bar')", timeout=3000)
+        if not panel_state(page)["header"]:
+            problems.append("滑鼠移到畫面最上緣沒有叫出工具列")
+        page.mouse.move(2, 300)
+        page.wait_for_function("() => !document.body.classList.contains('peek-bar')", timeout=3000)
+        page.keyboard.press("Control+Shift+Backquote")
+        page.wait_for_function("() => document.body.classList.contains('peek-bar')", timeout=3000)
+        page.click("#record")
+        s = panel_state(page)
+        expect_checks(s, before_state, "離開錄影模式")
+        expect_layout(s, before_state, "離開錄影模式")
+        if s["recordLabel"] != "錄影模式":
+            problems.append(f"離開錄影模式後按鈕文字不對：{s['recordLabel']}")
+        if s["peek"] or s["headerFixed"]:
+            problems.append("離開錄影模式後工具列還停在浮動狀態")
+        if page.evaluate("() => document.getElementById('game').contentWindow.__panelStay") != "stay2":
+            problems.append("切換開關或進出錄影模式時 iframe 被重新載入了")
+        if not s["outerFocus"] or s["innerFocus"] != "glcanvas":
+            problems.append(f"離開錄影模式後鍵盤焦點沒有回到遊戲畫面：outer={s['outerFocus']} inner={s['innerFocus']}")
+
+        # 900px 以下的窄畫面沒有被改壞
+        page.evaluate("(k) => localStorage.removeItem(k)", PANEL_KEY)
+        reload_panels()
+        page.set_viewport_size({"width": 800, "height": 600})
+        time.sleep(0.3)
+        s = panel_state(page)
+        if s["scrollW"] > s["viewportW"]:
+            problems.append(f"800px 窄畫面出現橫向捲動：{s['scrollW']} > {s['viewportW']}")
+        if not (s["files"] and s["edit"] and s["issues"] and s["header"] and s["game"]):
+            problems.append(f"800px 窄畫面預設區塊沒有正常顯示：{s}")
+        if abs(s["gameW"] - s["viewportW"]) > 1:
+            problems.append(f"800px 窄畫面遊戲寬度不對：{s['gameW']:.0f}")
+    except Exception as e:
+        problems.append(f"遊樂場開關／錄影模式檢查失敗：{e}")
+    finally:
+        if errors:
+            problems.append("遊樂場開關／錄影模式出現網頁錯誤：" + "；".join(errors))
+        context.close()
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -554,13 +839,16 @@ def main():
             # ───── PWA：遊樂場與重播頁不能新舊檔混用 ─────
             check_pages_same_version(browser, origin, source, tmp, problems)
 
+            # ───── 遊樂場：區塊開關、錄影模式、設定保留 ─────
+            check_playground_panels(browser, origin, problems)
+
             problems += [f"網頁錯誤：{e}" for e in errors]
             browser.close()
         srv.shutdown()
     if problems:
         print("\n".join("✗ " + p for p in problems))
         sys.exit(1)
-    print("✓ 網頁版檢查通過（更新率、PWA manifest、離線、版本更新、存檔保留、遊樂場與重播頁同版）")
+    print("✓ 網頁版檢查通過（更新率、PWA manifest、離線、版本更新、存檔保留、遊樂場與重播頁同版、區塊開關與錄影模式）")
 
 
 if __name__ == "__main__":
