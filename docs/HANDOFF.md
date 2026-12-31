@@ -26,6 +26,7 @@ Rust workspace，四個 crate：
 其他：
 
 - `web/`：`index.html`（播放器頁，含 localStorage 存檔、`rpg_bridge` 外掛、更新率上限）、`playground.html`（遊樂場）、`replay.html`（終端機風格重播）、`rpg-files.js`、`mq_js_bundle.js`（macroquad 的 JS，改過一行修嚴格模式錯誤）。
+- rpg-mcp 連線管理（issue #92）：`crates/rpg-mcp/src/manager.rs` 與 `manager_page.html`。以管道啟動的連線會登記到狀態資料夾（`RPG_MCP_STATE_DIR` 可隔離測試），標準輸入是主控台或加 `--manager` 會開管理頁（已開過就沿用既有頁面，管理頁本身也登記，讓全部關閉一起結束）；關閉是通知對方控制端點設旗標，等工具呼叫與寫檔做完自己返回 main，不依 PID 殺程序；探測不到但 PID 還活著的連線標明「沒有回應」並保留。
 - `assets/`（16 格子內建圖）、`assets32/`（32 格子，LPC Revised，OGA-BY 3.0）：素材來源寫在各自的 `CREDITS.md`。**新素材只能用 CC0 或可再散布的授權，並把來源與授權記進 CREDITS。**
 - 內建圖要同時加進三個清單：`rpg-player/src/assets.rs`、`rpg-schema/src/assets.rs`、`rpg-mcp/src/preview.rs`（有測試檢查一致）。
 - `skills/ai-rpg-engine/SKILL.md`：給 AI 用 MCP 做遊戲的說明。

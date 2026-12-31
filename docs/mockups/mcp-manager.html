@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <title>rpg-mcp 連線管理（樣板）</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    :root {
+      --bg: #14171f; --panel: #1c212c; --line: #2c3342; --text: #dde3ee; --muted: #8b95a8;
+      --key: #8cc8ff; --str: #b5e08c; --num: #f2b66d; --kw: #e88bd6; --com: #6c7690;
+      --err: #ff6b6b; --ok: #6fdc8c;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text);
+      font: 14px/1.45 system-ui, "Noto Sans TC", sans-serif; }
+    [hidden] { display: none !important; }
+    .page { max-width: 1120px; margin: 0 auto; padding: 20px 20px 96px; }
+    .mono { font-family: ui-monospace, Consolas, monospace; }
+
+    /* 按鈕沿用 playground.html 的配色與形狀 */
+    button { background: #2d3546; color: var(--text); border: 1px solid #3c4558; border-radius: 5px;
+      padding: 6px 12px; font: inherit; line-height: 1.3; cursor: pointer; }
+    button:hover { background: #374157; }
+    button:focus-visible { outline: 2px solid var(--key); outline-offset: 2px; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button:disabled:hover { background: #2d3546; }
+    button.primary { background: #2f5fa8; border-color: #3d72c4; color: #fff; }
+    button.primary:hover { background: #396cbb; }
+    button.danger { background: #7a3038; border-color: #b4515c; color: #fff; }
+    button.danger:hover { background: #8f3a43; }
+    code { font-family: ui-monospace, Consolas, monospace; background: #10141b; border: 1px solid var(--line);
+      border-radius: 4px; padding: 1px 5px; color: var(--text); }
+
+    .top { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+      padding: 14px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+    .title-row { display: flex; gap: 10px 16px; align-items: baseline; flex-wrap: wrap; min-width: 0; }
+    .top h1 { font-size: 20px; margin: 0; line-height: 1.3; }
+    .count { color: var(--muted); font-size: 13.5px; white-space: nowrap; }
+    .count strong { color: var(--ok); font-size: 15px; }
+
+    .banner { margin-top: 12px; padding: 10px 14px; border-radius: 6px;
+      background: rgba(242, 182, 109, 0.12); border: 1px solid rgba(242, 182, 109, 0.55);
+      color: #f4d3a4; font-weight: 600; overflow-wrap: anywhere; }
+
+    .sample-bar { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; margin-top: 12px;
+      padding: 10px 14px; background: var(--panel); border: 1px dashed #59637a; border-radius: 8px; }
+    .sample-tag { color: var(--num); font-weight: 700; white-space: nowrap; }
+    .sample-hint { color: var(--muted); font-size: 12.5px; }
+    .seg { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+    .segbtn[aria-pressed="true"] { background: #2f5fa8; border-color: #3d72c4; color: #fff; }
+    .segbtn[aria-pressed="true"]:hover { background: #396cbb; }
+
+    main { margin-top: 14px; }
+    .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); align-items: start; }
+    .conn { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px;
+      min-width: 0; }
+    .conn-head { display: flex; gap: 8px 12px; align-items: baseline; justify-content: space-between;
+      flex-wrap: wrap; }
+    .conn h2 { font-size: 17px; margin: 0; line-height: 1.3; overflow-wrap: anywhere; }
+    .proj-label { color: var(--muted); font-size: 12.5px; font-weight: 400; margin-right: 4px; }
+    .port-chip { font-family: ui-monospace, Consolas, monospace; color: var(--key); font-size: 13px;
+      border: 1px solid #3c4558; border-radius: 4px; padding: 1px 7px; background: #10141b; white-space: nowrap; }
+    .conn dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px;
+      margin: 12px 0 0; padding: 0; }
+    .conn dt { color: var(--muted); font-size: 12.5px; }
+    .conn dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: 13.5px; }
+    .conn dd.path { font-family: ui-monospace, Consolas, monospace; font-size: 13px; color: #c9d4e6;
+      background: #10141b; border: 1px solid var(--line); border-radius: 4px; padding: 3px 7px; }
+    .conn-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+
+    .state { background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+      padding: 44px 20px; text-align: center; }
+    .state h2 { margin: 0 0 10px; font-size: 19px; line-height: 1.4; }
+    .state h2:focus { outline: none; }
+    .state p { margin: 8px auto 0; max-width: 520px; color: var(--muted); overflow-wrap: anywhere; }
+    .state .sample-note { color: var(--num); font-size: 12.5px; }
+    .done { border-color: rgba(111, 220, 140, 0.5); }
+    .done-mark { width: 46px; height: 46px; margin: 0 auto 12px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 700;
+      color: #102015; background: var(--ok); }
+
+    dialog { width: min(480px, calc(100vw - 32px)); max-width: calc(100vw - 32px);
+      background: var(--panel); color: var(--text); border: 1px solid #3c4558; border-radius: 10px;
+      padding: 18px 20px; box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55); }
+    dialog::backdrop { background: rgba(8, 10, 15, 0.72); }
+    dialog h2 { margin: 0 0 10px; font-size: 17px; line-height: 1.35; }
+    dialog p { margin: 0 0 10px; overflow-wrap: anywhere; }
+    dialog p.target { color: #c9d4e6; font-size: 13px; }
+    .dlg-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-top: 16px; }
+
+    #toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+      width: min(680px, calc(100vw - 24px)); z-index: 20; display: flex; gap: 10px; align-items: flex-start;
+      padding: 12px 14px; background: #1c212c; border: 1px solid var(--key); border-radius: 8px;
+      box-shadow: 0 6px 22px rgba(0, 0, 0, 0.55); }
+    #toast p { margin: 0; flex: 1; min-width: 0; font-size: 13.5px; overflow-wrap: anywhere; }
+    #toast strong { color: var(--key); }
+
+    @media (max-width: 560px) {
+      .page { padding: 12px 12px 104px; }
+      .top { padding: 12px; align-items: stretch; }
+      .top h1 { font-size: 18px; }
+      .top > .danger { width: 100%; }
+      .conn { padding: 12px; }
+      .conn dl { gap: 4px 10px; }
+      .conn-actions button { flex: 1 1 auto; }
+      .state { padding: 32px 14px; }
+      .dlg-actions button { flex: 1 1 auto; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="top">
+      <div class="title-row">
+        <h1>rpg-mcp 連線管理</h1>
+        <span class="count" id="count">執行中：<strong id="countNum">3</strong> 個連線</span>
+      </div>
+      <button type="button" class="danger" id="closeAll">全部關閉（更新前使用）</button>
+    </header>
+
+    <div class="banner" role="note">樣板：假資料，按鈕不會真的關閉程式</div>
+
+    <section class="sample-bar" aria-label="樣板用預覽">
+      <span class="sample-tag">樣板用</span>
+      <span class="sample-hint">切換預覽狀態：</span>
+      <div class="seg" role="group" aria-label="樣板用狀態切換">
+        <button type="button" class="segbtn" id="viewData" aria-pressed="true">有資料（3 筆）</button>
+        <button type="button" class="segbtn" id="viewEmpty" aria-pressed="false">空白畫面（0 筆）</button>
+      </div>
+    </section>
+
+    <main id="main">
+      <ul class="list" id="list" aria-label="執行中的連線"></ul>
+
+      <div class="state" id="empty" hidden>
+        <h2 id="emptyTitle" tabindex="-1">目前沒有執行中的連線</h2>
+        <p>雙擊 rpg-mcp.exe 會打開這個管理頁；由 Claude 啟動時不會跳出畫面，只會在背景執行。</p>
+      </div>
+
+      <div class="state done" id="done" hidden>
+        <div class="done-mark" aria-hidden="true">✓</div>
+        <h2 id="doneTitle" tabindex="-1">已全部關閉，可以更新檔案</h2>
+        <p>所有連線與這個管理頁都已結束，現在可以用新版檔案覆蓋 rpg-mcp.exe。</p>
+        <p class="sample-note">樣板：這只是畫面預覽，沒有任何程式被關閉。</p>
+      </div>
+    </main>
+
+    <div id="toast" role="status" aria-live="polite" hidden>
+      <p id="toastText"></p>
+      <button type="button" id="toastClose">知道了</button>
+    </div>
+    <div id="live" class="visually-hidden" aria-live="polite" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap"></div>
+  </div>
+
+  <dialog id="closeDlg" aria-labelledby="closeDlgTitle">
+    <h2 id="closeDlgTitle">關閉這筆連線？</h2>
+    <p class="target" id="closeTarget"></p>
+    <p>關閉後，這個 Claude 視窗會暫時不能用 rpg 工具；需要在那個視窗輸入 <code>/mcp</code> 重新連線。</p>
+    <div class="dlg-actions">
+      <button type="button" id="closeCancel">取消</button>
+      <button type="button" class="danger" id="closeOk">關閉連線</button>
+    </div>
+  </dialog>
+
+  <dialog id="allDlg" aria-labelledby="allDlgTitle">
+    <h2 id="allDlgTitle">全部關閉所有連線？</h2>
+    <p id="allCount"></p>
+    <p>全部關閉後，這個管理頁也會一起結束；之後就能用新版檔案覆蓋 rpg-mcp.exe。</p>
+    <div class="dlg-actions">
+      <button type="button" id="allCancel">取消</button>
+      <button type="button" class="danger" id="allOk">全部關閉</button>
+    </div>
+  </dialog>
+
+  <script>
+  (function () {
+    "use strict";
+    // 樣板（假資料）：只呈現外觀與畫面切換，不呼叫任何本機服務，也不會關閉程式。
+    var SEED = [
+      { id: "c1", app: "Claude Code", appVersion: "2.1.358", project: "demo",
+        path: "C:\\Projects\\demo", port: 7878, mcpVersion: "0.15.0",
+        started: "2026-12-31 10:12:08", pid: 18324 },
+      { id: "c2", app: "Claude Code", appVersion: "2.1.358", project: "demo",
+        path: "C:\\Projects\\demo", port: 7879, mcpVersion: "0.15.0",
+        started: "2026-12-31 11:05:41", pid: 24188 },
+      { id: "c3", app: "Claude Desktop", appVersion: "1.4.2", project: "my-game",
+        path: "C:\\Projects\\my-game", port: 7880, mcpVersion: "0.15.0",
+        started: "2026-12-31 09:47:19", pid: 15502 }
+    ];
+
+    var $ = function (id) { return document.getElementById(id); };
+    var listEl = $("list"), emptyEl = $("empty"), doneEl = $("done");
+    var countNum = $("countNum"), closeAllBtn = $("closeAll");
+    var viewDataBtn = $("viewData"), viewEmptyBtn = $("viewEmpty");
+    var closeDlg = $("closeDlg"), allDlg = $("allDlg"), toast = $("toast");
+    var connections = [];
+    var allClosed = false;
+    var pendingCloseId = null;
+
+    function seedCopy() {
+      return SEED.map(function (c) { return Object.assign({}, c); });
+    }
+
+    function announce(text) {
+      $("live").textContent = text;
+    }
+
+    function hideToast() {
+      toast.hidden = true;
+      $("toastText").textContent = "";
+    }
+
+    function showToast(html) {
+      $("toastText").innerHTML = html;
+      toast.hidden = false;
+    }
+
+    function cardFor(c) {
+      var li = document.createElement("li");
+      li.className = "conn";
+      li.dataset.id = c.id;
+      li.innerHTML =
+        '<div class="conn-head">' +
+          '<h2><span class="proj-label">專案</span>' + c.project + '</h2>' +
+          '<span class="port-chip">Port ' + c.port + '</span>' +
+        '</div>' +
+        '<dl>' +
+          '<dt>連線程式與版本</dt><dd>' + c.app + ' ' + c.appVersion + '</dd>' +
+          '<dt>完整路徑</dt><dd class="path">' + c.path + '</dd>' +
+          '<dt>Port</dt><dd class="mono">' + c.port + '</dd>' +
+          '<dt>rpg-mcp 版本</dt><dd>' + c.mcpVersion + '</dd>' +
+          '<dt>啟動時間</dt><dd>' + c.started + '</dd>' +
+          '<dt>PID</dt><dd class="mono">' + c.pid + '</dd>' +
+        '</dl>' +
+        '<div class="conn-actions">' +
+          '<button type="button" class="primary" data-action="play" aria-label="開遊樂場：' + c.project + '，Port ' + c.port + '">開遊樂場</button>' +
+          '<button type="button" class="danger" data-action="close" aria-label="關閉 ' + c.project + ' 的連線，Port ' + c.port + '">關閉</button>' +
+        '</div>';
+      return li;
+    }
+
+    function render(focusTarget) {
+      listEl.textContent = "";
+      connections.forEach(function (c) { listEl.appendChild(cardFor(c)); });
+      var hasAny = connections.length > 0;
+      listEl.hidden = allClosed || !hasAny;
+      emptyEl.hidden = allClosed || hasAny;
+      doneEl.hidden = !allClosed;
+      countNum.textContent = allClosed ? "0" : String(connections.length);
+      closeAllBtn.disabled = allClosed || !hasAny;
+      if (focusTarget === "done") $("doneTitle").focus();
+      else if (focusTarget === "empty") $("emptyTitle").focus();
+      else if (focusTarget) focusTarget.focus();
+    }
+
+    function setView(mode) {
+      hideToast();
+      allClosed = false;
+      connections = mode === "data" ? seedCopy() : [];
+      viewDataBtn.setAttribute("aria-pressed", mode === "data" ? "true" : "false");
+      viewEmptyBtn.setAttribute("aria-pressed", mode === "empty" ? "true" : "false");
+      render();
+      announce(mode === "data" ? "樣板預覽：顯示 3 筆假連線。" : "樣板預覽：顯示沒有連線的空白畫面。");
+    }
+
+    viewDataBtn.addEventListener("click", function () { setView("data"); });
+    viewEmptyBtn.addEventListener("click", function () { setView("empty"); });
+
+    listEl.addEventListener("click", function (ev) {
+      var btn = ev.target.closest("button[data-action]");
+      if (!btn) return;
+      var li = btn.closest("li.conn");
+      var id = li && li.dataset.id;
+      var c = connections.find(function (x) { return x.id === id; });
+      if (!c) return;
+      if (btn.dataset.action === "play") {
+        // 正式版會用這筆連線的 Port 開啟遊樂場，這裡只顯示提示。
+        showToast(
+          '正式版會用這筆連線的 <strong>Port ' + c.port + '</strong> 開啟遊樂場' +
+          '（<span class="mono">http://127.0.0.1:' + c.port + '/</span>），並帶入「' + c.project + '」專案的資料。' +
+          '樣板不會真的開啟。'
+        );
+        $("toastClose").focus();
+      } else if (btn.dataset.action === "close") {
+        hideToast();
+        pendingCloseId = c.id;
+        $("closeTarget").textContent = c.project + "（Port " + c.port + "、PID " + c.pid + "）";
+        closeDlg.returnValue = "";
+        closeDlg.showModal();
+        $("closeCancel").focus();
+      }
+    });
+
+    $("closeCancel").addEventListener("click", function () { closeDlg.close(""); });
+    $("closeOk").addEventListener("click", function () { closeDlg.close("confirm"); });
+    closeDlg.addEventListener("close", function () {
+      if (closeDlg.returnValue !== "confirm" || !pendingCloseId) return;
+      var id = pendingCloseId;
+      pendingCloseId = null;
+      var idx = connections.findIndex(function (c) { return c.id === id; });
+      if (idx < 0) return;
+      var removed = connections[idx];
+      connections.splice(idx, 1);
+      hideToast();
+      // 焦點移到下一筆的「開遊樂場」按鈕；沒有下一筆就移到空白狀態標題。
+      render(connections.length ? null : "empty");
+      if (connections.length) {
+        var next = connections[Math.min(idx, connections.length - 1)];
+        var nextBtn = listEl.querySelector('li.conn[data-id="' + next.id + '"] button[data-action="play"]');
+        if (nextBtn) nextBtn.focus();
+        announce("樣板：已從畫面移除 " + removed.project + "（Port " + removed.port + "）的連線，剩下 " +
+          connections.length + " 筆。");
+      } else {
+        announce("樣板：已從畫面移除 " + removed.project + "（Port " + removed.port + "）的連線，目前沒有連線。");
+      }
+    });
+
+    closeAllBtn.addEventListener("click", function () {
+      hideToast();
+      $("allCount").textContent = "目前有 " + connections.length + " 筆執行中的連線（樣板假資料）。";
+      allDlg.returnValue = "";
+      allDlg.showModal();
+      $("allCancel").focus();
+    });
+    $("allCancel").addEventListener("click", function () { allDlg.close(""); });
+    $("allOk").addEventListener("click", function () { allDlg.close("confirm"); });
+    allDlg.addEventListener("close", function () {
+      if (allDlg.returnValue !== "confirm") return;
+      hideToast();
+      connections = [];
+      allClosed = true;
+      render("done");
+      announce("樣板：已全部關閉，可以更新檔案。沒有任何程式被關閉。");
+    });
+
+    $("toastClose").addEventListener("click", hideToast);
+
+    // 初始狀態：顯示三筆假資料。
+    connections = seedCopy();
+    render();
+  })();
+  </script>
+</body>
+</html>

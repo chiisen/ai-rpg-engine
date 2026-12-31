@@ -407,6 +407,8 @@ fn parse<T: for<'de> Deserialize<'de>>(args: Value) -> Result<T, Value> {
 pub const IMAGE_KEY: &str = "_image_png_base64";
 
 pub fn call(state: &mut State, name: &str, args: Value) -> Result<Value, Value> {
+    // issue #92：關閉時要等進行中的工具呼叫（含寫檔）做完，不能寫到一半被打斷。
+    let _active = crate::manager::active_guard();
     match name {
         "init_project" => {
             let a: InitArgs = parse(args)?;
