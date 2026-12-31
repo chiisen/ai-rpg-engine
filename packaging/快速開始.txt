@@ -85,6 +85,6 @@ Claude Code 做關卡時會照裡面的步驟和檢查清單做。
 【回報問題】
 遊戲中按 Shift+F12，執行檔旁會產生 debug_report_*.json，裡面有當下的遊戲狀態，把它傳給 Claude 就能重現問題。
 執行檔旁邊也會產生 rpg-player.log 和 rpg-mcp.log，出問題時可以一起傳。
-直接雙擊 rpg-mcp.exe 只會看到空白視窗，這是正常的，它在等 Claude Code 連線。
+直接雙擊 rpg-mcp.exe 會用瀏覽器打開「rpg-mcp 連線管理」頁，可以看有哪些 Claude 連線、關閉單一或全部連線，關閉後就能覆蓋新版 rpg-mcp.exe；由 Claude Code 以管道啟動時不會跳畫面，只在背景執行。
 
 完整說明：https://github.com/chiisen/ai-rpg-engine

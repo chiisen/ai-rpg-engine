@@ -100,8 +100,43 @@ fn shared() -> Option<&'static Arc<Mutex<Shared>>> {
     SHARED.get()
 }
 
-/// 開始聽連線（在背景執行緒）。
-pub fn start(opts: Options) {
+/// 遊樂場的網址，帶入指定的埠（沒指定時遊樂場維持預設的 7878）。
+pub fn playground_url(port: u16) -> String {
+    format!("{PLAYGROUND}#connect=ws://127.0.0.1:{port}")
+}
+
+/// 開始聽連線（在背景執行緒）；指定埠被占用時往後找下一個可用的埠，回傳實際的埠。
+pub fn start(opts: Options) -> Option<u16> {
+    let ip = if opts.lan { "0.0.0.0" } else { "127.0.0.1" };
+    let mut listener = None;
+    let mut last_err: Option<std::io::Error> = None;
+    let mut picked = opts.port;
+    if opts.port == 0 {
+        match TcpListener::bind(format!("{ip}:0")) {
+            Ok(l) => {
+                let p = l.local_addr().map(|a| a.port()).unwrap_or(0);
+                listener = Some(l);
+                picked = p;
+            }
+            Err(e) => last_err = Some(e),
+        }
+    } else {
+        // issue #92：7878 被占用就自動用下一個可用的埠；其他啟動錯誤（例如沒有權限）就停下來回報。
+        for p in opts.port..=u16::MAX {
+            match TcpListener::bind(format!("{ip}:{p}")) {
+                Ok(l) => {
+                    listener = Some(l);
+                    picked = p;
+                    break;
+                }
+                Err(e) if e.kind() == ErrorKind::AddrInUse => last_err = Some(e),
+                Err(e) => {
+                    last_err = Some(e);
+                    break;
+                }
+            }
+        }
+    }
     let s = Arc::new(Mutex::new(Shared {
         opts: opts.clone(),
         project: None,
@@ -111,12 +146,14 @@ pub fn start(opts: Options) {
         error: None,
     }));
     if SHARED.set(s.clone()).is_err() {
-        return;
+        return listener.and_then(|l| l.local_addr().ok().map(|a| a.port()));
     }
-    let ip = if opts.lan { "0.0.0.0" } else { "127.0.0.1" };
-    let addr = format!("{ip}:{}", opts.port);
-    match TcpListener::bind(&addr) {
-        Ok(listener) => {
+    let addr = format!("{ip}:{picked}");
+    match listener {
+        Some(listener) => {
+            if let Ok(mut g) = s.lock() {
+                g.opts.port = picked;
+            }
             crate::log::line(&format!(
                 "網頁連線：聽 {addr}（{}，{}）",
                 if opts.lan {
@@ -140,14 +177,19 @@ pub fn start(opts: Options) {
                 }
             });
             std::thread::spawn(watch_loop);
+            Some(picked)
         }
-        Err(e) => {
+        None => {
+            let e = last_err
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "沒有可用的埠".into());
             crate::log::line(&format!("網頁連線：{addr} 開不起來：{e}"));
             if let Ok(mut g) = s.lock() {
                 g.error = Some(format!(
-                    "{addr} 開不起來：{e}（埠被佔用的話用 --web-port 換一個）"
+                    "{addr} 開不起來：{e}（埠被佔用時會自動往後找下一個；仍失敗請看錯誤原因）"
                 ));
             }
+            None
         }
     }
 }
@@ -590,5 +632,9 @@ mod tests {
         assert!(!host_ok(&o, None));
         let lan = Options { lan: true, ..o };
         assert!(host_ok(&lan, Some("my-tunnel.example")));
+        assert_eq!(
+            playground_url(7879),
+            "https://chiisen.github.io/ai-rpg-engine/playground.html#connect=ws://127.0.0.1:7879"
+        );
     }
 }

@@ -6,12 +6,15 @@
 mod guard;
 mod history;
 mod log;
+mod manager;
 mod preview;
 mod record;
 mod tools;
 mod web;
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, IsTerminal, Write};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -71,7 +74,6 @@ pub const INSTRUCTIONS: &str = "\
 
 fn main() {
     log::init();
-    let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     // rpg-mcp devices list|revoke ID|clear：管理網頁配對的裝置（issue #78）
     let argv: Vec<String> = std::env::args().skip(1).collect();
@@ -79,18 +81,51 @@ fn main() {
         println!("{}", web::devices_cli(&argv[1..]));
         return;
     }
-    guard::set_root(guard::root_from_env());
-    if let Some(o) = web::Options::from_env() {
-        web::start(o);
+    // issue #92：直接雙擊（標準輸入是主控台）或加 --manager 時打開連線管理頁；由 MCP 用戶端以管道啟動時照舊。
+    if manager::is_manager_mode(&argv, std::io::stdin().is_terminal()) {
+        let no_browser = argv.iter().any(|a| a == "--no-open")
+            || std::env::var("RPG_MCP_NO_BROWSER").is_ok_and(|v| v == "1");
+        if let Err(e) = manager::run_host(!no_browser) {
+            log::line(&e);
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
     }
+    guard::set_root(guard::root_from_env());
+    let web_port = web::Options::from_env().and_then(web::start);
     if let Some(r) = guard::root() {
         log::line(&format!("只允許動這個資料夾：{}", r.display()));
     }
+    if let Err(e) = manager::register(web_port) {
+        log::line(&format!("連線管理登記失敗（MCP 照常運作）：{e}"));
+    }
     let mut state = tools::State::default();
     state.recorder = record::Recorder::from_env();
-    for line in stdin.lock().lines() {
-        let Ok(line) = line else {
+
+    // 讀 stdin 的工作放到背景執行緒；主執行緒每隔一小段時間看有沒有收到管理頁的關閉通知。
+    let (tx, rx) = mpsc::channel::<Option<String>>();
+    std::thread::spawn(move || {
+        let stdin = std::io::stdin();
+        for line in stdin.lock().lines() {
+            let Ok(line) = line else {
+                break;
+            };
+            if tx.send(Some(line)).is_err() {
+                return;
+            }
+        }
+        let _ = tx.send(None);
+    });
+    loop {
+        if manager::shutdown_requested() {
             break;
+        }
+        let line = match rx.recv_timeout(Duration::from_millis(40)) {
+            Ok(Some(line)) => line,
+            Ok(None) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
         if line.trim().is_empty() {
             continue;
@@ -112,6 +147,12 @@ fn main() {
             let _ = stdout.flush();
         }
     }
+    // 關閉時先等進行中的工具呼叫（含寫檔）做完；收到管理頁通知的話也等回應已送出再收工。
+    manager::wait_idle();
+    if manager::shutdown_requested() {
+        manager::wait_shutdown_ack();
+    }
+    manager::unregister();
 }
 
 fn error_response(id: Value, code: i64, message: &str) -> Value {
@@ -139,6 +180,13 @@ pub fn handle(state: &mut tools::State, msg: Value) -> Option<Value> {
     let id = id?;
     let result = match method {
         "initialize" => {
+            // issue #92：連線管理頁要用 initialize 的 clientInfo 顯示「連線程式與版本」。
+            if let Some(ci) = params.get("clientInfo") {
+                manager::set_client(
+                    ci.get("name").and_then(Value::as_str).unwrap_or(""),
+                    ci.get("version").and_then(Value::as_str).unwrap_or(""),
+                );
+            }
             let version = params
                 .get("protocolVersion")
                 .and_then(Value::as_str)
@@ -162,6 +210,7 @@ pub fn handle(state: &mut tools::State, msg: Value) -> Option<Value> {
             }
             if let Some(dir) = args.get("project_dir").and_then(Value::as_str) {
                 web::touch(dir);
+                manager::set_project(dir);
             }
             match res {
                 Ok(mut v) => {
