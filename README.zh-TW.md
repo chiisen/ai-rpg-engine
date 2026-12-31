@@ -6,6 +6,10 @@
 [![授權：MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#授權與素材來源)
 [![線上試玩](https://img.shields.io/badge/%E7%B7%9A%E4%B8%8A-%E8%A9%A6%E7%8E%A9-brightgreen.svg)](https://chiisen.github.io/ai-rpg-engine/)
 
+**▶ 介紹影片（繁體中文）：https://youtu.be/ElGcKlh7Svk**
+
+[![介紹影片：不用開編輯器！對話就能生出 2D 像素 RPG？開源 Rust × MCP 引擎 ai-rpg-engine](https://img.youtube.com/vi/ElGcKlh7Svk/maxresdefault.jpg)](https://youtu.be/ElGcKlh7Svk)
+
 **▶ 在瀏覽器直接試玩範例遊戲：https://chiisen.github.io/ai-rpg-engine/**（方向鍵或滑鼠點擊移動、Space 對話、Esc 選單、F5 存檔在瀏覽器裡；每次推 main 自動更新）
 
 **✎ 遊樂場：https://chiisen.github.io/ai-rpg-engine/playground.html** 一邊改遊戲的 JSON 一邊看畫面變化（修改只存在你的瀏覽器，可以下載成 zip）。按「MCP 工具台」可以在瀏覽器裡直接跑 rpg-mcp 的工具（get_summary、apply_changes、generate_map、simulate 等），就像 AI 在本機操作一樣。也可以把 `game_data` 資料夾、zip 或匯出的 `game.json` 拖進遊戲畫面玩自己的專案，檔案不會上傳。

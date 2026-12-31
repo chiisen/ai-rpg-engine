@@ -6,6 +6,10 @@
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license-and-asset-credits)
 [![Play in browser](https://img.shields.io/badge/play-in%20browser-brightgreen.svg)](https://chiisen.github.io/ai-rpg-engine/)
 
+**▶ Watch the intro video (Traditional Chinese): https://youtu.be/ElGcKlh7Svk**
+
+[![Intro video (Traditional Chinese): build a 2D pixel RPG through conversation with the open-source Rust × MCP engine ai-rpg-engine](https://img.youtube.com/vi/ElGcKlh7Svk/maxresdefault.jpg)](https://youtu.be/ElGcKlh7Svk)
+
 **▶ Play the sample game in your browser: https://chiisen.github.io/ai-rpg-engine/** (arrow keys or mouse clicks to move, Space to talk, Esc for the menu, F5 to save in the browser; rebuilt automatically on every push to main).
 
 **✎ Playground: https://chiisen.github.io/ai-rpg-engine/playground.html** edit the game's JSON next to the running game and see changes at once (your edits stay in your browser; download them as a zip). The "MCP 工具台" (MCP console) button runs rpg-mcp tools such as get_summary, apply_changes, generate_map and simulate right in the browser, the same calls an AI makes locally. You can also drag a `game_data` folder, a zip or an exported `game.json` onto the game to play your own project; nothing is uploaded.
