@@ -2,7 +2,7 @@
 //! 單一關閉、全部關閉與關閉後可覆蓋執行檔。
 
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
@@ -12,6 +12,21 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 
 const HOST: &str = "127.0.0.1";
+
+/// Linux 上測試平行執行時，別的測試 fork 出的子程序可能暫時繼承到剛複製好的執行檔寫入 fd，
+/// 這時 exec 會得到 ETXTBSY（ExecutableFileBusy）。只在這個錯誤時短暫重試，其他錯誤照樣立刻失敗。
+fn spawn_retrying_busy(cmd: &mut Command) -> std::io::Result<Child> {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        match cmd.spawn() {
+            Ok(child) => return Ok(child),
+            Err(e) if e.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
 
 fn unique_dir(name: &str) -> PathBuf {
     let n = SystemTime::now()
@@ -83,8 +98,7 @@ impl Peer {
         for (k, v) in extra_env {
             cmd.env(k, v);
         }
-        let mut child = cmd
-            .spawn()
+        let mut child = spawn_retrying_busy(&mut cmd)
             .unwrap_or_else(|e| panic!("啟動 {} 失敗：{e}", exe.display()));
         let stdin = child.stdin.take().unwrap();
         let stdout = BufReader::new(child.stdout.take().unwrap());
@@ -162,14 +176,14 @@ struct ManagerHost {
 
 impl ManagerHost {
     fn spawn(exe: &Path, state: &Path) -> ManagerHost {
-        let mut child = Command::new(exe)
-            .args(["--manager", "--no-open"])
+        let mut cmd = Command::new(exe);
+        cmd.args(["--manager", "--no-open"])
             .env("RPG_MCP_STATE_DIR", state)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap_or_else(|e| panic!("啟動管理頁失敗：{e}"));
+            .stderr(Stdio::null());
+        let mut child =
+            spawn_retrying_busy(&mut cmd).unwrap_or_else(|e| panic!("啟動管理頁失敗：{e}"));
         let stdout = BufReader::new(child.stdout.take().unwrap());
         let mut url = String::new();
         let mut lines = stdout.lines();
