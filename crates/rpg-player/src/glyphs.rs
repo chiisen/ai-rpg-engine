@@ -173,6 +173,37 @@ impl Glyphs {
         w
     }
 
+    /// 一行字的黑白遮罩（寬, 高, 每個像素有沒有墨），給像素標題用。
+    /// 寬度超過 max_w 就縮小字級。不經過文字貼圖，大字才不會佔掉貼圖的位置。
+    pub fn mask(&self, s: &str, px: f32, max_w: f32) -> (usize, usize, Vec<bool>) {
+        let width = |px: f32| -> f32 {
+            s.chars()
+                .map(|c| self.font.metrics(c, px).advance_width)
+                .sum()
+        };
+        let px = (px * (max_w / width(px).max(1.0)).min(1.0)).max(8.0);
+        // 筆畫橫向加粗一個像素，所以右邊多留一格；字級小的時候加粗會糊成一團
+        let bold = usize::from(px >= 36.0);
+        let (w, h) = (width(px).ceil() as usize + bold + 1, (px * 1.2) as usize);
+        let mut mask = vec![false; w * h];
+        let baseline = (px * 0.95) as i32;
+        let mut pen = 0.0;
+        for c in s.chars() {
+            let (m, bitmap) = self.font.rasterize(c, px);
+            for (i, _) in bitmap.iter().enumerate().filter(|(_, v)| **v > 110) {
+                let x = pen as i32 + m.xmin + (i % m.width) as i32;
+                let y = baseline - m.height as i32 - m.ymin + (i / m.width) as i32;
+                for dx in 0..=bold as i32 {
+                    if (0..w as i32).contains(&(x + dx)) && (0..h as i32).contains(&y) {
+                        mask[y as usize * w + (x + dx) as usize] = true;
+                    }
+                }
+            }
+            pen += m.advance_width;
+        }
+        (w, h, mask)
+    }
+
     /// 從 (x, baseline) 開始畫一行字。
     pub fn draw(&self, s: &str, x: f32, baseline: f32, px: u16, scale: f32, color: Color) {
         let tex = self.atlas.borrow().tex.clone();

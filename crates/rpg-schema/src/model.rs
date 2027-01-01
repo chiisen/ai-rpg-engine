@@ -1020,7 +1020,7 @@ pub struct TitleScreen {
     /// 標題字色 #RRGGBB；不寫用金色。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
-    /// 標題畫面不畫內建的三個角色。
+    /// 標題畫面不畫內建的角色（勇者與史萊姆）。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hide_characters: bool,
 }

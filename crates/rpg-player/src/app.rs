@@ -66,6 +66,8 @@ struct Ui {
     time: f32,
     /// project.json 的 ui 設定（顏色、字級、位置）。
     theme: Theme,
+    /// 滑鼠位置（邏輯座標）與有沒有按著，給按鈕變亮、壓下用；觸控沒有「指到」，是 None。
+    pointer: Option<(Vec2, bool)>,
 }
 
 /// 介面外觀（issue #41）：把預設的顏色換成專案指定的顏色、放大文字、對話框與狀態框的位置。
@@ -138,21 +140,17 @@ impl Theme {
             None => c,
         }
     }
-
-    fn custom(&self, c: Color) -> Option<Color> {
-        self.colors.iter().find(|(d, _)| *d == c).map(|(_, n)| *n)
-    }
 }
 
-const INK: Color = Color::new(0.96, 0.96, 0.96, 1.0);
-const DIM: Color = Color::new(0.75, 0.78, 0.85, 1.0);
-const PANEL: Color = Color::new(0.10, 0.11, 0.20, 0.94);
-const EDGE: Color = Color::new(0.58, 0.69, 0.76, 1.0);
-const GOLD: Color = Color::new(1.0, 0.80, 0.46, 1.0);
+const INK: Color = Color::new(0.96, 0.92, 0.82, 1.0);
+const DIM: Color = Color::new(0.77, 0.68, 0.54, 1.0);
+const GOLD: Color = Color::new(0.96, 0.78, 0.38, 1.0);
 const RED: Color = Color::new(0.85, 0.27, 0.33, 1.0);
 const GREEN: Color = Color::new(0.45, 0.85, 0.45, 1.0);
 const BLUE_MP: Color = Color::new(0.55, 0.75, 1.0, 1.0);
 const EXP_COLOR: Color = Color::new(0.95, 0.78, 0.35, 1.0);
+/// 選單標題下面的分隔線。
+const RULE: Color = Color::new(0.79, 0.60, 0.25, 0.8);
 /// 戰鬥畫面隊伍狀態的第一列與每列高度。
 const PARTY_Y: f32 = 214.0;
 const PARTY_ROW: f32 = 20.0;
@@ -182,29 +180,65 @@ impl Ui {
         crate::perf::count_draw();
         draw_rectangle(self.sx(x), self.sy(y), w * self.scale, h * self.scale, c);
     }
-    /// 九宮格面板：四角不變形，邊與中間拉伸。
+    /// 面板：預設是深色木板；專案指定了面板顏色就照那個顏色畫，不套木紋。
     fn frame(&self, x: f32, y: f32, w: f32, h: f32) {
-        let t = &self.skin.panel;
-        let (tw, th) = (t.width(), t.height());
-        let m = 14.0; // 來源圖的角落大小（像素）
-        let d = (7.0f32).min(w / 2.0).min(h / 2.0); // 畫面上的角落大小（邏輯座標）
-        let (fill, tint) = match self.theme.panel {
-            Some(p) => (
-                p,
-                Color::new(
-                    (p.r * 2.2 + 0.08).min(1.0),
-                    (p.g * 2.2 + 0.08).min(1.0),
-                    (p.b * 2.2 + 0.08).min(1.0),
-                    p.a,
-                ),
-            ),
-            None => (
-                Color::new(0.12, 0.13, 0.2, 1.0),
-                Color::new(0.38, 0.41, 0.55, 1.0),
-            ),
+        if let Some(p) = self.theme.panel {
+            let tint = Color::new(
+                (p.r * 2.2 + 0.08).min(1.0),
+                (p.g * 2.2 + 0.08).min(1.0),
+                (p.b * 2.2 + 0.08).min(1.0),
+                p.a,
+            );
+            // 先鋪一層底，避免面板圖半透明時看到後面的地圖
+            self.rect(x + 2.0, y + 2.0, w - 4.0, h - 4.0, p);
+            self.nine_patch(&self.skin.panel, 14.0, 7.0, (x, y, w, h), tint);
+            return;
+        }
+        self.rect(x + 2.0, y + 3.0, w, h, Color::new(0.0, 0.0, 0.0, 0.35));
+        // 木板圖重複鋪滿框內
+        let side = self.skin.planks.width();
+        let (iw, ih) = (w - 8.0, h - 8.0);
+        let mut ty = 0.0;
+        while ty < ih {
+            let mut tx = 0.0;
+            while tx < iw {
+                let (pw, ph) = (side.min(iw - tx), side.min(ih - ty));
+                crate::perf::count_draw();
+                draw_texture_ex(
+                    &self.skin.planks,
+                    self.sx(x + 4.0 + tx),
+                    self.sy(y + 4.0 + ty),
+                    WHITE,
+                    DrawTextureParams {
+                        dest_size: Some(vec2(pw * self.scale, ph * self.scale)),
+                        source: Some(Rect::new(0.0, 0.0, pw, ph)),
+                        ..Default::default()
+                    },
+                );
+                tx += side;
+            }
+            ty += side;
+        }
+        // 名牌、狀態框這類小框不釘鉚釘，才不會擠到字
+        let border = if h >= 80.0 {
+            &self.skin.frame_studs
+        } else {
+            &self.skin.frame
         };
-        // 先鋪一層不透明的底，避免面板圖半透明時看到後面的地圖
-        self.rect(x + 2.0, y + 2.0, w - 4.0, h - 4.0, fill);
+        let corner = crate::wood::CORNER;
+        self.nine_patch(border, corner, corner, (x, y, w, h), WHITE);
+    }
+    /// 九宮格：四角不變形，邊與中間拉伸。m 是來源圖的角落大小，d 是畫面上的角落大小。
+    fn nine_patch(
+        &self,
+        t: &Texture2D,
+        m: f32,
+        d: f32,
+        (x, y, w, h): (f32, f32, f32, f32),
+        tint: Color,
+    ) {
+        let (tw, th) = (t.width(), t.height());
+        let d = d.min(w / 2.0).min(h / 2.0);
         let xs = [x, x + d, x + w - d, x + w];
         let ys = [y, y + d, y + h - d, y + h];
         let us = [0.0, m, tw - m, tw];
@@ -233,7 +267,20 @@ impl Ui {
                 );
             }
         }
-        let _ = (PANEL, EDGE);
+    }
+    /// 列表裡選到的那一列的底色。
+    fn select(&self, x: f32, y: f32, w: f32, h: f32) {
+        self.rect(x, y, w, h, Color::new(1.0, 0.7, 0.35, 0.2));
+    }
+    /// 一行字：cy 是字的中線；align 0 靠左、0.5 置中、1 靠右。
+    fn text_mid(&self, s: &str, x: f32, cy: f32, size: f32, c: Color, align: f32) {
+        let x = x - self.measure(s, size) * align;
+        // 基線在字級的 0.82，中文字的中線約在 0.43
+        self.text(s, x, cy - size * self.theme.font_scale * 0.43, size, c);
+    }
+    /// 太寬就縮小字級，讓字不超出 max_w。
+    fn fit(&self, s: &str, size: f32, max_w: f32) -> f32 {
+        size * (max_w / self.measure(s, size).max(1.0)).min(1.0)
     }
     /// 選項游標：金色箭頭，左右輕輕晃動。
     fn cursor(&self, x: f32, y: f32, size: f32) {
@@ -421,7 +468,6 @@ impl Ui {
             }
         }
     }
-    /// 圓角血條：底是半透明黑，前景用介面圖的左端、中段、右端拼出來。
     /// 角色腳下的橢圓陰影。
     fn shadow(&self, cx: f32, cy: f32, rx: f32) {
         draw_ellipse(
@@ -525,66 +571,28 @@ impl Ui {
             },
         );
     }
+    /// 像素風長條：深色外框，上緣亮、下緣暗。
     fn bar(&self, x: f32, y: f32, w: f32, h: f32, frac: f32, c: Color) {
-        self.rect(x + h / 2.0, y, w - h, h, Color::new(0.0, 0.0, 0.0, 0.55));
-        self.circle(
-            x + h / 2.0,
-            y + h / 2.0,
-            h / 2.0,
-            Color::new(0.0, 0.0, 0.0, 0.55),
+        let c = self.theme.color(c);
+        self.rect(x, y, w, h, Color::new(0.07, 0.04, 0.03, 1.0));
+        self.rect(
+            x + 1.0,
+            y + 1.0,
+            w - 2.0,
+            h - 2.0,
+            Color::new(0.14, 0.10, 0.09, 1.0),
         );
-        self.circle(
-            x + w - h / 2.0,
-            y + h / 2.0,
-            h / 2.0,
-            Color::new(0.0, 0.0, 0.0, 0.55),
-        );
-        if let Some(cc) = self.theme.custom(c) {
-            // 專案指定了顏色：畫純色圓角條
-            let fill = w * frac.clamp(0.0, 1.0);
-            if fill > 0.5 {
-                let r = (h / 2.0).min(fill / 2.0);
-                self.rect(x + r, y, (fill - r * 2.0).max(0.0), h, cc);
-                self.circle(x + r, y + h / 2.0, r, cc);
-                self.circle(x + fill - r, y + h / 2.0, r, cc);
-            }
-            return;
-        }
-        let name = if c == GREEN {
-            "green"
-        } else if c == RED {
-            "red"
-        } else if c == GOLD {
-            "yellow"
-        } else {
-            "blue"
-        };
-        let Some([l, m, r]) = self.skin.bars.get(name) else {
-            return;
-        };
-        let fill = w * frac.clamp(0.0, 1.0);
+        let fill = (w - 2.0) * frac.clamp(0.0, 1.0);
         if fill <= 0.5 {
             return;
         }
-        let cap = (h / 2.0).min(fill / 2.0);
-        let mid = (fill - cap * 2.0).max(0.0);
-        let piece = |t: &Texture2D, px: f32, pw: f32| {
-            draw_texture_ex(
-                t,
-                self.sx(px),
-                self.sy(y),
-                WHITE,
-                DrawTextureParams {
-                    dest_size: Some(vec2(pw * self.scale, h * self.scale)),
-                    ..Default::default()
-                },
-            );
-        };
-        piece(l, x, cap);
-        if mid > 0.0 {
-            piece(m, x + cap, mid);
+        self.rect(x + 1.0, y + 1.0, fill, h - 2.0, c);
+        if h > 5.0 {
+            let light = Color::new(1.0, 1.0, 1.0, 0.3);
+            let dark = Color::new(0.0, 0.0, 0.0, 0.3);
+            self.rect(x + 1.0, y + 1.0, fill, 1.0, light);
+            self.rect(x + 1.0, y + h - 2.0, fill, 1.0, dark);
         }
-        piece(r, x + cap + mid, cap);
     }
 }
 
@@ -1182,13 +1190,58 @@ fn slot_cancel_button(n: usize) -> (f32, f32, f32, f32) {
     (x + w - 60.0, y0 - 30.0, 60.0, 22.0)
 }
 
-/// 小按鈕：半透明底加置中的字。
+/// 木頭按鈕：滑鼠指到會變亮，按著會壓下去。
 fn draw_button(u: &Ui, r: (f32, f32, f32, f32), label: &str) {
+    draw_button_sized(u, r, label, 12.0, false);
+}
+
+/// selected：鍵盤游標停在這顆按鈕上。
+fn draw_button_sized(u: &Ui, r: (f32, f32, f32, f32), label: &str, max_size: f32, selected: bool) {
     let (x, y, w, h) = r;
-    u.rect(x, y, w, h, Color::new(0.0, 0.0, 0.0, 0.55));
-    let label = u.tr.t(label);
-    let tw = u.measure_raw(&label, 12.0);
-    u.text(&label, x + (w - tw) / 2.0, y + (h - 14.0) / 2.0, 12.0, INK);
+    let hover = u.pointer.is_some_and(|(p, _)| in_rect(p, r));
+    let pressed = hover && u.pointer.is_some_and(|(_, down)| down);
+    let bright = hover || selected;
+    let base = if bright {
+        Color::new(0.46, 0.28, 0.16, 1.0)
+    } else {
+        Color::new(0.38, 0.23, 0.13, 1.0)
+    };
+    let light = Color::new(0.55, 0.35, 0.20, 1.0);
+    let dark = Color::new(0.22, 0.13, 0.08, 1.0);
+    let (top, bottom) = if pressed {
+        (dark, light)
+    } else {
+        (light, dark)
+    };
+    u.rect(x, y, w, h, Color::new(0.07, 0.04, 0.03, 1.0));
+    u.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, base);
+    u.rect(x + 1.0, y + 1.0, w - 2.0, 1.0, top);
+    u.rect(x + 1.0, y + h - 3.0, w - 2.0, 2.0, bottom);
+    if bright {
+        let gold = Color::new(0.89, 0.69, 0.31, 1.0);
+        u.rect(x + 2.0, y + 2.0, w - 4.0, 1.0, gold);
+        u.rect(x + 2.0, y + h - 4.0, w - 4.0, 1.0, gold);
+        u.rect(x + 2.0, y + 2.0, 1.0, h - 5.0, gold);
+        u.rect(x + w - 3.0, y + 2.0, 1.0, h - 5.0, gold);
+    }
+    let size = u.fit(label, max_size, w - 10.0);
+    let cy = y + h / 2.0 - if pressed { 0.0 } else { 1.0 };
+    let color = if bright { GOLD } else { INK };
+    u.text_mid(label, x + w / 2.0, cy, size, color, 0.5);
+}
+
+/// 標題畫面第 i 個選項的按鈕，畫面與點擊判定共用。
+fn title_button(i: usize) -> (f32, f32, f32, f32) {
+    (246.0, 216.0 + i as f32 * 30.0, 148.0, 26.0)
+}
+
+/// 選單的一行「名稱　內容」拆成兩段（翻譯後中間可能是兩個半形空白）。
+fn split_label(row: &str) -> (&str, &str) {
+    let (label, value) = row
+        .split_once('\u{3000}')
+        .or_else(|| row.split_once("  "))
+        .unwrap_or((row, ""));
+    (label, value.trim())
 }
 
 fn system_panel(n: usize) -> (f32, f32, f32, f32) {
@@ -1269,6 +1322,10 @@ struct App {
     engine: Option<Engine>,
     project: Option<Project>,
     screen: Screen,
+    /// 標題畫面的夕陽遠景（只有在標題畫面才留著）。
+    title_scene: Option<Texture2D>,
+    /// 像素標題字：(標題與顏色、字級組成的鍵, 貼圖)。
+    title_art: Option<(String, Texture2D)>,
     anim: Option<Anim>,
     /// 夥伴跟在主角後面：主角走過的格子（最新的在前）與移動前的樣子（補間用）。
     trail: Vec<(i32, i32)>,
@@ -1884,6 +1941,7 @@ impl App {
             let y = y0 + i as f32 * row;
             let sel = i == pick.cursor;
             if sel {
+                u.select(x - 4.0, y - 2.0, w + 8.0, row - 1.0);
                 u.cursor(x, y + 1.0, 12.0);
             }
             let label = if s == 0 {
@@ -2424,20 +2482,13 @@ impl App {
                     _ => {}
                 }
             }
-            // 滑鼠或手機點選項（畫面上每個選項一列，中心在 228 + 28i）
-            if let Some(p) = click {
-                if (p.x - VW / 2.0).abs() < 150.0 {
-                    for i in 0..n {
-                        let y = 228.0 + i as f32 * 28.0;
-                        if p.y >= y - 4.0 && p.y < y + 24.0 {
-                            *cursor = i;
-                            if i == n - 1 {
-                                lang_step += 1;
-                            } else {
-                                choose = Some(i);
-                            }
-                        }
-                    }
+            // 滑鼠或手機點選項
+            if let Some(i) = click.and_then(|p| (0..n).find(|&i| in_rect(p, title_button(i)))) {
+                *cursor = i;
+                if i == n - 1 {
+                    lang_step += 1;
+                } else {
+                    choose = Some(i);
                 }
             }
             if lang_step != 0 {
@@ -2842,6 +2893,14 @@ impl App {
     fn draw(&mut self) {
         clear_background(BLACK);
         self.ui.begin();
+        let mouse = self.ui.to_logical(mouse_position().into());
+        self.ui.pointer = (!self.pad.seen_touch && self.autoplay.is_none())
+            .then(|| (mouse, is_mouse_button_down(MouseButton::Left)));
+        if !matches!(self.screen, Screen::Title { .. }) {
+            // 離開標題就放掉標題用的大圖
+            self.title_scene = None;
+            self.title_art = None;
+        }
         self.ui
             .rect(0.0, 0.0, VW, VH, Color::new(0.07, 0.07, 0.12, 1.0));
         match self.screen {
@@ -3098,70 +3157,148 @@ impl App {
             .as_ref()
             .map(|p| p.config.title.clone())
             .unwrap_or_else(|| "AI RPG Engine".into());
-        let u = &self.ui;
         let bob = (self.time * 2.0).sin() * 3.0;
         let color = ts
             .color
             .as_deref()
             .and_then(rpg_schema::model::parse_tint)
             .flatten()
-            .map(|c| Color::new(c[0], c[1], c[2], 1.0))
-            .unwrap_or(GOLD);
-        u.text_center(&title, VW / 2.0, 70.0 + bob, 44.0, color);
+            .map(|c| Color::new(c[0], c[1], c[2], 1.0));
+        self.draw_title_name(&title, color, bob);
         let sub = ts
             .subtitle
             .clone()
             .unwrap_or_else(|| format!("AI 優先 RPG 引擎　v{}", env!("CARGO_PKG_VERSION")));
-        u.text_center(&sub, VW / 2.0, 128.0, 16.0, DIM);
+        self.draw_title_ribbon(&sub);
         if !ts.hide_characters {
             self.draw_title_characters(bob);
         }
         self.draw_title_options(cursor);
     }
 
-    /// 內建標題背景：用範例圖塊鋪一片草地。
+    /// 像素風的大標題：字放在一張小圖裡，再用最近點放大。
+    fn draw_title_name(&mut self, title: &str, color: Option<Color>, bob: f32) {
+        let text = self.ui.tr.t(title);
+        let scale = self.ui.theme.font_scale;
+        let key = format!("{text}|{color:?}|{scale}");
+        if self.title_art.as_ref().map(|(k, _)| k) != Some(&key) {
+            // 專案指定了標題字色：同色系漸層；沒有就用夕陽金
+            let (top, bottom) = match color {
+                Some(c) => (
+                    Color::new(
+                        c.r + (1.0 - c.r) * 0.4,
+                        c.g + (1.0 - c.g) * 0.4,
+                        c.b + (1.0 - c.b) * 0.4,
+                        1.0,
+                    ),
+                    Color::new(c.r * 0.85, c.g * 0.85, c.b * 0.85, 1.0),
+                ),
+                None => (
+                    Color::from_rgba(255, 244, 196, 255),
+                    Color::from_rgba(236, 150, 58, 255),
+                ),
+            };
+            let mask = self.ui.glyphs.mask(&text, 58.0 * scale, VW - 40.0);
+            self.title_art = Some((key, crate::wood::title_art(mask, top, bottom)));
+        }
+        let Some((_, art)) = &self.title_art else {
+            return;
+        };
+        let u = &self.ui;
+        let (w, h) = (art.width(), art.height());
+        crate::perf::count_draw();
+        draw_texture_ex(
+            art,
+            u.sx((VW - w) / 2.0).round(),
+            u.sy(86.0 - h / 2.0 + bob).round(),
+            WHITE,
+            DrawTextureParams {
+                dest_size: Some(vec2(w * u.scale, h * u.scale)),
+                ..Default::default()
+            },
+        );
+    }
+
+    /// 副標題：米黃色紙條。
+    fn draw_title_ribbon(&self, sub: &str) {
+        if sub.is_empty() {
+            return;
+        }
+        let u = &self.ui;
+        let size = u.fit(sub, 12.0, VW - 120.0);
+        let w = u.measure(sub, size) + 92.0;
+        let (x, y, h) = ((VW - w) / 2.0, 128.0, 24.0);
+        let edge = Color::from_rgba(38, 22, 12, 255);
+        let tail = Color::from_rgba(168, 128, 76, 255);
+        let line = Color::from_rgba(190, 150, 84, 255);
+        u.rect(x - 7.0, y + 5.0, 8.0, h - 8.0, tail);
+        u.rect(x + w - 1.0, y + 5.0, 8.0, h - 8.0, tail);
+        u.rect(x, y, w, h, edge);
+        u.rect(
+            x + 1.0,
+            y + 1.0,
+            w - 2.0,
+            h - 2.0,
+            Color::from_rgba(236, 218, 176, 255),
+        );
+        u.rect(x + 3.0, y + 3.0, w - 6.0, 1.0, line);
+        u.rect(x + 3.0, y + h - 4.0, w - 6.0, 1.0, line);
+        u.text_mid(sub, VW / 2.0, y + h / 2.0, size, edge, 0.5);
+    }
+
+    /// 內建標題背景：夕陽遠景，加上用專案圖塊畫的草地與大樹。
     fn draw_title_field(&mut self) {
         let grass = self.assets.get("grass");
         let tree = self.assets.get("tree");
+        let scene = self.title_scene.get_or_insert_with(crate::wood::dusk);
         let u = &self.ui;
-        let dim = Color::new(0.55, 0.55, 0.65, 1.0);
-        for y in 0..12 {
+        crate::perf::count_draw();
+        draw_texture_ex(
+            scene,
+            u.sx(0.0),
+            u.sy(0.0),
+            WHITE,
+            DrawTextureParams {
+                dest_size: Some(vec2(VW * u.scale, VH * u.scale)),
+                ..Default::default()
+            },
+        );
+        let dim = Color::new(0.68, 0.62, 0.70, 1.0);
+        for y in 0..4 {
             for x in 0..20 {
-                u.sprite(&grass, x as f32 * T, y as f32 * T, T, T, dim);
+                u.sprite(&grass, x as f32 * T, 256.0 + y as f32 * T, T, T, dim);
             }
         }
-        // 樹照原圖比例畫（32 格子的樹是三格寬），底部對齊格子
-        let (tw, th): (f32, f32) = match &tree {
-            Sprite::Texture(_, size) => (*size / self.assets.tile_px(*size) * T).into(),
-            _ => (T, T),
+        // 大樹約三格寬；圖比較小的專案也放大到一樣寬，才擋得住畫面兩側
+        let (w, h) = match &tree {
+            Sprite::Texture(_, size) => (96.0, 96.0 * size.y / size.x),
+            _ => (96.0, 96.0),
         };
-        for y in 0..13 {
-            for x in 0..20 {
-                // 大樹排疏一點
-                let here = if tw > T {
-                    y % 4 == 1 && x % 7 == (y * 2) % 7
-                } else {
-                    (x * 7 + y * 3) % 11 == 0
-                };
-                if here {
-                    let (px, py) = (x as f32 * T, y as f32 * T);
-                    u.sprite(&tree, px + (T - tw) / 2.0, py + T - th, tw, th, dim);
-                }
-            }
+        // 樹根的位置（中心 x、底部 y），由遠到近
+        for (cx, bottom) in [
+            (88.0, 277.0),
+            (548.0, 279.0),
+            (626.0, 303.0),
+            (14.0, 305.0),
+            (118.0, 349.0),
+            (524.0, 351.0),
+        ] {
+            u.sprite(&tree, cx - w / 2.0, bottom - h, w, h, dim);
         }
     }
 
+    /// 勇者與史萊姆站在按鈕兩側，不擋到字。
     fn draw_title_characters(&mut self, bob: f32) {
         let hero = match self.assets.get("hero") {
             s @ Sprite::Sheet(_, f) if f.x == f.y => s,
             _ => self.assets.get("hero_down"),
         };
         let slime = self.assets.get("enemy_slime");
-        let elder = self.assets.get("npc_elder");
         let u = &self.ui;
-        u.sprite(&elder, 220.0, 160.0, 48.0, 48.0, WHITE);
-        u.sprite(&hero, 296.0, 160.0 + bob.abs(), 48.0, 48.0, WHITE);
-        u.sprite(&slime, 372.0, 166.0 - bob.abs() * 0.5, 48.0, 48.0, WHITE);
+        u.shadow(204.0, 300.0, 12.0);
+        u.shadow(440.0, 300.0, 12.0);
+        u.sprite(&hero, 188.0, 270.0, 32.0, 32.0, WHITE);
+        u.sprite(&slime, 424.0, 271.0 - bob.abs(), 32.0, 32.0, WHITE);
     }
 
     fn draw_title_options(&mut self, cursor: usize) {
@@ -3177,21 +3314,18 @@ impl App {
             .unwrap_or("?");
         opts.push(format!("語言：{}", lang_name));
         for (i, o) in opts.iter().enumerate() {
-            let y = 228.0 + i as f32 * 28.0;
-            let c = if i == cursor { GOLD } else { INK };
-            let label = if i == cursor {
-                format!("▶ {o}")
-            } else {
-                o.to_string()
-            };
-            u.text_center(&label, VW / 2.0, y, 20.0, c);
+            let r = title_button(i);
+            draw_button_sized(u, r, o, 14.0, i == cursor);
+            if i == cursor {
+                u.cursor(r.0 - 20.0, r.1 + 5.0, 16.0);
+            }
         }
         let hint = if self.pad.seen_touch {
             "點一下選項"
         } else {
             "方向鍵選擇　Enter／Space 確定（也可以用滑鼠點）"
         };
-        u.text_center(hint, VW / 2.0, 322.0, 13.0, DIM);
+        u.text_center(hint, VW / 2.0, 334.0, 11.0, INK);
     }
 
     fn camera(&self, e: &Engine) -> Vec2 {
@@ -3925,6 +4059,7 @@ impl App {
         let Some(e) = &self.engine else {
             return;
         };
+        let face = self.assets.get(&e.state.player.sprite);
         let u = &self.ui;
         let p = &e.state.player;
         // 計時器（issue #65）：畫面上方中間，剩 10 秒變紅
@@ -3939,69 +4074,61 @@ impl App {
             u.frame(VW / 2.0 - 40.0, 6.0, 80.0, 28.0);
             u.text_center(&label, VW / 2.0, 11.0, 16.0, col);
         }
-        // 主角的 MP 與夥伴各佔一小列
-        let extra: Vec<String> = std::iter::once(p)
-            .filter(|p| p.max_mp > 0)
-            .map(|p| format!("MP {}/{}", p.mp, p.max_mp))
-            .chain(
-                e.state
-                    .party
-                    .iter()
-                    .map(|m| format!("{} HP {}/{}", m.stats.name, m.stats.hp, m.stats.max_hp)),
-            )
+        // 夥伴各佔一小列
+        let allies: Vec<String> = e
+            .state
+            .party
+            .iter()
+            .map(|m| format!("{} HP {}/{}", m.stats.name, m.stats.hp, m.stats.max_hp))
             .collect();
         // 狀態框：project.json 的 ui.hud 可以關掉或移到下方
-        let fh = 50.0 + extra.len() as f32 * 14.0;
+        let fh = 56.0 + allies.len() as f32 * 14.0;
         let dy = if u.theme.hud_bottom {
             VH - fh - 12.0
         } else {
             0.0
         };
         if u.theme.hud_show {
-            u.frame(6.0, 6.0 + dy, 176.0, fh);
-            for (i, line) in extra.iter().enumerate() {
-                u.text(line, 14.0, 48.0 + dy + i as f32 * 14.0, 11.0, DIM);
+            let (left, right) = (46.0, 166.0);
+            u.frame(6.0, 6.0 + dy, 168.0, fh);
+            u.rect(14.0, 14.0 + dy, 26.0, 26.0, Color::new(0.0, 0.0, 0.0, 0.35));
+            draw_portrait(u, &face, true, 15.0, 15.0 + dy, 24.0);
+            let gold = format!("金 {}", p.gold);
+            let name = format!("{}  Lv {}", p.name, p.level);
+            let name_w = right - left - u.measure(&gold, 12.0) - 6.0;
+            u.text_mid(&gold, right, 20.0 + dy, 12.0, GOLD, 1.0);
+            u.text_mid(&name, left, 20.0 + dy, u.fit(&name, 12.0, name_w), INK, 0.0);
+            let mut stats = vec![("HP", p.hp, p.max_hp, GREEN)];
+            if p.max_mp > 0 {
+                stats.push(("MP", p.mp, p.max_mp, BLUE_MP));
             }
-            u.text(
-                &format!("{}  Lv {}", p.name, p.level),
-                14.0,
-                10.0 + dy,
-                13.0,
-                INK,
-            );
-            u.text(&format!("金 {}", p.gold), 120.0, 10.0 + dy, 13.0, GOLD);
-            u.bar(
-                14.0,
-                30.0 + dy,
-                110.0,
-                10.0,
-                p.hp as f32 / p.max_hp.max(1) as f32,
-                GREEN,
-            );
-            u.text(
-                &format!("{}/{}", p.hp, p.max_hp),
-                130.0,
-                27.0 + dy,
-                12.0,
-                INK,
-            );
-            // 經驗條：離下一級還差多少
+            for (i, (label, now, max, color)) in stats.into_iter().enumerate() {
+                let cy = 32.5 + dy + i as f32 * 11.0;
+                let line = format!("{label} {now}/{max}");
+                u.bar(
+                    left,
+                    cy - 3.5,
+                    58.0,
+                    7.0,
+                    now as f32 / max.max(1) as f32,
+                    color,
+                );
+                u.text_mid(&line, right, cy, u.fit(&line, 10.0, 58.0), INK, 1.0);
+            }
+            // 經驗條：離下一級還差多少（數字在選單裡看）
             let next = e.exp_to_next().max(1);
             u.bar(
                 14.0,
-                42.0 + dy,
-                110.0,
-                5.0,
+                51.0 + dy,
+                right - 14.0,
+                4.0,
                 p.exp as f32 / next as f32,
                 EXP_COLOR,
             );
-            u.text(
-                &format!("EXP {}/{}", p.exp, next),
-                130.0,
-                38.0 + dy,
-                10.0,
-                DIM,
-            );
+            for (i, line) in allies.iter().enumerate() {
+                let cy = 63.0 + dy + i as f32 * 14.0;
+                u.text_mid(line, 14.0, cy, 11.0, DIM, 0.0);
+            }
         }
         // 任務追蹤
         let quests = e.quest_list();
@@ -4016,10 +4143,10 @@ impl App {
                 prog.clone()
             };
             let w = u.measure(name, 13.0).max(u.measure(&line2, 12.0)) + 20.0;
-            u.frame(VW - w - 6.0, 34.0, w, 44.0);
-            u.text(name, VW - w + 4.0, 38.0, 13.0, GOLD);
+            u.frame(VW - w - 6.0, 34.0, w, 46.0);
+            u.text(name, VW - w + 4.0, 41.0, 13.0, GOLD);
             let c = if *st == QuestState::Ready { GREEN } else { INK };
-            u.text(&line2, VW - w + 4.0, 56.0, 12.0, c);
+            u.text(&line2, VW - w + 4.0, 58.0, 12.0, c);
         }
         if matches!(e.mode, Mode::Explore) && u.theme.hints {
             let hint = if self.gp.connected() {
@@ -4065,7 +4192,7 @@ impl App {
                 y,
                 w,
                 22.0,
-                Color::new(0.05, 0.05, 0.12, 0.85 * a),
+                Color::new(0.09, 0.06, 0.04, 0.88 * a),
             );
             u.text_raw(
                 &plain,
@@ -4198,6 +4325,7 @@ impl App {
             for (i, c) in v.choices.iter().enumerate() {
                 let col = if i == v.cursor { GOLD } else { INK };
                 if i == v.cursor {
+                    u.select(cx + 6.0, cy + 6.0 + i as f32 * 26.0, cw - 12.0, 25.0);
                     u.cursor(cx + 10.0, cy + 8.0 + i as f32 * 26.0, 16.0);
                 }
                 u.text(&c.label, cx + 30.0, cy + 8.0 + i as f32 * 26.0, 16.0, col);
@@ -4248,6 +4376,7 @@ impl App {
         for (i, c) in v.choices.iter().enumerate() {
             let col = if i == v.cursor { GOLD } else { INK };
             if i == v.cursor {
+                u.select(cx + 6.0, cy + 6.0 + i as f32 * 26.0, cw - 12.0, 25.0);
                 u.cursor(cx + 10.0, cy + 8.0 + i as f32 * 26.0, 16.0);
             }
             u.text(c, cx + 30.0, cy + 8.0 + i as f32 * 26.0, 16.0, col);
@@ -4442,6 +4571,7 @@ impl App {
                 DIM
             };
             if i == v.cursor {
+                u.select(x + 8.0, ry - 3.0, w - 16.0, 24.0);
                 u.cursor(x + 18.0, ry, 15.0);
             }
             draw_item_icon(
@@ -4676,6 +4806,7 @@ impl App {
             let ry = y + SYSTEM_TOP + i as f32 * SYSTEM_ROW;
             let col = if i == cur { GOLD } else { INK };
             if i == cur {
+                u.select(x + 8.0, ry - 2.0, w - 16.0, 22.0);
                 u.cursor(x + 14.0, ry, 15.0);
             }
             // 已經翻譯好，直接畫（避免再翻一次）
@@ -5259,14 +5390,18 @@ impl App {
         let Mode::Menu(m) = &e.mode else {
             return;
         };
+        let who = m.member.min(e.member_count() - 1);
+        let face = self.assets.get(&e.member(who).sprite);
         let u = &self.ui;
         u.rect(0.0, 0.0, VW, VH, Color::new(0.0, 0.0, 0.0, 0.45));
         // 狀態
         u.frame(20.0, 20.0, 200.0, 190.0);
         let count = e.member_count();
-        let who = m.member.min(count - 1);
         let p = e.member(who);
-        u.text(&p.name, 34.0, 28.0, 18.0, GOLD);
+        u.rect(32.0, 31.0, 34.0, 34.0, Color::new(0.0, 0.0, 0.0, 0.35));
+        draw_portrait(u, &face, true, 33.0, 32.0, 32.0);
+        let name_w = if count > 1 { 72.0 } else { 130.0 };
+        u.text(&p.name, 74.0, 29.0, u.fit(&p.name, 17.0, name_w), GOLD);
         if count > 1 {
             u.text(
                 &format!("◀ {}/{} ▶", who + 1, count),
@@ -5305,33 +5440,54 @@ impl App {
             })
             .collect();
         let exp_next = e.game.project.config.growth.exp_per_level.max(1) * p.level as i64;
-        let mut rows = vec![
-            format!("等級　{}", p.level),
-            format!("HP　　{}/{}", p.hp, p.max_hp),
-        ];
-        if p.max_mp > 0 {
-            rows.push(format!("MP　　{}/{}", p.mp, p.max_mp));
+        let mut sub = format!("Lv {}", p.level);
+        if let Some(c) = e.class_of(who) {
+            sub = format!("{sub}　{}", u.tr.t(&c.name));
         }
-        rows.extend([
+        u.text(&sub, 74.0, 51.0, u.fit(&sub, 12.0, 132.0), DIM);
+        // HP、MP、經驗：名稱、長條、數字
+        let mut stats = vec![("HP", p.hp, p.max_hp, GREEN)];
+        if p.max_mp > 0 {
+            stats.push(("MP", p.mp, p.max_mp, BLUE_MP));
+        }
+        stats.push(("EXP", p.exp, exp_next, EXP_COLOR));
+        for (i, (label, now, max, color)) in stats.into_iter().enumerate() {
+            let cy = 78.0 + i as f32 * 14.0;
+            let num = format!("{now}/{max}");
+            u.text_mid(label, 34.0, cy, 11.0, DIM, 0.0);
+            u.bar(
+                62.0,
+                cy - 3.5,
+                80.0,
+                7.0,
+                now as f32 / max.max(1) as f32,
+                color,
+            );
+            u.text_mid(&num, 206.0, cy, u.fit(&num, 11.0, 58.0), INK, 1.0);
+        }
+        u.rect(32.0, 117.0, 176.0, 1.0, RULE);
+        // 其他數值：名稱靠左、內容靠右；裝備欄位多就縮小行距與字級，不要超出框
+        let mut rows = vec![
             format!("攻擊　{}", e.attack_of(who)),
             format!("防禦　{}", e.defense_of(who)),
-            format!("經驗　{}/{}", p.exp, exp_next),
-            format!("金錢　{}", e.state.player.gold),
-        ]);
-        if let Some(c) = e.class_of(who) {
-            rows.insert(1, format!("職業　{}", c.name));
-        }
+        ];
         rows.extend(gear_rows);
-        rows.extend([]);
-        // 列數多（職業、MP、很多裝備欄位）就縮小行距與字級，不要超出框
-        let gap = (152.0 / rows.len().max(1) as f32).min(19.0);
-        let size = (gap - 2.0).min(14.0);
+        rows.push(format!("金錢　{}", e.state.player.gold));
+        let gap = (82.0 / rows.len() as f32).min(15.0);
+        let size = (gap - 1.0).min(12.0);
         for (i, r) in rows.iter().enumerate() {
-            u.text(r, 34.0, 54.0 + i as f32 * gap, size, INK);
+            let cy = 121.0 + (i as f32 + 0.5) * gap;
+            let line = u.tr.t(r);
+            let (label, value) = split_label(&line);
+            u.text_mid(label, 34.0, cy, size, DIM, 0.0);
+            let room = 166.0 - u.measure(label, size);
+            let color = if i + 1 == rows.len() { GOLD } else { INK };
+            u.text_mid(value, 206.0, cy, u.fit(value, size, room), color, 1.0);
         }
         // 道具
         u.frame(232.0, 20.0, 388.0, 190.0);
-        u.text("道具", 246.0, 26.0, 15.0, GOLD);
+        u.text("道具", 246.0, 28.0, 15.0, GOLD);
+        u.rect(246.0, 47.0, 360.0, 1.0, RULE);
         let list = e.inventory_list_of(who);
         if list.is_empty() {
             u.text("（空）", 262.0, 54.0, 14.0, DIM);
@@ -5343,6 +5499,7 @@ impl App {
             let y = 52.0 + row as f32 * 24.0;
             let c = if i == m.cursor { GOLD } else { INK };
             if i == m.cursor {
+                u.select(240.0, y - 3.0, 372.0, 21.0);
                 u.cursor(244.0, y, 14.0);
             }
             let tag = if *equipped { "【裝備中】" } else { "" };
@@ -5372,7 +5529,8 @@ impl App {
         }
         // 任務
         u.frame(20.0, 220.0, 600.0, 110.0);
-        u.text("任務", 34.0, 226.0, 15.0, GOLD);
+        u.text("任務", 34.0, 228.0, 15.0, GOLD);
+        u.rect(34.0, 247.0, 572.0, 1.0, RULE);
         let quests = e.quest_list();
         if quests.is_empty() {
             u.text("目前沒有任務。和村裡的人說說話吧。", 46.0, 252.0, 13.0, DIM);
@@ -5699,12 +5857,12 @@ impl App {
                 u.frame(cx - fw / 2.0, 20.0, fw, 44.0);
                 let name_col = if picked == Some(k) { GOLD } else { INK };
                 let name_size = if nf > 2 { 13.0 } else { 15.0 };
-                u.text_center(&f.name, cx, 24.0, name_size, name_col);
+                u.text_center(&f.name, cx, 27.0, name_size, name_col);
                 let tag_x = cx + u.measure(&f.name, name_size) / 2.0 + 4.0;
-                draw_status_tags(u, &f.status, tag_x, 25.0);
+                draw_status_tags(u, &f.status, tag_x, 28.0);
                 u.bar(
                     cx - fw / 2.0 + 20.0,
-                    46.0,
+                    47.0,
                     fw - 40.0,
                     10.0,
                     f.hp as f32 / f.max_hp.max(1) as f32,
@@ -5785,7 +5943,7 @@ impl App {
             let y = PARTY_Y + i as f32 * PARTY_ROW;
             let active = choosing && b.actor == i;
             if active {
-                u.cursor(22.0 + shake, y + 1.0, 13.0);
+                u.cursor(24.0 + shake, y + 2.0, 12.0);
             }
             let col = if m.hp == 0 {
                 DIM
@@ -5882,6 +6040,7 @@ impl App {
                     let y = PARTY_Y + 2.0 + i as f32 * 27.0;
                     let col = if i == b.cursor { GOLD } else { INK };
                     if i == b.cursor {
+                        u.select(426.0, y - 3.0, 192.0, 25.0);
                         u.cursor(436.0, y, 17.0);
                     }
                     u.text(c, 462.0, y, 17.0, col);
@@ -5908,7 +6067,7 @@ impl App {
                 u.text(
                     &format!("{}的技能　MP {}（Esc 返回）", actor.name, actor.mp),
                     314.0,
-                    156.0,
+                    158.0,
                     13.0,
                     GOLD,
                 );
@@ -5923,6 +6082,7 @@ impl App {
                         DIM
                     };
                     if i == b.cursor {
+                        u.select(306.0, y - 3.0, 312.0, 23.0);
                         u.cursor(312.0, y, 15.0);
                     }
                     u.text(&sk.name, 332.0, y, 15.0, col);
@@ -5934,11 +6094,12 @@ impl App {
             }
             BattlePhase::Items => {
                 u.frame(300.0, 150.0, 324.0, 202.0);
-                u.text("道具（Esc 返回）", 314.0, 156.0, 13.0, GOLD);
+                u.text("道具（Esc 返回）", 314.0, 158.0, 13.0, GOLD);
                 for (i, (_, name, n)) in items.iter().enumerate().take(6) {
                     let y = 180.0 + i as f32 * 24.0;
                     let col = if i == b.cursor { GOLD } else { INK };
                     if i == b.cursor {
+                        u.select(306.0, y - 3.0, 312.0, 23.0);
                         u.cursor(312.0, y, 15.0);
                     }
                     u.text(&format!("{name}　×{n}"), 332.0, y, 15.0, col);
@@ -7240,6 +7401,7 @@ pub async fn run(source: Source) {
         skin: crate::assets::load_skin(),
         time: 0.0,
         theme: Theme::default(),
+        pointer: None,
     };
 
     match (&project, banner.is_empty()) {
@@ -7288,6 +7450,8 @@ pub async fn run(source: Source) {
         engine: None,
         project,
         screen: Screen::Title { cursor: 0 },
+        title_scene: None,
+        title_art: None,
         anim: None,
         trail: Vec::new(),
         trail_prev: Vec::new(),
@@ -7462,6 +7626,25 @@ mod cull_and_order_tests {
             h: T,
             kind,
         }
+    }
+
+    #[test]
+    fn title_buttons_stay_on_screen_without_overlap() {
+        // 最多三個選項；最後一個要留空間給下面的操作提示（y = 334）
+        for i in 0..3 {
+            let (x, y, w, h) = title_button(i);
+            assert!(x >= 0.0 && x + w <= VW && y + h < 334.0);
+            assert!(y + h < title_button(i + 1).1);
+            let center = vec2(x + w / 2.0, y + h / 2.0);
+            assert_eq!((0..3).find(|&k| in_rect(center, title_button(k))), Some(i));
+        }
+    }
+
+    #[test]
+    fn menu_row_splits_in_every_language() {
+        assert_eq!(split_label("武器　鐵劍"), ("武器", "鐵劍"));
+        assert_eq!(split_label("Weapon  Iron Sword"), ("Weapon", "Iron Sword"));
+        assert_eq!(split_label("只有名稱"), ("只有名稱", ""));
     }
 
     #[test]

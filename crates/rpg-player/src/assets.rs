@@ -114,12 +114,16 @@ const BUILTIN32: &[(&str, &[u8])] = builtin32![
     "sprites" / "enemy_plant",
 ];
 
-/// 介面外觀：Kenney「UI Pack: RPG Expansion」（CC0）的面板、游標與血條。
+/// 介面外觀。木板與木框由 wood.rs 產生；面板底圖與游標來自
+/// Kenney「UI Pack: RPG Expansion」（CC0）。
 pub struct Skin {
+    /// 專案指定面板顏色時用的底圖。
     pub panel: Texture2D,
     pub cursor: Texture2D,
-    /// 顏色名稱 → 左端、中段、右端。
-    pub bars: HashMap<&'static str, [Texture2D; 3]>,
+    pub planks: Texture2D,
+    pub frame: Texture2D,
+    /// 四角有鉚釘的木框，給大面板用。
+    pub frame_studs: Texture2D,
 }
 
 macro_rules! ui_png {
@@ -137,39 +141,12 @@ fn ui_texture(bytes: &[u8]) -> Texture2D {
 }
 
 pub fn load_skin() -> Skin {
-    let mut bars = HashMap::new();
-    for (name, l, m, r) in [
-        (
-            "green",
-            ui_png!("bar_green_left"),
-            ui_png!("bar_green_mid"),
-            ui_png!("bar_green_right"),
-        ),
-        (
-            "red",
-            ui_png!("bar_red_left"),
-            ui_png!("bar_red_mid"),
-            ui_png!("bar_red_right"),
-        ),
-        (
-            "yellow",
-            ui_png!("bar_yellow_left"),
-            ui_png!("bar_yellow_mid"),
-            ui_png!("bar_yellow_right"),
-        ),
-        (
-            "blue",
-            ui_png!("bar_blue_left"),
-            ui_png!("bar_blue_mid"),
-            ui_png!("bar_blue_right"),
-        ),
-    ] {
-        bars.insert(name, [ui_texture(l), ui_texture(m), ui_texture(r)]);
-    }
     Skin {
         panel: ui_texture(ui_png!("panel")),
         cursor: ui_texture(ui_png!("cursor")),
-        bars,
+        planks: crate::wood::planks(),
+        frame: crate::wood::frame(false),
+        frame_studs: crate::wood::frame(true),
     }
 }
 
