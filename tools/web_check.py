@@ -572,6 +572,23 @@ def check_playground_panels(browser, origin, problems):
             problems.append("滑鼠移到畫面最上緣沒有叫出工具列")
         page.mouse.move(2, 300)
         page.wait_for_function("() => !document.body.classList.contains('peek-bar')", timeout=3000)
+        # 快捷鍵叫出時滑鼠還在遊戲中間：遲到的 mouseleave 和往上移的途中都不可收起工具列
+        page.keyboard.press("Control+Shift+Backquote")
+        page.wait_for_function("() => document.body.classList.contains('peek-bar')", timeout=3000)
+        page.evaluate("() => document.querySelector('header').dispatchEvent(new MouseEvent('mouseleave'))")
+        time.sleep(0.6)  # 自動收起會等 350 毫秒，要等過它才看得出有沒有收起
+        if not panel_state(page)["peek"]:
+            problems.append("快捷鍵叫出工具列後，遲到的 mouseleave 把它收起了")
+            page.keyboard.press("Control+Shift+Backquote")
+        page.mouse.move(2, 200)
+        time.sleep(0.2)
+        if not panel_state(page)["peek"]:
+            problems.append("快捷鍵叫出工具列後，滑鼠還沒移到工具列就把它收起了")
+            page.keyboard.press("Control+Shift+Backquote")
+        # 滑鼠進過工具列之後，離開就照常收起
+        page.hover("#record")
+        page.mouse.move(2, 300)
+        page.wait_for_function("() => !document.body.classList.contains('peek-bar')", timeout=3000)
         page.keyboard.press("Control+Shift+Backquote")
         page.wait_for_function("() => document.body.classList.contains('peek-bar')", timeout=3000)
         page.click("#record")

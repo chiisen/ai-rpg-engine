@@ -158,6 +158,8 @@
   var show = Object.assign({}, PANEL_DEFAULTS);
   var recording = false, beforeRecord = null;
   var peekTimer = null;
+  // 用快捷鍵叫出工具列時，滑鼠通常還在遊戲中間；滑鼠進到工具列之前不自動收起，否則根本點不到
+  var peekByKey = false;
 
   function cleanPanels(obj, fallback) {
     var out = Object.assign({}, fallback);
@@ -254,8 +256,9 @@
     $("showlist").hidden = true;
     $("showbtn").setAttribute("aria-expanded", "false");
   }
-  function peekBar(on) {
+  function peekBar(on, byKey) {
     if (show.bar) return;
+    peekByKey = !!(on && byKey);
     if (on) cancelPeekHide();
     document.body.classList.toggle("peek-bar", !!on);
     if (!on) closeMenu();
@@ -263,6 +266,8 @@
   function cancelPeekHide() { clearTimeout(peekTimer); }
   function schedulePeekHide() {
     cancelPeekHide();
+    // 工具列剛隱藏時，瀏覽器可能在快捷鍵之後才送來上一次的 mouseleave
+    if (peekByKey) return;
     peekTimer = setTimeout(function () { peekBar(false); }, 350);
   }
   function focusGame() {
@@ -317,7 +322,7 @@
     if (e.ctrlKey && e.shiftKey && !e.altKey && (e.code === "Backquote" || e.key === "`" || e.key === "~")) {
       e.preventDefault();
       e.stopPropagation();
-      if (!show.bar) peekBar(!document.body.classList.contains("peek-bar"));
+      if (!show.bar) peekBar(!document.body.classList.contains("peek-bar"), true);
     }
   }
   function hookFrame() {
@@ -330,7 +335,7 @@
           if (show.bar) return;
           var y = game.getBoundingClientRect().top + e.clientY;
           if (y <= 8) { cancelPeekHide(); peekBar(true); }
-          else if (document.body.classList.contains("peek-bar") && y > 80) peekBar(false);
+          else if (!peekByKey && document.body.classList.contains("peek-bar") && y > 80) peekBar(false);
         });
       }
     } catch (e) {}
@@ -433,9 +438,12 @@
   window.addEventListener("mousemove", function (e) {
     if (show.bar) return;
     if (e.clientY <= 8) { cancelPeekHide(); peekBar(true); }
-    else if (document.body.classList.contains("peek-bar") && e.clientY > 80 && !header.contains(e.target)) peekBar(false);
+    else if (!peekByKey && document.body.classList.contains("peek-bar") && e.clientY > 80 && !header.contains(e.target)) peekBar(false);
   });
-  header.addEventListener("mouseenter", cancelPeekHide);
+  function enterBar() { peekByKey = false; cancelPeekHide(); }
+  header.addEventListener("mouseenter", enterBar);
+  // 工具列在滑鼠底下收起又叫出時，瀏覽器不一定會再送 mouseenter
+  header.addEventListener("mousemove", enterBar);
   header.addEventListener("mouseleave", function () { if (!show.bar) schedulePeekHide(); });
   window.addEventListener("resize", applyGrid);
   syncPanels();
