@@ -4584,7 +4584,14 @@ impl App {
             );
             u.text(name, x + 64.0, ry, 15.0, c);
             u.text(&format!("{price} 金"), x + w - 200.0, ry, 15.0, c);
-            u.text(&format!("持有 {owned}"), x + w - 100.0, ry, 13.0, DIM);
+            let owned_color = if *owned > 0 { INK } else { DIM };
+            u.text(
+                &format!("持有 {owned}"),
+                x + w - 100.0,
+                ry,
+                13.0,
+                owned_color,
+            );
         }
         if let Some((id, _, _, _)) = list.get(v.cursor) {
             if let Some(item) = e.game.project.items.get(id) {
@@ -5502,7 +5509,21 @@ impl App {
                 u.select(240.0, y - 3.0, 372.0, 21.0);
                 u.cursor(244.0, y, 14.0);
             }
-            let tag = if *equipped { "【裝備中】" } else { "" };
+            // 穿在別的隊員身上時，標出是誰
+            let tag = if *equipped {
+                u.tr.t("【裝備中】")
+            } else {
+                let names: Vec<String> = e
+                    .wearers(id)
+                    .into_iter()
+                    .map(|i| u.tr.t(&e.member(i).name))
+                    .collect();
+                if names.is_empty() {
+                    String::new()
+                } else {
+                    u.tr.t(&format!("【{}裝備中】", names.join("、")))
+                }
+            };
             draw_item_icon(
                 u,
                 icons.get(id),
@@ -5511,13 +5532,7 @@ impl App {
                 y,
                 16.0,
             );
-            u.text(
-                &format!("{}{}", u.tr.t(name), u.tr.t(tag)),
-                284.0,
-                y,
-                14.0,
-                c,
-            );
+            u.text(&format!("{}{tag}", u.tr.t(name)), 284.0, y, 14.0, c);
             u.text(&format!("×{n}"), 560.0, y, 14.0, c);
         }
         if let Some((id, _, _, _)) = list.get(m.cursor) {

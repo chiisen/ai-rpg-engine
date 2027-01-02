@@ -1112,6 +1112,27 @@ impl Engine {
             .any(|&s| self.equipped(i, s) == Some(id))
     }
 
+    /// 裝著這件道具的隊員編號（0 是主角）。
+    pub fn wearers(&self, id: &str) -> Vec<usize> {
+        (0..self.member_count())
+            .filter(|&i| self.is_equipped_by(i, id))
+            .collect()
+    }
+
+    /// 第 i 位想裝備，但每一件都穿在別人身上時，回傳提示訊息。
+    fn worn_by_others(&self, i: usize, item: &Item) -> Option<String> {
+        let wearers = self.wearers(&item.id);
+        let first = *wearers.first()?;
+        if wearers.contains(&i) || (wearers.len() as u32) < self.item_count(&item.id) {
+            return None;
+        }
+        Some(format!(
+            "{}由{}裝備中。",
+            item.name,
+            self.member(first).name
+        ))
+    }
+
     /// 第 i 位隊員的職業。
     pub fn class_of(&self, i: usize) -> Option<&rpg_schema::model::ClassDef> {
         let cfg = &self.game.project.config;
@@ -2723,9 +2744,7 @@ impl Engine {
 
     /// 這件裝備有幾位隊員穿著。
     fn equipped_count(&self, id: &str) -> u32 {
-        (0..self.member_count())
-            .filter(|&i| self.is_equipped_by(i, id))
-            .count() as u32
+        self.wearers(id).len() as u32
     }
 
     fn teleport(&mut self, map: &str, spawn: &str) {
@@ -2964,7 +2983,7 @@ impl Engine {
             }
             Input::Confirm => {
                 let tab = v.tab;
-                let Some((id, name, price, _)) = list.get(v.cursor).cloned() else {
+                let Some((id, name, price, owned)) = list.get(v.cursor).cloned() else {
                     return;
                 };
                 // 買不起、裝備中不能賣：直接提示，不用確認
@@ -2975,14 +2994,14 @@ impl Engine {
                             self.sound("error");
                             return;
                         }
-                        self.t2("要用 {} 金幣買【{}】嗎？", &price.to_string(), &name)
+                        format!("要用 {price} 金幣買【{name}】嗎？（持有 {owned}）")
                     }
                     ShopTab::Sell => {
                         if self.equipped_count(&id) >= self.item_count(&id) {
                             self.toast("裝備中的東西不能賣。");
                             return;
                         }
-                        self.t2("要以 {} 金幣賣掉【{}】嗎？", &price.to_string(), &name)
+                        format!("要以 {price} 金幣賣掉【{name}】嗎？（持有 {owned}）")
                     }
                 };
                 if let Mode::Shop(v) = &mut self.mode {
@@ -3016,7 +3035,10 @@ impl Engine {
                 }
                 self.state.player.gold -= price;
                 self.add_item(&id, 1);
-                self.toast(format!("買了【{name}】。"));
+                // 連續買賣時只留最新的數量，舊訊息不要疊滿畫面
+                self.toasts.clear();
+                let owned = self.item_count(&id);
+                self.toast(format!("買了【{name}】。（持有 {owned}）"));
                 self.refresh_quests(true);
             }
             ShopTab::Sell => {
@@ -3026,7 +3048,11 @@ impl Engine {
                 }
                 self.remove_item(&id, 1);
                 self.state.player.gold += price;
-                self.toast(format!("賣掉了【{name}】，得到 {price} 金幣。"));
+                self.toasts.clear();
+                let owned = self.item_count(&id);
+                self.toast(format!(
+                    "賣掉了【{name}】，得到 {price} 金幣。（持有 {owned}）"
+                ));
                 let len = self.shop_list().len();
                 if let Mode::Shop(v) = &mut self.mode {
                     if v.cursor >= len {
@@ -3077,7 +3103,9 @@ impl Engine {
                         let (a0, d0) = (self.attack_of(who), self.defense_of(who));
                         let (a1, d1) = self.stats_with(who, item);
                         let diff = format!("（攻擊 {a0} → {a1}、防禦 {d0} → {d1}）");
-                        if !wearing && !self.can_equip(who, item) {
+                        if self.worn_by_others(who, item).is_some()
+                            || (!wearing && !self.can_equip(who, item))
+                        {
                             None
                         } else if wearing {
                             Some(
@@ -3219,11 +3247,12 @@ impl Engine {
                 let slot = item.equip_slot().unwrap_or(EquipSlot::Body);
                 let wearing = self.equipped(t, slot) == Some(id);
                 let name = self.member(t).name.clone();
+                // 先說在誰身上，再說職業限制：只說「不能裝備」會看不出道具正在被使用
+                if let Some(msg) = self.worn_by_others(t, &item) {
+                    return Some(msg);
+                }
                 if !wearing && !self.can_equip(t, &item) {
                     return Some(format!("{name}不能裝備{}。", item.name));
-                }
-                if !wearing && self.equipped_count(id) >= self.item_count(id) {
-                    return Some(format!("{}已經被別人裝備了。", item.name));
                 }
                 if wearing {
                     self.set_equipped(t, slot, None);

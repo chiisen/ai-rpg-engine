@@ -1,6 +1,6 @@
 //! 職業與裝備欄位（issue #55）。
 
-use rpg_core::{Engine, SaveState};
+use rpg_core::{Engine, Input, Mode, SaveState};
 use rpg_schema::model::{ClassGrowth, EquipSlot, SkillLearn};
 use rpg_schema::{compile, template_project, validate};
 
@@ -42,6 +42,40 @@ fn class_limits_equipment() {
         .use_item_on("sword_iron", false, Some(0))
         .unwrap_or_default();
     assert!(msg.contains("裝備了"), "{msg}");
+}
+
+#[test]
+fn worn_item_names_its_wearer() {
+    let p = template_project(None);
+    let mut e = Engine::new(compile(&p), 1);
+    e.join_party("lina");
+    e.add_item("sword_iron", 1);
+    e.use_item_on("sword_iron", false, Some(0));
+    assert_eq!(e.wearers("sword_iron"), vec![0]);
+    // 選單切到莉娜，對鐵劍按確定：說在誰身上，不跳確認框
+    e.press(Input::Cancel);
+    e.press(Input::Right);
+    let row = e.inventory_list_of(1);
+    let idx = row.iter().position(|r| r.0 == "sword_iron").unwrap();
+    assert!(!row[idx].3, "莉娜沒有裝備鐵劍");
+    for _ in 0..idx {
+        e.press(Input::Down);
+    }
+    e.press(Input::Confirm);
+    assert!(matches!(&e.mode, Mode::Menu(m) if m.confirm.is_none()));
+    assert_eq!(e.toasts.last().unwrap().text, "鐵劍由勇者裝備中。");
+    // 多一把時恢復成職業限制的提示
+    e.add_item("sword_iron", 1);
+    let msg = e.use_item_on("sword_iron", false, Some(1)).unwrap();
+    assert_eq!(msg, "莉娜不能裝備鐵劍。");
+    // 兩人都能穿的皮甲：只有一件時不能搶，多一件就能裝
+    e.add_item("leather_armor", 1);
+    e.use_item_on("leather_armor", false, Some(0));
+    let msg = e.use_item_on("leather_armor", false, Some(1)).unwrap();
+    assert_eq!(msg, "皮甲由勇者裝備中。");
+    e.add_item("leather_armor", 1);
+    e.use_item_on("leather_armor", false, Some(1));
+    assert_eq!(e.wearers("leather_armor"), vec![0, 1]);
 }
 
 #[test]

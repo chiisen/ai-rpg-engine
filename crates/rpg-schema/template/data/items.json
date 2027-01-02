@@ -8,6 +8,12 @@
     ["slime_jelly", "史萊姆凝膠", "material", 5, null, null, null, null, "黏黏的", null],
     ["leather_armor", "皮甲", "armor", 60, null, null, null, 3, "防禦 +3，輕甲", null, null, "armor"],
     ["ancient_coin", "古錢幣", "material", 1, null, null, null, null, "刻著看不懂的文字", null],
-    ["wooden_shield", "木盾", "armor", 40, null, null, null, 2, "防禦 +2，裝在盾的欄位", null, "shield", "shield"]
+    ["wooden_shield", "木盾", "armor", 40, null, null, null, 2, "防禦 +2，裝在盾的欄位", null, "shield", "shield"],
+    ["potion_hi", "高級治療藥水", "consumable", 60, 120, null, null, null, "回復 120 HP", null],
+    ["ether_hi", "高級魔力水", "consumable", 80, null, 50, null, null, "回復 50 MP", null],
+    ["sword_steel", "鋼劍", "weapon", 300, null, null, 14, null, "攻擊 +14，劍", null, null, "sword"],
+    ["staff_oak", "橡木杖", "weapon", 100, null, null, 6, null, "攻擊 +6，法杖", null, null, "staff"],
+    ["mage_robe", "法袍", "armor", 90, null, null, null, 4, "防禦 +4，長袍", null, null, "robe"],
+    ["iron_shield", "鐵盾", "armor", 160, null, null, null, 4, "防禦 +4，裝在盾的欄位", null, "shield", "shield"]
   ]
 }

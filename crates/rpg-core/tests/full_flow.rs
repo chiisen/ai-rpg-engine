@@ -253,6 +253,11 @@ fn market_neighbor_shop_inn_sign_save() {
     assert!(matches!(e.mode, Mode::Shop(_)));
     let potions = e.item_count("potion_hp");
     e.press(Input::Confirm);
+    let owned = format!("（持有 {potions}）");
+    assert!(
+        matches!(&e.mode, Mode::Shop(v) if v.confirm.as_ref().is_some_and(|c| c.text.ends_with(&owned))),
+        "確認框要有持有數量"
+    );
     // 確認框選「否」不會買
     e.press(Input::Down);
     e.press(Input::Confirm);
@@ -260,6 +265,8 @@ fn market_neighbor_shop_inn_sign_save() {
     e.press(Input::Confirm);
     e.press(Input::Confirm);
     assert_eq!(e.item_count("potion_hp"), potions + 1);
+    let bought = format!("買了【治療藥水】。（持有 {}）", potions + 1);
+    assert_eq!(e.toasts.last().unwrap().text, bought);
     let price = e.price_of("potion_hp");
     assert_eq!(e.state.player.gold, gold - price);
     // 切到賣出分頁，賣掉一瓶
@@ -273,8 +280,17 @@ fn market_neighbor_shop_inn_sign_save() {
     e.press(Input::Confirm);
     assert_eq!(e.item_count("potion_hp"), potions);
     assert_eq!(e.state.player.gold, gold - price + price / 2);
+    let sold = format!("（持有 {potions}）");
+    assert!(e.toasts.last().unwrap().text.ends_with(&sold));
     e.press(Input::Cancel);
     assert!(matches!(e.mode, Mode::Explore));
+
+    // 測試用的金幣寶箱在 (10,1)
+    let gold = e.state.player.gold;
+    walk(&mut e, 10, 2);
+    e.press(Input::Up);
+    e.press(Input::Confirm);
+    assert_eq!(e.state.player.gold, gold + 1000);
 
     // 旅館在 (9,1)：受傷後住一晚
     e.state.player.hp = 1;
