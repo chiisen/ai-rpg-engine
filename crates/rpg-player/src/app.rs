@@ -1285,7 +1285,7 @@ const HELP_LINES: [&str; 11] = [
     "M：靜音",
     "Shift+F2：平滑畫面　Shift+F3：效能面板",
     "Shift+F12：存除錯快照",
-    "手把：十字鍵／左類比移動，A／✕ 確定，B／○ 取消",
+    "手把：十字鍵／左類比移動，A／× 確定，B／○ 取消",
     "手把：Start／Options 系統選單，按住 X／□ 或 RT／R2 衝刺",
 ];
 
@@ -7754,6 +7754,27 @@ mod cull_and_order_tests {
         }
         assert!(checked > 80, "只找到 {checked} 句，掃描可能壞了");
         assert!(missing.is_empty(), "英文介面漏翻：{missing:#?}");
+    }
+
+    #[test]
+    fn interface_text_is_in_builtin_font() {
+        let face = ttf_parser::Face::parse(crate::assets::FONT_BYTES, 0).unwrap();
+        let src = include_str!("app.rs").replace("\r\n", "\n");
+        let mut texts: Vec<String> = source_strings(&src)
+            .into_iter()
+            .filter(|(lead, _)| !lead.contains("log::line("))
+            .map(|(_, text)| text)
+            .collect();
+        for (zh, en) in rpg_schema::i18n::ENGINE_EN {
+            texts.push(zh.to_string());
+            texts.push(en.to_string());
+        }
+        let missing: std::collections::BTreeSet<char> = texts
+            .iter()
+            .flat_map(|t| t.chars())
+            .filter(|c| !c.is_control() && face.glyph_index(*c).is_none())
+            .collect();
+        assert!(missing.is_empty(), "內建字型沒有這些字：{missing:?}");
     }
 
     #[test]

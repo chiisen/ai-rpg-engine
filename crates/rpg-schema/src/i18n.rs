@@ -355,7 +355,7 @@ pub const ENGINE_EN: &[(&str, &str)] = &[
     ("遊戲結束", "Game Over"),
     ("光影效果", "Lighting"),
     ("方向鍵／WASD：移動（按住 Shift 衝刺）", "Arrows/WASD: move (hold Shift to dash)"),
-    ("手把：十字鍵／左類比移動，A／✕ 確定，B／○ 取消", "Gamepad: D-pad/left stick to move, A/✕ confirm, B/○ cancel"),
+    ("手把：十字鍵／左類比移動，A／× 確定，B／○ 取消", "Gamepad: D-pad/left stick to move, A/× confirm, B/○ cancel"),
     ("手把：Start／Options 系統選單，按住 X／□ 或 RT／R2 衝刺", "Gamepad: Start/Options: system menu, hold X/□ or RT/R2: dash"),
     ("十字鍵 移動　A 調查　B 選單　Start 設定　按住 X 衝刺", "D-pad move   A examine   B menu   Start settings   hold X dash"),
     ("讀取存檔", "Load a save"),
