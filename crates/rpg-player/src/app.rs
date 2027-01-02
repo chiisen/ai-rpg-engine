@@ -439,10 +439,10 @@ impl Ui {
         crate::perf::count_draw();
         match s {
             // 64×64 一格的走路圖，人物只佔中間一半：放大兩倍、底部對齊，看起來才跟框一樣大
-            Sprite::Sheet(t, f) if f.x == f.y => {
+            Sprite::Sheet(t, f, _) if f.x == f.y => {
                 self.sheet_frame(t, *f, 0, 0, x - w / 2.0, y + h, w * 2.0, h * 2.0, tint, 1.0)
             }
-            Sprite::Sheet(t, f) => self.sheet_frame(t, *f, 0, 0, x, y + h, w, h, tint, 1.0),
+            Sprite::Sheet(t, f, _) => self.sheet_frame(t, *f, 0, 0, x, y + h, w, h, tint, 1.0),
             Sprite::Texture(t, _) => draw_texture_ex(
                 t,
                 self.sx(x).floor(),
@@ -493,10 +493,10 @@ impl Ui {
         sy: f32,
     ) {
         match s {
-            Sprite::Sheet(t, f) if f.x == f.y => {
+            Sprite::Sheet(t, f, _) if f.x == f.y => {
                 self.sheet_frame(t, *f, 0, 0, x - w / 2.0, y + h, w * 2.0, h * 2.0, tint, sy)
             }
-            Sprite::Sheet(t, f) => self.sheet_frame(t, *f, 0, 0, x, y + h, w, h * 2.0, tint, sy),
+            Sprite::Sheet(t, f, _) => self.sheet_frame(t, *f, 0, 0, x, y + h, w, h * 2.0, tint, sy),
             Sprite::Texture(t, _) => {
                 let hh = h * sy;
                 draw_texture_ex(
@@ -762,7 +762,7 @@ impl Drawable {
     /// 實際會畫到的範圍（含放大、呼吸、跳動、影子）。
     fn bounds(&self, ts: f32) -> ScreenBox {
         let mut b = match (self.kind, &self.sprite) {
-            (DrawKind::Plain, Sprite::Sheet(_, f)) => {
+            (DrawKind::Plain, Sprite::Sheet(_, f, _)) => {
                 plain_sprite_box(self.x, self.bottom - self.h, self.w, self.h, f.x == f.y)
             }
             (DrawKind::Plain, _) => {
@@ -771,7 +771,7 @@ impl Drawable {
             (DrawKind::Breathing { .. }, Sprite::Placeholder(..)) => {
                 plain_sprite_box(self.x, self.bottom - self.h, self.w, self.h, false)
             }
-            (DrawKind::Breathing { breath }, Sprite::Sheet(_, f)) => scaled_sprite_box(
+            (DrawKind::Breathing { breath }, Sprite::Sheet(_, f, _)) => scaled_sprite_box(
                 self.x,
                 self.bottom,
                 self.w,
@@ -789,7 +789,7 @@ impl Drawable {
                 self.x + self.w,
                 self.bottom + hop,
             ),
-            (DrawKind::Hopping { hop, squash, .. }, Sprite::Sheet(_, f)) => scaled_sprite_box(
+            (DrawKind::Hopping { hop, squash, .. }, Sprite::Sheet(_, f, _)) => scaled_sprite_box(
                 self.x,
                 self.bottom + hop,
                 self.w,
@@ -807,7 +807,7 @@ impl Drawable {
                 false,
                 squash,
             ),
-            (DrawKind::Walker { breath, .. }, Sprite::Sheet(_, f)) => {
+            (DrawKind::Walker { breath, .. }, Sprite::Sheet(_, f, _)) => {
                 walker_box(self.x, self.bottom, *f, ts, breath)
             }
             (DrawKind::Walker { .. }, _) => {
@@ -3290,7 +3290,7 @@ impl App {
     /// 勇者與史萊姆站在按鈕兩側，不擋到字。
     fn draw_title_characters(&mut self, bob: f32) {
         let hero = match self.assets.get("hero") {
-            s @ Sprite::Sheet(_, f) if f.x == f.y => s,
+            s @ Sprite::Sheet(_, f, _) if f.x == f.y => s,
             _ => self.assets.get("hero_down"),
         };
         let slime = self.assets.get("enemy_slime");
@@ -3980,7 +3980,7 @@ impl App {
                         .sprite_ex(&d.sprite, d.x, y, d.w, d.h, WHITE, false, breath);
                 }
                 DrawKind::Walker { row, col, breath } => {
-                    if let Sprite::Sheet(tex, f) = &d.sprite {
+                    if let Sprite::Sheet(tex, f, _) = &d.sprite {
                         // 16×32 的走路圖填滿一格寬；64×64 的照專案格子大小換算（32 格子是兩格見方）
                         let (w, h, bottom) = if f.x <= 16.0 {
                             // 走路圖本身畫了影子，腳底在格子下緣往上一點
@@ -5627,7 +5627,7 @@ impl App {
                 Color::new(0.6, 0.6, 0.7, 0.5)
             };
             match &spr {
-                Sprite::Sheet(tex, f) => {
+                Sprite::Sheet(tex, f, _) => {
                     let (w, h, bottom) = if f.x <= 16.0 {
                         (T, 2.0 * T, foot + 2.0)
                     } else {
@@ -6250,19 +6250,21 @@ fn issues_to_lines(issues: &[rpg_schema::Issue]) -> Vec<String> {
         .collect()
 }
 
+/// 走路圖第一格裡頭部的範圍。head_top 是 16×32 的圖從第幾列開始裁。
+fn head_rect(f: Vec2, head_top: f32) -> Rect {
+    if f.x == f.y {
+        // 64×64 一格的走路圖人物只佔中間
+        Rect::new(f.x * 0.28, f.y * 0.15, f.x * 0.44, f.x * 0.44)
+    } else {
+        Rect::new(0.0, head_top, f.x, f.x)
+    }
+}
+
 /// 對話頭像：角色走路圖裁出頭部（head 為 true），或整張圖縮放進方框。
 fn draw_portrait(u: &Ui, sp: &Sprite, head: bool, x: f32, y: f32, size: f32) {
     let (tex, src) = match sp {
-        Sprite::Sheet(t, f) if head => {
-            // 64×64 一格的走路圖人物只佔中間；16×32 的頭在最上面
-            let r = if f.x == f.y {
-                Rect::new(f.x * 0.28, f.y * 0.15, f.x * 0.44, f.x * 0.44)
-            } else {
-                Rect::new(0.0, 0.0, f.x, f.x)
-            };
-            (t, r)
-        }
-        Sprite::Sheet(t, f) => (t, Rect::new(0.0, 0.0, f.x, f.y)),
+        Sprite::Sheet(t, f, head_top) if head => (t, head_rect(*f, *head_top)),
+        Sprite::Sheet(t, f, _) => (t, Rect::new(0.0, 0.0, f.x, f.y)),
         Sprite::Texture(t, sz) if head => (t, Rect::new(0.0, 0.0, sz.x, sz.x.min(sz.y))),
         Sprite::Texture(t, sz) => (t, Rect::new(0.0, 0.0, sz.x, sz.y)),
         Sprite::Placeholder(..) => return,
@@ -6286,10 +6288,10 @@ fn draw_portrait(u: &Ui, sp: &Sprite, head: bool, x: f32, y: f32, size: f32) {
 fn draw_bust(u: &Ui, sp: &Sprite, x: f32, bottom: f32) {
     let (tex, src) = match sp {
         // 走路圖：取面向下的第一格，64×64 的去掉左右空白
-        Sprite::Sheet(t, f) if f.x == f.y => {
+        Sprite::Sheet(t, f, _) if f.x == f.y => {
             (t, Rect::new(f.x * 0.25, f.y * 0.1, f.x * 0.5, f.y * 0.9))
         }
-        Sprite::Sheet(t, f) => (t, Rect::new(0.0, 0.0, f.x, f.y)),
+        Sprite::Sheet(t, f, _) => (t, Rect::new(0.0, 0.0, f.x, f.y)),
         Sprite::Texture(t, sz) => (t, Rect::new(0.0, 0.0, sz.x, sz.y)),
         Sprite::Placeholder(..) => return,
     };
@@ -6950,7 +6952,7 @@ fn field_cell(g: &rpg_schema::tactics::Grid, p: (i32, i32)) -> (f32, f32, f32) {
 /// 在一格裡畫單位：走路圖取 row 那一列的第一格，一般圖整張縮進格子。
 fn draw_unit(u: &Ui, sp: &Sprite, row: usize, x: f32, y: f32, size: f32, tint: Color) {
     let (tex, src) = match sp {
-        Sprite::Sheet(t, f) if f.x == f.y => (
+        Sprite::Sheet(t, f, _) if f.x == f.y => (
             t,
             Rect::new(
                 f.x * 0.2,
@@ -6959,7 +6961,7 @@ fn draw_unit(u: &Ui, sp: &Sprite, row: usize, x: f32, y: f32, size: f32, tint: C
                 f.y * 0.88,
             ),
         ),
-        Sprite::Sheet(t, f) => (t, Rect::new(0.0, f.y * row as f32, f.x, f.y)),
+        Sprite::Sheet(t, f, _) => (t, Rect::new(0.0, f.y * row as f32, f.x, f.y)),
         Sprite::Texture(t, sz) => (t, Rect::new(0.0, 0.0, sz.x, sz.y)),
         Sprite::Placeholder(..) => {
             u.rect(x + size * 0.2, y + size * 0.2, size * 0.6, size * 0.6, tint);
@@ -7682,6 +7684,26 @@ mod cull_and_order_tests {
         // 方形的走路圖會放大兩倍，外框也要跟著變大
         let b = plain_sprite_box(0.0, 100.0, T, T, true);
         assert_eq!(b, ScreenBox::new(-T / 2.0, 100.0 - T, T * 1.5, 100.0 + T));
+    }
+
+    #[test]
+    fn portrait_shows_whole_head_of_generated_sheet() {
+        use crate::assets::GENERATED_HEAD_TOP;
+        use rpg_schema::charagen::{render_sheet, FRAME_W, SHEET_W};
+        let frame16 = vec2(16.0, 32.0);
+        let r = head_rect(frame16, GENERATED_HEAD_TOP);
+        // 內建圖與參數角色正面第一格的頭部在第 6～17 列（issue #102）
+        let sheet = render_sheet(None);
+        let opaque = |y: u32| (0..FRAME_W).any(|x| sheet[((y * SHEET_W + x) * 4 + 3) as usize] > 0);
+        assert_eq!((0..32).find(|&y| opaque(y)), Some(6), "頭頂的位置變了");
+        assert!(r.y <= 6.0 && r.y + r.h >= 18.0, "頭部沒有完整裁進來：{r:?}");
+        // 自備的 64×128 走路圖從最上面裁；64×64 一格的不受 head_top 影響
+        assert_eq!(head_rect(frame16, 0.0), Rect::new(0.0, 0.0, 16.0, 16.0));
+        let frame64 = vec2(64.0, 64.0);
+        assert_eq!(
+            head_rect(frame64, 0.0),
+            Rect::new(64.0 * 0.28, 64.0 * 0.15, 64.0 * 0.44, 64.0 * 0.44)
+        );
     }
 
     #[test]

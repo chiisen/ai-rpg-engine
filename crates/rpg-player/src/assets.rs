@@ -204,13 +204,17 @@ pub fn is_builtin(name: &str) -> bool {
     BUILTIN.iter().chain(BUILTIN32).any(|(n, _)| *n == name)
 }
 
+/// 程式產生的走路圖頭頂上有空白，裁頭像時往下移，才會包含整個頭。
+pub const GENERATED_HEAD_TOP: f32 = 4.0;
+
 #[derive(Clone)]
 pub enum Sprite {
     /// 一般圖：貼圖與原始像素大小（一格的大小見 tile_px；更大的圖底部對齊格子、往上長）。
     Texture(Texture2D, Vec2),
     /// 走路圖：4 列（下、右、上、左）× 4 格。第二個值是每格的原始像素大小：
     /// 64×128 的圖每格 16×32，256×256 的圖每格 64×64。
-    Sheet(Texture2D, Vec2),
+    /// 第三個值是 16×32 的圖裁頭像時從第幾列開始。
+    Sheet(Texture2D, Vec2, f32),
     /// 找不到圖：顏色 + 名稱縮寫。
     Placeholder(Color, String),
 }
@@ -458,7 +462,11 @@ impl Assets {
                     width: SHEET_W as u16,
                     height: SHEET_H as u16,
                 };
-                return Sprite::Sheet(make_texture(img, self.smooth), vec2(16.0, 32.0));
+                return Sprite::Sheet(
+                    make_texture(img, self.smooth),
+                    vec2(16.0, 32.0),
+                    GENERATED_HEAD_TOP,
+                );
             }
         }
         {
@@ -494,9 +502,9 @@ fn texture(bytes: &[u8], smooth: bool) -> Option<Sprite> {
     let size = vec2(img.width() as f32, img.height() as f32);
     let t = make_texture(img, smooth);
     Some(if size == vec2(64.0, 128.0) {
-        Sprite::Sheet(t, vec2(16.0, 32.0))
+        Sprite::Sheet(t, vec2(16.0, 32.0), 0.0)
     } else if size == vec2(256.0, 256.0) {
-        Sprite::Sheet(t, vec2(64.0, 64.0))
+        Sprite::Sheet(t, vec2(64.0, 64.0), 0.0)
     } else {
         Sprite::Texture(t, size)
     })
