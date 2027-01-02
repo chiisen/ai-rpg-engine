@@ -1073,9 +1073,15 @@ const SETTINGS_BUTTON: (f32, f32, f32, f32) = (VW - 52.0, 6.0, 46.0, 22.0);
 const SYSTEM_TOP: f32 = 40.0;
 const SYSTEM_ROW: f32 = 24.0;
 
-fn settings_button_hit(p: Vec2) -> bool {
-    let (x, y, w, h) = SETTINGS_BUTTON;
-    p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h
+/// 選單開著時「設定」改放在右下角「關閉」的左邊，才不會蓋住道具面板。
+const SETTINGS_BUTTON_IN_MENU: (f32, f32, f32, f32) =
+    (MENU_CLOSE.0 - 8.0 - 46.0, MENU_CLOSE.1, 46.0, MENU_CLOSE.3);
+
+fn settings_button(mode: Option<&Mode>) -> (f32, f32, f32, f32) {
+    match mode {
+        Some(Mode::Menu(_)) => SETTINGS_BUTTON_IN_MENU,
+        _ => SETTINGS_BUTTON,
+    }
 }
 
 /// 右上角「選單」按鈕（在「設定」左邊）：滑鼠、手機打開 Esc 選單。
@@ -1169,6 +1175,12 @@ const SHOP_PANEL: (f32, f32, f32, f32) = (60.0, 40.0, VW - 120.0, 270.0);
 const SHOP_CLOSE: (f32, f32, f32, f32) = (VW - 60.0 - 64.0, 40.0 + 270.0 + 6.0, 64.0, 24.0);
 /// 選單（狀態、道具、任務三個框）的「關閉」按鈕。
 const MENU_CLOSE: (f32, f32, f32, f32) = (VW - 20.0 - 64.0, 332.0, 64.0, 24.0);
+/// 選單的三個框：狀態、道具、任務。
+const MENU_PANELS: [(f32, f32, f32, f32); 3] = [
+    (20.0, 20.0, 200.0, 190.0),
+    (232.0, 20.0, 388.0, 190.0),
+    (20.0, 220.0, 600.0, 110.0),
+];
 
 /// 實例頭上的記號：金色「!」有任務可接、綠色「?」可以回報、藍色「!」告示牌還沒看過。
 fn draw_head_mark(u: &Ui, cx: f32, top: f32, mark: rpg_core::HeadMark, t: f32) {
@@ -2307,7 +2319,7 @@ impl App {
                 && self.pending.is_none()
                 && self.system.is_none()
                 && self.slot_pick.is_none()
-                && settings_button_hit(p)
+                && in_rect(p, settings_button(self.engine.as_ref().map(|e| &e.mode)))
             {
                 self.system = Some(0);
                 self.help = false;
@@ -4774,7 +4786,8 @@ impl App {
 
     /// 右上角的「設定」按鈕（滑鼠、觸控都能按）。
     fn draw_settings_button(&self) {
-        draw_button(&self.ui, SETTINGS_BUTTON, "設定");
+        let r = settings_button(self.engine.as_ref().map(|e| &e.mode));
+        draw_button(&self.ui, r, "設定");
     }
 
     fn system_label(&self, item: SystemItem) -> String {
@@ -5244,12 +5257,7 @@ impl App {
                 if in_rect(p, MENU_CLOSE) {
                     return vec![Input::Cancel];
                 }
-                let panels = [
-                    (20.0, 20.0, 200.0, 190.0),
-                    (232.0, 20.0, 388.0, 190.0),
-                    (20.0, 220.0, 600.0, 110.0),
-                ];
-                if !panels.iter().any(|r| in_rect(p, *r)) {
+                if !MENU_PANELS.iter().any(|r| in_rect(p, *r)) {
                     return vec![Input::Cancel];
                 }
                 // 換隊員：點「◀ 1/2 ▶」的左半或右半
@@ -7746,6 +7754,24 @@ mod cull_and_order_tests {
         }
         assert!(checked > 80, "只找到 {checked} 句，掃描可能壞了");
         assert!(missing.is_empty(), "英文介面漏翻：{missing:#?}");
+    }
+
+    #[test]
+    fn settings_button_does_not_cover_menu() {
+        let overlap = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| {
+            a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+        };
+        let mut e = Engine::new(compile(&rpg_schema::template_project(None)), 1);
+        assert_eq!(settings_button(Some(&e.mode)), SETTINGS_BUTTON);
+        e.press(Input::Cancel);
+        assert!(matches!(e.mode, Mode::Menu(_)));
+        let r = settings_button(Some(&e.mode));
+        assert!(
+            !MENU_PANELS.iter().any(|p| overlap(r, *p)),
+            "蓋住面板：{r:?}"
+        );
+        assert!(!overlap(r, MENU_CLOSE), "蓋住關閉按鈕：{r:?}");
+        assert!(r.0 + r.2 <= VW && r.1 + r.3 <= VH, "超出畫面：{r:?}");
     }
 
     #[test]
