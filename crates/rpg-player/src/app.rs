@@ -7686,6 +7686,68 @@ mod cull_and_order_tests {
         assert_eq!(b, ScreenBox::new(-T / 2.0, 100.0 - T, T * 1.5, 100.0 + T));
     }
 
+    /// 取出原始碼裡的字串（略過註解與測試），附上它所在敘述前面的程式碼。
+    fn source_strings(src: &str) -> Vec<(String, String)> {
+        let src = src.split("#[cfg(test)]\nmod ").next().unwrap();
+        let mut out = Vec::new();
+        for (i, line) in src.lines().enumerate() {
+            let code = line.trim_start();
+            if code.starts_with("//") {
+                continue;
+            }
+            // 呼叫寫成多行時，函式名稱在前幾行
+            let mut before: Vec<&str> = Vec::new();
+            for prev in src.lines().take(i).collect::<Vec<_>>().into_iter().rev() {
+                if prev.ends_with([';', '{', '}']) {
+                    break;
+                }
+                before.push(prev.trim());
+            }
+            before.reverse();
+            let parts: Vec<&str> = code.split('"').collect();
+            for (k, text) in parts.iter().enumerate().skip(1).step_by(2) {
+                let lead = format!("{}{}", before.concat(), parts[..k].concat());
+                out.push((lead, text.to_string()));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn interface_text_has_english() {
+        let cjk = |s: &str| s.chars().any(|c| ('\u{3400}'..='\u{9fff}').contains(&c));
+        // 只寫進記錄檔或回傳給外部工具，不會畫在畫面上
+        let not_shown = ["進入戰鬥", "戰鬥結束", "資料格式錯誤：{e}"];
+        let src = include_str!("app.rs").replace("\r\n", "\n");
+        let en = rpg_schema::i18n::Translator::new(None, "en");
+        let mut checked = 0;
+        let mut missing = Vec::new();
+        for (lead, text) in source_strings(&src) {
+            if !cjk(&text)
+                || lead.contains("log::line(")
+                || lead.ends_with(".expect(")
+                || not_shown.contains(&text.as_str())
+            {
+                continue;
+            }
+            checked += 1;
+            // {name} 這類空位填入英數字，模擬執行時的句子
+            let mut shown = String::new();
+            let mut rest = text.as_str();
+            while let Some((head, tail)) = rest.split_once('{') {
+                shown.push_str(head);
+                shown.push('7');
+                rest = tail.split_once('}').map_or("", |(_, t)| t);
+            }
+            shown.push_str(rest);
+            if cjk(&en.t(&shown)) {
+                missing.push(text);
+            }
+        }
+        assert!(checked > 80, "只找到 {checked} 句，掃描可能壞了");
+        assert!(missing.is_empty(), "英文介面漏翻：{missing:#?}");
+    }
+
     #[test]
     fn portrait_shows_whole_head_of_generated_sheet() {
         use crate::assets::GENERATED_HEAD_TOP;
