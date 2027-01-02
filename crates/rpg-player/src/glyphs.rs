@@ -84,6 +84,23 @@ impl Atlas {
     }
 }
 
+/// 一個字連同四周 GAP 透明邊的圖，大小等於 `Atlas::alloc` 佔用的整格。
+/// 貼圖清空重用時不清像素，所以透明邊也要寫入，蓋掉舊字，線性濾波才不會取樣到。
+fn padded_image(bitmap: &[u8], w: u16, h: u16) -> Image {
+    let (cell_w, cell_h) = (w + GAP * 2, h + GAP * 2);
+    let mut bytes = [255, 255, 255, 0].repeat(usize::from(cell_w) * usize::from(cell_h));
+    for (i, &alpha) in bitmap.iter().enumerate() {
+        let x = i % usize::from(w) + usize::from(GAP);
+        let y = i / usize::from(w) + usize::from(GAP);
+        bytes[(y * usize::from(cell_w) + x) * 4 + 3] = alpha;
+    }
+    Image {
+        bytes,
+        width: cell_w,
+        height: cell_h,
+    }
+}
+
 pub struct Glyphs {
     font: fontdue::Font,
     atlas: RefCell<Atlas>,
@@ -133,14 +150,14 @@ impl Glyphs {
         if w > 0 && h > 0 {
             match a.alloc(w, h) {
                 Some((x, y)) => {
-                    let bytes: Vec<u8> = bitmap.iter().flat_map(|&v| [255, 255, 255, v]).collect();
-                    let img = Image {
-                        bytes,
-                        width: w,
-                        height: h,
-                    };
-                    a.tex
-                        .update_part(&img, i32::from(x), i32::from(y), i32::from(w), i32::from(h));
+                    let img = padded_image(&bitmap, w, h);
+                    a.tex.update_part(
+                        &img,
+                        i32::from(x - GAP),
+                        i32::from(y - GAP),
+                        i32::from(img.width),
+                        i32::from(img.height),
+                    );
                     g.x = x;
                     g.y = y;
                 }
@@ -247,5 +264,28 @@ impl Glyphs {
             }
             pen += g.advance * scale;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glyph_image_has_transparent_border_to_cover_old_pixels() {
+        let (w, h) = (3, 2);
+        let img = padded_image(&[10, 20, 30, 40, 50, 60], w, h);
+        assert_eq!((img.width, img.height), (w + GAP * 2, h + GAP * 2));
+        #[rustfmt::skip]
+        let want = [
+            0, 0, 0, 0, 0,
+            0, 10, 20, 30, 0,
+            0, 40, 50, 60, 0,
+            0, 0, 0, 0, 0,
+        ];
+        let alpha: Vec<u8> = img.bytes.chunks(4).map(|p| p[3]).collect();
+        assert_eq!(alpha, want);
+        // 透明邊的顏色也要是白色，線性濾波才不會讓字緣變暗
+        assert!(img.bytes.chunks(4).all(|p| p[..3] == [255; 3]));
     }
 }
